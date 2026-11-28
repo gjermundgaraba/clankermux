@@ -1,1 +1,1 @@
-export const ENGINE = "ghostty-vt@1.0.1";
+export const ENGINE = "ghostty-vt@1.0.2";
