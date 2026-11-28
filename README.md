@@ -6,7 +6,7 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 
 | Tool | Version |
 | --- | --- |
-| [mise](https://mise.jdx.dev) | installs zig 0.17, just and minisign from `mise.toml` (`mise install`) |
+| [mise](https://mise.jdx.dev) | installs zig, just and minisign from `mise.toml` (`mise install`) |
 | Rust | `rust-toolchain.toml`, which rustup installs on first use |
 | pnpm | `packageManager` in `web/package.json`, Node from `.node-version` |
 | Playwright Chromium | for the browser tests: `cd web && pnpm install && pnpm -C apps/client browsers` |
