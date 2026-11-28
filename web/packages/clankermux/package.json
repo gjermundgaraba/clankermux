@@ -1,6 +1,6 @@
 {
   "name": "@gjermundgaraba/clankermux",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -48,11 +48,11 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "xstate": "6.0.0-alpha.71"
+    "xstate": "6.0.0-beta.6"
   },
   "devDependencies": {
-    "@types/ws": "^8.18.0",
+    "@types/ws": "^8.18.2",
     "ajv": "^8.20.0",
-    "ws": "^8.23.0"
+    "ws": "^8.23.1"
   }
 }

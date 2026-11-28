@@ -2,13 +2,15 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
   release:
     runs-on: ubuntu-24.04
     steps:
-      - env:
+      - if: startsWith(github.ref, 'refs/tags/v')
+        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME"
@@ -22,21 +24,23 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
           - target: aarch64-apple-darwin
-            os: macos-15
+            os: macos-26
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.98"
-      - uses: jdx/mise-action@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       - run: cargo build --release --locked -p clankermux --target ${{ matrix.target }}
-      - name: upload
+      - name: package
         env:
-          GH_TOKEN: ${{ github.token }}
           TARGET: ${{ matrix.target }}
         run: |
           asset=clankermux-${GITHUB_REF_NAME#v}-$TARGET
           cp "target/$TARGET/release/clankermux" "$asset"
           strip "$asset"
-          gh release upload "$GITHUB_REF_NAME" "$asset" --clobber
+          echo "ASSET=$asset" >> "$GITHUB_ENV"
+      - name: upload
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "$ASSET" --clobber

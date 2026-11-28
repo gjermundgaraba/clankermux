@@ -386,7 +386,7 @@ pub fn sessions_dir(state: &Path) -> PathBuf {
 
 pub fn generations(state: &Path, id: &str) -> Vec<PathBuf> {
     let mut found: Vec<(u64, PathBuf)> = std::fs::read_dir(sessions_dir(state).join(id))
-        .map(|entries| {
+        .map_or_default(|entries| {
             entries
                 .flatten()
                 .filter_map(|entry| {
@@ -398,8 +398,7 @@ pub fn generations(state: &Path, id: &str) -> Vec<PathBuf> {
                         .then(|| (generation, entry.path()))
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     found.sort();
     found.into_iter().map(|(_, path)| path).collect()
 }
