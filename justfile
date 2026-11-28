@@ -4,6 +4,7 @@ export ZIG := env("ZIG", `mise which zig 2>/dev/null || echo zig`)
 check: check-rust check-web
 
 check-rust:
+    test "$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" = "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" || (echo "Cargo.toml's rust-version differs from rust-toolchain.toml's channel" >&2; exit 1)
     cargo fmt --all --check
     cargo xtask bindings --check
     cargo xtask protocol --check

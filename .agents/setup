@@ -39,14 +39,14 @@ install_libclang() {
   apt_install "libclang-$libclang_version-dev"
 }
 
-rust_version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+rust_version=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 mise_shims="$HOME/.local/share/mise/shims"
 
 install_rust() {
   if ! command -v rustup >/dev/null; then
     curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
   fi
-  rustup toolchain install "$rust_version" --profile minimal --component rustfmt,clippy
+  rustup toolchain install
   rustup default "$rust_version"
 }
 

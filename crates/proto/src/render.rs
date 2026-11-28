@@ -221,7 +221,7 @@ fn field_names(schema: &Value) -> String {
     schema
         .get("properties")
         .and_then(Value::as_object)
-        .map(|properties| {
+        .map_or_default(|properties| {
             properties
                 .keys()
                 .map(|name| {
@@ -235,7 +235,6 @@ fn field_names(schema: &Value) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         })
-        .unwrap_or_default()
 }
 
 fn shape(schema: &Value, defs: &Map<String, Value>) -> String {
