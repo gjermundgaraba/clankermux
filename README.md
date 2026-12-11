@@ -46,7 +46,7 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 
 ## Release
 
-Bump `version` in `crates/clankermux/Cargo.toml` and/or `web/packages/clankermux/package.json`, commit, tag `v<version>` and push the tag. `release.yml` attaches `clankermux-<version>-{x86_64,aarch64}-unknown-linux-gnu` and `clankermux-<version>-aarch64-apple-darwin` to the tag's GitHub release, named after the tag. `npm.yml` publishes `@gjermundgaraba/clankermux` through npm trusted publishing if npm doesn't have its version yet. A new package's first version is published by hand (`pnpm publish` in its directory); then `npm trust github <package> --repo <owner>/<repo> --file npm.yml` lets `npm.yml` publish the later ones.
+Bump `version` in `crates/clankermux/Cargo.toml` and/or `web/packages/clankermux/package.json`, commit, tag `v<version>` and push the tag. `release.yml` attaches `clankermux-<version>-{x86_64,aarch64}-unknown-linux-gnu` (linked against glibc 2.17 via zig) and `clankermux-<version>-aarch64-apple-darwin` to the tag's GitHub release, named after the tag. `npm.yml` publishes `@gjermundgaraba/clankermux` through npm trusted publishing if npm doesn't have its version yet. A new package's first version is published by hand (`pnpm publish` in its directory); then `npm trust github <package> --repo <owner>/<repo> --file npm.yml` lets `npm.yml` publish the later ones.
 
 ### Versions
 
