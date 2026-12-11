@@ -1,5 +1,5 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type Server, createServer } from "node:http";
 import { type Socket, createServer as createTcpServer, connect as tcpConnect } from "node:net";
 import { tmpdir } from "node:os";
@@ -452,4 +452,148 @@ test("hiding releases a frame waiting for paint without drawing it, so showing a
   expect(await draws()).toBe(0);
   await page.evaluate(() => harness().paint());
   expect(await draws()).toBeGreaterThan(0);
+});
+
+test("mouse tracking forwards SGR events while Shift+drag keeps local selection", async () => {
+  const dragLog = join(dir, "mouse-drag.bin");
+  const dragSession = await create(
+    "/bin/sh",
+    "-c",
+    `stty raw -echo; printf '\\033[?1002h\\033[?1006hcopyme\\r\\n'; exec cat > '${dragLog}'`,
+  );
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  const page = await opened(context);
+  await page.evaluate((s) => harness().mount("only", s), dragSession);
+  await connectedTo(page, "only");
+  await eventually("drag mouse tracking active", async () =>
+    (await screenOf(dragSession)).includes("copyme") && (await page.evaluate(() => harness().mouse())) === "drag"
+      ? true
+      : undefined,
+  );
+
+  const box = (await page.locator("#only").boundingBox())!;
+  const readLog = (path: string) => (existsSync(path) ? readFileSync(path, "latin1") : "");
+
+  await page.mouse.move(box.x + 12, box.y + 8);
+  await page.mouse.down({ button: "left" });
+  await page.mouse.move(box.x + 60, box.y + 8, { steps: 5 });
+  await page.mouse.up({ button: "left" });
+  await eventually("SGR left press, drag motion, and release", async () => {
+    const data = readLog(dragLog);
+    return /\x1b\[<0;\d+;\d+M/.test(data) && /\x1b\[<32;\d+;\d+M/.test(data) && /\x1b\[<0;\d+;\d+m/.test(data)
+      ? data
+      : undefined;
+  });
+  expect(await page.evaluate(() => harness().copies("only"))).toEqual([]);
+
+  const contextPrevented = page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        document.querySelector("#only")!.addEventListener(
+          "contextmenu",
+          (e) => resolve(e.defaultPrevented),
+          { once: true },
+        );
+      }),
+  );
+  await page.mouse.click(box.x + 20, box.y + 8, { button: "right" });
+  expect(await contextPrevented).toBe(true);
+  await eventually("SGR right click", async () => {
+    const data = readLog(dragLog);
+    return /\x1b\[<2;\d+;\d+M/.test(data) && /\x1b\[<2;\d+;\d+m/.test(data) ? data : undefined;
+  });
+
+  await page.mouse.move(box.x + 20, box.y + 8);
+  await page.mouse.wheel(0, 120);
+  await page.mouse.wheel(0, -120);
+  await eventually("SGR wheel down and up", async () => {
+    const data = readLog(dragLog);
+    return /\x1b\[<65;\d+;\d+M/.test(data) && /\x1b\[<64;\d+;\d+M/.test(data) ? data : undefined;
+  });
+
+  const bytesBeforeShift = readLog(dragLog).length;
+  await page.keyboard.down("Shift");
+  await page.mouse.move(box.x + 2, box.y + 8);
+  await page.mouse.down({ button: "left" });
+  await page.mouse.move(box.x + 70, box.y + 8, { steps: 4 });
+  await page.mouse.up({ button: "left" });
+  await page.keyboard.up("Shift");
+  const shiftCopies = await eventually("Shift+drag local copy", async () => {
+    const told = await page.evaluate(() => harness().copies("only"));
+    return told.length > 0 ? told : undefined;
+  });
+  expect(shiftCopies).toEqual([{ ok: true, source: "release", chars: 6 }]);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("copyme");
+  await page.waitForTimeout(100);
+  expect(readLog(dragLog).length).toBe(bytesBeforeShift);
+  await context.close();
+
+  const hoverLog = join(dir, "mouse-hover.bin");
+  const hoverSession = await create(
+    "/bin/sh",
+    "-c",
+    `stty raw -echo; printf '\\033[?1003h\\033[?1006hhover\\r\\n'; exec cat > '${hoverLog}'`,
+  );
+  const hoverPage = await opened();
+  await hoverPage.evaluate((s) => harness().mount("only", s), hoverSession);
+  await connectedTo(hoverPage, "only");
+  await eventually("any-event mouse tracking active", async () =>
+    (await hoverPage.evaluate(() => harness().mouse())) === "any" ? true : undefined,
+  );
+  const hoverBox = (await hoverPage.locator("#only").boundingBox())!;
+  await hoverPage.mouse.move(hoverBox.x + 12, hoverBox.y + 8);
+  await hoverPage.mouse.move(hoverBox.x + 56, hoverBox.y + 8, { steps: 4 });
+  await eventually("SGR hover motion", async () => {
+    const data = readLog(hoverLog);
+    return /\x1b\[<35;\d+;\d+M/.test(data) ? data : undefined;
+  });
+  await hoverPage.context().close();
+
+  const clickLog = join(dir, "mouse-click.bin");
+  const offFlag = join(dir, "mouse-off.flag");
+  const toggleSession = await create(
+    "/bin/sh",
+    "-c",
+    `stty raw -echo; printf '\\033[?1000h\\033[?1006hcopyme\\r\\n'; (while [ ! -f '${offFlag}' ]; do sleep 0.05; done; printf '\\033[?1000l\\033[?1006l') & exec cat > '${clickLog}'`,
+  );
+  const toggleContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  await toggleContext.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  const togglePage = await opened(toggleContext);
+  await togglePage.evaluate((s) => harness().mount("only", s), toggleSession);
+  await connectedTo(togglePage, "only");
+  await eventually("click-only mouse tracking active", async () =>
+    (await screenOf(toggleSession)).includes("copyme") && (await togglePage.evaluate(() => harness().mouse())) === "click"
+      ? true
+      : undefined,
+  );
+  const toggleBox = (await togglePage.locator("#only").boundingBox())!;
+  await togglePage.mouse.move(toggleBox.x + 12, toggleBox.y + 8);
+  await togglePage.mouse.down({ button: "left" });
+  await togglePage.mouse.move(toggleBox.x + 56, toggleBox.y + 8, { steps: 4 });
+  await togglePage.mouse.up({ button: "left" });
+  await eventually("SGR click press and release without motion", async () => {
+    const data = readLog(clickLog);
+    return /\x1b\[<0;\d+;\d+M/.test(data) && /\x1b\[<0;\d+;\d+m/.test(data) ? data : undefined;
+  });
+  expect(readLog(clickLog)).not.toMatch(/\x1b\[<3[25];/);
+
+  writeFileSync(offFlag, "");
+  await eventually("mouse tracking disabled", async () =>
+    (await togglePage.evaluate(() => harness().mouse())) === "none" ? true : undefined,
+  );
+  const bytesBeforeLocal = readLog(clickLog).length;
+  await togglePage.mouse.move(toggleBox.x + 2, toggleBox.y + 8);
+  await togglePage.mouse.down({ button: "left" });
+  await togglePage.mouse.move(toggleBox.x + 70, toggleBox.y + 8, { steps: 4 });
+  await togglePage.mouse.up({ button: "left" });
+  const localCopies = await eventually("local copy after disabling mouse tracking", async () => {
+    const told = await togglePage.evaluate(() => harness().copies("only"));
+    return told.length > 0 ? told : undefined;
+  });
+  expect(localCopies).toEqual([{ ok: true, source: "release", chars: 6 }]);
+  expect(await togglePage.evaluate(() => navigator.clipboard.readText())).toBe("copyme");
+  await togglePage.waitForTimeout(100);
+  expect(readLog(clickLog).length).toBe(bytesBeforeLocal);
+  await toggleContext.close();
 });

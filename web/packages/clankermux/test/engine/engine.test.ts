@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { beforeAll, expect, test } from "vitest";
 
-import { Decoder, ENGINE, Engine, KeyEncoder, type KeyInput, RenderState, SelectionGesture, keyName } from "../../src/engine/index.ts";
+import { Decoder, ENGINE, Engine, KeyEncoder, type KeyInput, MouseEncoder, RenderState, SelectionGesture, keyName } from "../../src/engine/index.ts";
 import { readyEnd, stepEnd } from "../../src/engine/decoder.ts";
 import { FLAG, NO_COLOR } from "../../src/engine/render.ts";
 import { alternateEngine, wasmWithEngine } from "../client/bodies.ts";
@@ -341,4 +341,91 @@ test("scrollback budget lifts for cross-target page growth and stays bounded aft
   const abandoned = partial.release()!;
   expect(abandoned.scrollbackMaxBytes).toBe(3 * 409_600);
   abandoned.free();
+});
+
+test("mouse encoder classifies tracking modes and encodes SGR events", () => {
+  const term = engine.terminalNew(20, 10);
+  const mouse = new MouseEncoder(engine);
+  const cell = { width: 10, height: 20 };
+  const input = (
+    action: "press" | "release" | "motion",
+    x: number,
+    y: number,
+    extra: {
+      button?: "left" | "middle" | "right" | "four" | "five" | "six" | "seven";
+      shift?: boolean;
+      ctrl?: boolean;
+      alt?: boolean;
+      anyButtonPressed?: boolean;
+    } = {},
+  ) => ({
+    action,
+    ...(extra.button !== undefined ? { button: extra.button } : {}),
+    x,
+    y,
+    shift: extra.shift ?? false,
+    ctrl: extra.ctrl ?? false,
+    alt: extra.alt ?? false,
+    anyButtonPressed: extra.anyButtonPressed ?? false,
+  });
+
+  expect(term.mouseTracking).toBe(false);
+  expect(mouse.tracking(term)).toBe("none");
+  expect(text(mouse.encode(term, input("press", 3.2, 2.4, { button: "left" }), cell))).toBe("");
+
+  term.write(utf8("\x1b[?1006h"));
+  expect(term.mouseTracking).toBe(false);
+  expect(mouse.tracking(term)).toBe("none");
+
+  term.write(utf8("\x1b[?1000h"));
+  expect(term.mouseTracking).toBe(true);
+  expect(mouse.tracking(term)).toBe("click");
+  expect(text(mouse.encode(term, input("press", 3.2, 2.4, { button: "left" }), cell))).toBe("\x1b[<0;4;3M");
+  expect(text(mouse.encode(term, input("release", 3.2, 2.4, { button: "left" }), cell))).toBe("\x1b[<0;4;3m");
+  expect(text(mouse.encode(term, input("press", 0.5, 0.5, { button: "middle" }), cell))).toBe("\x1b[<1;1;1M");
+  expect(text(mouse.encode(term, input("press", 0.5, 0.5, { button: "right" }), cell))).toBe("\x1b[<2;1;1M");
+  expect(
+    text(mouse.encode(term, input("press", 0.5, 0.5, { button: "left", shift: true, alt: true, ctrl: true }), cell)),
+  ).toBe("\x1b[<28;1;1M");
+  expect(text(mouse.encode(term, input("motion", 4.5, 2.5, { button: "left", anyButtonPressed: true }), cell))).toBe("");
+  expect(text(mouse.encode(term, input("press", 3.2, 2.4, { button: "four" }), cell))).toBe("\x1b[<64;4;3M");
+  expect(text(mouse.encode(term, input("press", 3.2, 2.4, { button: "five" }), cell))).toBe("\x1b[<65;4;3M");
+  expect(text(mouse.encode(term, input("press", 3.2, 2.4, { button: "six" }), cell))).toBe("\x1b[<66;4;3M");
+  expect(text(mouse.encode(term, input("press", 3.2, 2.4, { button: "seven" }), cell))).toBe("\x1b[<67;4;3M");
+
+  term.write(utf8("\x1b[?1002h"));
+  expect(mouse.tracking(term)).toBe("drag");
+  expect(text(mouse.encode(term, input("motion", 4.2, 2.4), cell))).toBe("");
+  expect(text(mouse.encode(term, input("motion", 4.2, 2.4, { button: "left", anyButtonPressed: true }), cell))).toBe(
+    "\x1b[<32;5;3M",
+  );
+  expect(text(mouse.encode(term, input("motion", 4.9, 2.9, { button: "left", anyButtonPressed: true }), cell))).toBe("");
+  expect(text(mouse.encode(term, input("motion", 5.1, 2.4, { button: "left", anyButtonPressed: true }), cell))).toBe(
+    "\x1b[<32;6;3M",
+  );
+  mouse.reset();
+  expect(text(mouse.encode(term, input("motion", 5.1, 2.4, { button: "left", anyButtonPressed: true }), cell))).toBe(
+    "\x1b[<32;6;3M",
+  );
+
+  term.write(utf8("\x1b[?1003h"));
+  expect(mouse.tracking(term)).toBe("any");
+  mouse.reset();
+  expect(text(mouse.encode(term, input("motion", 6.2, 1.2), cell))).toBe("\x1b[<35;7;2M");
+  expect(text(mouse.encode(term, input("motion", 6.8, 1.8), cell))).toBe("");
+  expect(text(mouse.encode(term, input("motion", 7.1, 1.2), cell))).toBe("\x1b[<35;8;2M");
+
+  term.write(utf8("\x1b[?1000h"));
+  expect(mouse.tracking(term)).toBe("click");
+
+  term.write(utf8("\x1b[?1002h\x1b[?1002l"));
+  expect(mouse.tracking(term)).toBe("none");
+  expect(text(mouse.encode(term, input("press", 1.2, 1.2, { button: "left" }), cell))).toBe("");
+
+  term.write(utf8("\x1b[?1000l\x1b[?1003l"));
+  expect(term.mouseTracking).toBe(false);
+  expect(mouse.tracking(term)).toBe("none");
+
+  mouse.free();
+  term.free();
 });

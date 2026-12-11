@@ -25,6 +25,7 @@ const mounted = new Map<string, Mounted>();
 const events: (Event | EventGap)[] = [];
 const clientLinks: Link[] = [];
 const frames: Extract<ToPage, { type: "frame" }>[] = [];
+const mouseModes = new Map<number, Extract<ToPage, { type: "mouse" }>["tracking"]>();
 const paints = new Map<number, FrameRequestCallback>();
 let nextPaint = 0;
 
@@ -37,6 +38,7 @@ const harness = {
     const worker = new Worker("./worker.js", { type: "module" });
     worker.addEventListener("message", ({ data }: MessageEvent<ToPage>) => {
       if (data.type === "frame") frames.push(data);
+      else if (data.type === "mouse") mouseModes.set(data.mount, data.tracking);
     });
     client = await connect({ url, worker, wasm: "./ghostty-vt.wasm" });
     client.onEvent((event) => events.push(event));
@@ -67,6 +69,7 @@ const harness = {
   },
 
   frames: () => frames,
+  mouse: (): Extract<ToPage, { type: "mouse" }>["tracking"] => [...mouseModes.values()].at(-1) ?? "none",
   pendingPaints: () => paints.size,
   holdPaints(): void {
     window.requestAnimationFrame = (callback) => {
