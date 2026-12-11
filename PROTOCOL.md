@@ -963,6 +963,22 @@ the server's user can. The `Origin` allowlist only keeps pages from other
 origins, open in a browser on an admitted node, off the server. This is a
 deliberate trade-off for version 2.
 
+### Trusted proxy
+
+`serve --proxy-port PORT` adds a plaintext WebSocket listener on 127.0.0.1
+using the same binary framing. Only use it on a single-user host where
+every local process is trusted. The proxy must authenticate callers,
+validate browser origins, terminate TLS and replace any client-supplied
+`X-Clankermux-Access` header. The listener rejects a missing or unknown
+value with HTTP 403. This header is a permission selection, not a credential.
+
+* `watch` allows listing, subscribing, inspecting, reading, tailing and
+  describing. All opens are read-only.
+* `interact` also allows writable attachments and `send` on sessions with
+  a writable attachment on that connection. Typing in a shell can grant
+  the full privileges of the server user.
+* `control` permits all operations.
+
 ## Limits
 
 Announced in `WELCOME.limits`. `control_body` bounds client-sent JSON

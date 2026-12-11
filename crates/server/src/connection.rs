@@ -104,10 +104,26 @@ impl Writer {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Access {
+    Watch,
+    Interact,
+    Control,
+}
+
 pub async fn serve_connection<S: AsyncRead + AsyncWrite + Send + 'static>(
     stream: S,
     registry: Arc<Registry>,
     accepted: tokio::time::Instant,
+) {
+    serve_with_access(stream, registry, accepted, Access::Control).await;
+}
+
+pub(crate) async fn serve_with_access<S: AsyncRead + AsyncWrite + Send + 'static>(
+    stream: S,
+    registry: Arc<Registry>,
+    accepted: tokio::time::Instant,
+    access: Access,
 ) {
     let (mut reader, socket) = tokio::io::split(stream);
     let (tx, rx) = mpsc::unbounded_channel::<Outgoing>();
@@ -130,6 +146,7 @@ pub async fn serve_connection<S: AsyncRead + AsyncWrite + Send + 'static>(
         close_rx,
     ));
     let mut state = Connection {
+        access,
         registry,
         writer,
         decoder: FrameDecoder::default(),
@@ -254,6 +271,7 @@ pub fn reply(writer: &Writer, id: i64, outcome: Result<serde_json::Value, Fail>)
 }
 
 struct Connection {
+    access: Access,
     registry: Arc<Registry>,
     writer: Writer,
     decoder: FrameDecoder,
@@ -386,6 +404,17 @@ impl Connection {
                 return ControlFlow::Break(());
             }
         };
+        if !self.permits(&request) {
+            reply(
+                &self.writer,
+                request.id,
+                Err((
+                    ErrorCode::ReadOnly,
+                    "operation not allowed on this connection".into(),
+                )),
+            );
+            return ControlFlow::Continue(());
+        }
         control::dispatch(
             &self.registry,
             &self.writer,
@@ -394,6 +423,26 @@ impl Connection {
             request,
         );
         ControlFlow::Continue(())
+    }
+
+    fn permits(&self, request: &proto::Request) -> bool {
+        if self.access == Access::Control {
+            return true;
+        }
+        match request.method.as_str() {
+            "list" | "subscribe" | "inspect" | "read" | "tail" | "describe" => true,
+            "send" if self.access == Access::Interact => {
+                let Some(id) = request.params["session"].as_str() else {
+                    return false;
+                };
+                self.channels.values().any(|handle| {
+                    !handle.read_only
+                        && handle.state() == ChannelState::Open
+                        && handle.session().is_some_and(|s| s.lock().unwrap().id == id)
+                })
+            }
+            _ => false,
+        }
     }
 
     fn handle(&self, channel: u32) -> Option<&Handle> {
@@ -434,7 +483,7 @@ impl Connection {
             self.error(channel, ErrorCode::Internal, "server stopping");
             return;
         }
-        let open: Open = match serde_json::from_slice(payload) {
+        let mut open: Open = match serde_json::from_slice(payload) {
             Ok(open) => open,
             Err(err) => {
                 self.error(
@@ -445,6 +494,9 @@ impl Connection {
                 return;
             }
         };
+        if self.access == Access::Watch {
+            open.read_only = true;
+        }
         if let Some(size) = &open.viewport
             && let Err((code, message)) = session::check_size(size)
         {

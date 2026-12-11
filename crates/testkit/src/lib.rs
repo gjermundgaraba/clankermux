@@ -47,6 +47,8 @@ impl Server {
         let socket = dir.path().join("sock");
         let config = server::Config {
             limits,
+            log_dir: None,
+            preserve_env: false,
             shell: vec!["/bin/sh".into()],
             home: dir.path().to_path_buf(),
             version: "test".into(),

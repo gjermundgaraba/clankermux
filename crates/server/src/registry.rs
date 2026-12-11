@@ -43,6 +43,8 @@ pub struct Config {
     pub state_dir: PathBuf,
     pub socket: AbsolutePath,
     pub park: ParkTiming,
+    pub log_dir: Option<PathBuf>,
+    pub preserve_env: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +119,22 @@ impl State {
 }
 
 impl Registry {
+    fn output_log(&self, id: &str) -> Result<Option<File>, Fail> {
+        self.config
+            .log_dir
+            .as_ref()
+            .map(|dir| {
+                use std::os::unix::fs::OpenOptionsExt;
+                File::options()
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(dir.join(format!("{id}.log")))
+            })
+            .transpose()
+            .map_err(internal)
+    }
+
     pub fn new(config: Config) -> io::Result<Arc<Self>> {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         std::fs::DirBuilder::new()
@@ -496,8 +514,15 @@ impl Registry {
             cell_height: None,
         })?;
         let id = uuid::Uuid::new_v4().to_string();
+        let log = self.output_log(&id)?;
         let mut env = BTreeMap::from([("TERM".to_string(), "xterm-ghostty".to_string())]);
-        env.extend(params.env.unwrap_or_default());
+        env.extend(
+            params
+                .env
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(name, _)| !self.config.preserve_env || std::env::var_os(name).is_none()),
+        );
         env.insert("CLANKERMUX_SESSION".into(), id.clone());
         env.insert(
             "CLANKERMUX_SOCKET".into(),
@@ -564,7 +589,7 @@ impl Registry {
             due,
             self.shutdown.clone(),
         ));
-        tokio::spawn(read_pty(self.clone(), shared.clone(), master.clone()));
+        tokio::spawn(read_pty(self.clone(), shared.clone(), master.clone(), log));
         tokio::spawn(wait_child(self.clone(), shared, child));
         tokio::spawn(write_input(master, input_rx));
         Ok(snapshot)
@@ -576,6 +601,20 @@ impl Registry {
         self.emit_all(events);
         let remove = snapshot.on_exit == OnExit::Remove;
         let id = snapshot.id.clone();
+        if let Some(dir) = &self.config.log_dir {
+            use std::os::unix::fs::OpenOptionsExt;
+            let result = File::options()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(dir.join(format!("{id}.exit")))
+                .and_then(|file| {
+                    serde_json::to_writer(file, &snapshot.exit).map_err(io::Error::other)
+                });
+            if let Err(error) = result {
+                tracing::error!(session = id, %error, "terminal exit status was not recorded");
+            }
+        }
         self.emit(Event::SessionExited { session: snapshot });
         if self.is_stopping() {
             return;
@@ -739,7 +778,14 @@ fn new_terminal(
     Ok(term)
 }
 
-async fn read_pty(registry: Arc<Registry>, session: Shared, master: Arc<AsyncFd<OwnedFd>>) {
+async fn read_pty(
+    registry: Arc<Registry>,
+    session: Shared,
+    master: Arc<AsyncFd<OwnedFd>>,
+    log: Option<File>,
+) {
+    use tokio::io::AsyncWriteExt;
+    let mut log = log.map(tokio::fs::File::from_std);
     let mut buf = vec![0u8; 64 * 1024];
     loop {
         let Ok(mut guard) = master.readable().await else {
@@ -751,6 +797,12 @@ async fn read_pty(registry: Arc<Registry>, session: Shared, master: Arc<AsyncFd<
             // EOF, or EIO: how Linux reports the slave side closing.
             Ok(Ok(0) | Err(_)) => break,
             Ok(Ok(n)) => {
+                if let Some(file) = &mut log
+                    && let Err(err) = file.write_all(&buf[..n]).await
+                {
+                    tracing::error!(error = %err, "terminal log write failed");
+                    log = None;
+                }
                 let events = {
                     let mut s = session.lock().unwrap();
                     s.output(&buf[..n]);
@@ -760,6 +812,11 @@ async fn read_pty(registry: Arc<Registry>, session: Shared, master: Arc<AsyncFd<
             }
             Err(_would_block) => {}
         }
+    }
+    if let Some(mut file) = log
+        && let Err(err) = file.flush().await
+    {
+        tracing::error!(error = %err, "terminal log flush failed");
     }
     let ended = {
         let mut s = session.lock().unwrap();

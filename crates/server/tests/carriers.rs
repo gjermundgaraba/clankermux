@@ -262,3 +262,62 @@ async fn a_silent_connection_closes_within_hello_timeout() {
         "{elapsed:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn proxy_restricts_watch_and_interactive_connections() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let server = start(Limits::default());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(server::ws::serve_proxy(listener, server.registry.clone()));
+    let connect = |access: &'static str| async move {
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let mut request = format!("ws://{addr}/").into_client_request().unwrap();
+        if !access.is_empty() {
+            request
+                .headers_mut()
+                .insert("x-clankermux-access", access.parse().unwrap());
+        }
+        let (ws, _) = tokio_tungstenite::client_async(request, stream).await?;
+        let mut client = Client::over(server::ws::WsStream::new(ws, Limits::default().max_frame));
+        client.hello().await;
+        Ok::<_, WsError>(client)
+    };
+    assert!(
+        matches!(connect("").await,Err(WsError::Http(response)) if response.status()==StatusCode::FORBIDDEN)
+    );
+    let mut admin = connect("control").await.unwrap();
+    let session = admin.create(json!({"argv":["/bin/cat"]})).await;
+    for mode in ["watch", "interact"] {
+        let mut client = connect(mode).await.unwrap();
+        let send = json!({"session":session.id,"text":"paste\n"});
+        assert_eq!(
+            client.request("create", json!({})).await.unwrap_err().code,
+            ErrorCode::ReadOnly
+        );
+        assert_eq!(
+            client.request("send", send.clone()).await.unwrap_err().code,
+            ErrorCode::ReadOnly
+        );
+        client
+            .open(1, json!({"session":session.id,"read_only":false}))
+            .await;
+        client.bootstrap(1).await;
+        if mode == "watch" {
+            client.send(FrameType::Input, 1, b"x").await;
+            assert_eq!(client.expect_error(1).await, ErrorCode::ReadOnly);
+            client
+                .send_json(FrameType::Viewport, 1, &json!({"cols":120,"rows":24}))
+                .await;
+            assert_eq!(client.expect_error(1).await, ErrorCode::ReadOnly);
+            assert_eq!(
+                client.request("send", send).await.unwrap_err().code,
+                ErrorCode::ReadOnly
+            );
+        } else {
+            client.request("send", send).await.unwrap();
+            wait_text(&mut admin, &session.id, "paste").await;
+        }
+    }
+    task.abort();
+}

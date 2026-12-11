@@ -10,13 +10,64 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpListener;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
-use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::Registry;
-use crate::connection::serve_connection;
+use crate::connection::{Access, serve_connection, serve_with_access};
 use crate::tls::Tls;
+
+/// A trusted reverse proxy authenticates clients and sets the access header.
+pub async fn serve_proxy(listener: TcpListener, registry: Arc<Registry>) -> io::Result<()> {
+    if !listener.local_addr()?.ip().is_loopback() {
+        return Err(invalid("proxy must listen on loopback"));
+    }
+    let limits = registry.config.limits;
+    let timeout = Duration::from_millis(limits.hello_timeout);
+    let ceiling = message_ceiling(limits.max_frame);
+    let connections = registry.connections.clone();
+    crate::serve_tcp_with(listener, connections, move |stream, accepted| {
+        let registry = registry.clone();
+        async move {
+            let mut access = Access::Watch;
+            #[allow(clippy::result_large_err)]
+            let check =
+                |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
+                    access = match request
+                        .headers()
+                        .get("x-clankermux-access")
+                        .map(HeaderValue::as_bytes)
+                    {
+                        Some(b"watch") => Access::Watch,
+                        Some(b"interact") => Access::Interact,
+                        Some(b"control") => Access::Control,
+                        _ => {
+                            let mut refused = ErrorResponse::new(None);
+                            *refused.status_mut() = StatusCode::FORBIDDEN;
+                            return Err(refused);
+                        }
+                    };
+                    Ok(response)
+                };
+            let config = WebSocketConfig::default()
+                .max_message_size(Some(ceiling))
+                .max_frame_size(Some(ceiling));
+            let upgrade =
+                tokio_tungstenite::accept_hdr_async_with_config(stream, check, Some(config));
+            if let Ok(Ok(ws)) = tokio::time::timeout_at(accepted + timeout, upgrade).await {
+                serve_with_access(
+                    WsStream::new(ws, limits.max_frame),
+                    registry,
+                    accepted,
+                    access,
+                )
+                .await;
+            }
+        }
+    })
+    .await
+}
 
 pub async fn serve_ws(
     listener: TcpListener,

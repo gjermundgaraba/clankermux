@@ -162,6 +162,8 @@ pub fn default_config(socket: AbsolutePath) -> Config {
     };
     Config {
         limits: proto::Limits::default(),
+        log_dir: None,
+        preserve_env: false,
         shell: vec![shell],
         home,
         version: env!("CARGO_PKG_VERSION").into(),

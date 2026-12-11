@@ -444,6 +444,8 @@ async fn the_lock_refuses_a_second_server() {
     let second = || {
         server::Registry::new(server::Config {
             limits: fast_limits(),
+            log_dir: None,
+            preserve_env: false,
             shell: vec!["/bin/sh".into()],
             home: dir.path().to_path_buf(),
             version: "test".into(),

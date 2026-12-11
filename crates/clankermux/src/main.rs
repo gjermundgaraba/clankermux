@@ -507,6 +507,10 @@ async fn serve(socket: PathBuf, args: ServeArgs) -> Result<(), Fail> {
     let ServeArgs {
         tcp,
         ws: ws_bind,
+        proxy_port,
+        log_dir,
+        preserve_env,
+        remove_grace_ms,
         origin,
         tls_cert,
         tls_key,
@@ -524,6 +528,12 @@ async fn serve(socket: PathBuf, args: ServeArgs) -> Result<(), Fail> {
     };
     let socket = server::AbsolutePath::new(&socket)?;
     let mut config = server::default_config(socket.clone());
+    if let Some(dir) = log_dir {
+        std::fs::create_dir_all(&dir)?;
+        config.log_dir = Some(dir);
+    }
+    config.preserve_env = preserve_env;
+    config.limits.remove_grace = remove_grace_ms.unwrap_or(config.limits.remove_grace);
     if let Some(ring) = ring {
         config.limits.ring = ring;
     }
@@ -566,6 +576,11 @@ async fn serve(socket: PathBuf, args: ServeArgs) -> Result<(), Fail> {
             listener,
             registry.clone(),
         ));
+    }
+    if let Some(port) = proxy_port {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        eprintln!("proxy listening on ws://{}", listener.local_addr()?);
+        tasks.spawn(server::ws::serve_proxy(listener, registry.clone()));
     }
     if let Some((listener, tls)) = ws_listener {
         eprintln!("listening on wss://{}", listener.local_addr()?);
@@ -696,6 +711,18 @@ struct SendArgs {
 
 #[derive(Args)]
 struct ServeArgs {
+    /// Accept WebSocket from a trusted proxy on IPv4 loopback. Requires X-Clankermux-Access.
+    #[arg(long)]
+    proxy_port: Option<u16>,
+    /// Save raw terminal output in DIR/<session>.log. The caller owns retention.
+    #[arg(long, value_name = "DIR")]
+    log_dir: Option<PathBuf>,
+    /// Keep inherited environment variables when creating sessions.
+    #[arg(long)]
+    preserve_env: bool,
+    /// Retain automatically removed sessions this long after exit.
+    #[arg(long)]
+    remove_grace_ms: Option<u64>,
     /// Also listen on the tailnet address, plaintext.
     #[arg(long, value_name = "PORT", num_args = 0..=1, default_missing_value = "7437")]
     tcp: Option<u16>,
