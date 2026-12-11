@@ -437,17 +437,22 @@ async fn send_sends_one_request_even_for_empty_text() {
     assert!(stderr.contains("not_running"));
 }
 
-fn serve(dir: &std::path::Path) -> Child {
+fn serve_with(dir: &std::path::Path, extra: &[&str]) -> Child {
     tokio::process::Command::new(env!("CARGO_BIN_EXE_clankermux"))
         .arg("--socket")
         .arg(dir.join("sock"))
         .args(["serve", "--park-timing", "3600,0.2,0.2,1"])
+        .args(extra)
         .env("XDG_STATE_HOME", dir.join("state"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .spawn()
         .unwrap()
+}
+
+fn serve(dir: &std::path::Path) -> Child {
+    serve_with(dir, &[])
 }
 
 async fn connect_when_up(dir: &std::path::Path) -> Connection {
@@ -1288,4 +1293,79 @@ async fn the_server_reports_its_release() {
     assert_eq!(code, 0, "{err}");
     let one: proto::catalog::Description = serde_json::from_str(&shown).unwrap();
     assert_eq!(one.version, env!("CARGO_PKG_VERSION"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_configures_ring_and_scrollback() {
+    let small_dir = tempfile::tempdir().unwrap();
+    let _small = serve_with(
+        small_dir.path(),
+        &["--ring", "64KiB", "--scrollback", "4096"],
+    );
+    let conn = connect_when_up(small_dir.path()).await;
+    assert_eq!(conn.welcome.limits.ring, 64 * 1024);
+    assert_eq!(conn.welcome.limits.scrollback, 4096);
+    assert_eq!(conn.welcome.limits.max_frame, Limits::default().max_frame);
+
+    let session = create(
+        &conn,
+        json!({
+            "rows": 4,
+            "argv": [
+                "/bin/sh",
+                "-c",
+                "seq 1 6000 | sed 's/^/line-0000000000-/'; echo END; exec cat",
+            ],
+        }),
+    )
+    .await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let read: Read = loop {
+        let read: Read = conn
+            .call(
+                "read",
+                json!({"session": session.id, "scrollback": 100_000}),
+            )
+            .await
+            .unwrap();
+        if read.text.contains("END") {
+            break read;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{read:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let lines = read.text.lines().count();
+    assert!(lines < 6000, "{lines} lines retained");
+    assert!(read.text.contains("line-0000000000-6000\nEND"));
+
+    let inspected = inspect(&conn, &session.id).await;
+    let tail: Tail = conn
+        .call("tail", json!({"session": session.id, "after": 0}))
+        .await
+        .unwrap();
+    assert!(tail.truncated);
+    assert!(tail.start_offset > 0);
+    assert!(inspected.offset - tail.start_offset <= 64 * 1024);
+
+    let large_dir = tempfile::tempdir().unwrap();
+    let _large = serve_with(
+        large_dir.path(),
+        &["--ring", "16MiB", "--scrollback", "64M"],
+    );
+    let conn = connect_when_up(large_dir.path()).await;
+    assert_eq!(conn.welcome.limits.ring, 16 * 1024 * 1024);
+    assert_eq!(conn.welcome.limits.scrollback, 64 * 1024 * 1024);
+
+    let bad_dir = tempfile::tempdir().unwrap();
+    let sock = bad_dir.path().join("sock");
+    let sock = sock.to_str().unwrap();
+    for args in [
+        &["serve", "--ring", "0"][..],
+        &["serve", "--ring", "bogus"][..],
+        &["serve", "--scrollback", "-1"][..],
+        &["serve", "--scrollback", "1.5M"][..],
+    ] {
+        let (code, _, err) = run_on(sock, args).await;
+        assert_eq!(code, 2, "{args:?}: {err}");
+    }
 }

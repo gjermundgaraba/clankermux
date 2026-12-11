@@ -459,7 +459,7 @@ export interface Limits {
   continuation: number;
   /** Label bytes. */
   label: number;
-  /** Bytes per `cwd`, `title`, `pwd`, and `argv`. */
+  /** Bytes per `cwd`, `title`, and `pwd`. */
   text: number;
   /** Retained markers per session. */
   markers: number;

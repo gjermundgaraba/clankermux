@@ -88,15 +88,10 @@ async fn label_and_text_are_bounded_everywhere() {
             .await,
         ErrorCode::LimitExceeded
     );
-    assert_eq!(
-        c.err(
-            "create",
-            json!({"argv": ["/bin/sh", "-c", "a".repeat(30), "a".repeat(30)]})
-        )
-        .await,
-        ErrorCode::LimitExceeded,
-        "argv is bounded as a whole: two elements under the limit, over it together"
-    );
+    let big_arg = "a".repeat(60);
+    let big_argv = vec!["/bin/sh".into(), "-c".into(), ":".into(), big_arg];
+    let created = c.create(json!({"argv": big_argv, "cwd": "/tmp"})).await;
+    assert_eq!(created.argv, big_argv);
     let session = c
         .create(json!({"label": "12345678", "argv": ["/bin/cat"], "cwd": "/tmp"}))
         .await;
@@ -229,7 +224,7 @@ fn default_limits_keep_the_largest_replies_under_max_frame() {
         id: "a8098c1a-f86e-11da-bd1a-00112444be1e".into(),
         label: worst_text(proto::cap(limits.label)),
         status: Status::Running,
-        argv: vec![worst_text(proto::cap(limits.text))],
+        argv: vec![worst_text(proto::cap(limits.control_body) / 6)],
         cwd: worst_text(proto::cap(limits.text)),
         pid: Some(u32::MAX),
         cols: u16::MAX,
@@ -380,4 +375,94 @@ async fn continuation_bounds_a_snapshot_until_the_sequence_ends() {
     wait_text(&mut c, &session.id, "done").await;
     c.open(1, json!({"session": session.id})).await;
     c.bootstrap(1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn argv_accepts_payloads_above_text_up_to_control_body() {
+    let limits = Limits::default();
+    let server = start(limits);
+    let mut c = client(&server).await;
+
+    let mut script = String::new();
+    for i in 0..80 {
+        use std::fmt::Write as _;
+        let _ = writeln!(script, "# line {i:02} {}", "x".repeat(40));
+    }
+    script.push_str("echo LARGE_ARGV_OK\nexec cat\n");
+    assert!(script.len() > proto::cap(limits.text));
+    let session = c.create(json!({"argv": ["/bin/sh", "-c", script]})).await;
+    wait_text(&mut c, &session.id, "LARGE_ARGV_OK").await;
+    assert_eq!(c.inspect(&session.id).await.argv[2], script);
+
+    let big_arg = "a".repeat(proto::cap(limits.control_body) - 1024);
+    let large = c
+        .create(json!({"argv": ["/bin/sh", "-c", "echo BIG_OK; exec cat", "--", big_arg]}))
+        .await;
+    wait_text(&mut c, &large.id, "BIG_OK").await;
+    assert_eq!(c.inspect(&large.id).await.argv[4], big_arg);
+
+    let oversized = serde_json::to_vec(&json!({
+        "id": 999,
+        "method": "create",
+        "params": {"argv": ["/bin/sh", "-c", "a".repeat(proto::cap(limits.control_body))]},
+    }))
+    .unwrap();
+    assert!(oversized.len() > proto::cap(limits.control_body));
+    let _ = c
+        .stream
+        .write_all(&encode_frame(FrameType::Request, 0, &oversized))
+        .await;
+    let (header, body) = c.recv_json().await;
+    assert_eq!(header.channel, 0);
+    assert_eq!(body["code"], "protocol_error");
+    assert!(c.recv().await.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_with_large_argv_stay_under_max_frame() {
+    let limits = Limits::default();
+    let server = start(limits);
+    let mut c = client(&server).await;
+    let payload = "a".repeat(50 * 1024);
+    let count = 25;
+    assert!(count < proto::cap(limits.page));
+    let mut ids = std::collections::BTreeSet::new();
+    for _ in 0..count {
+        let session = c
+            .create(json!({"argv": ["/bin/sh", "-c", ":", payload]}))
+            .await;
+        ids.insert(session.id);
+    }
+
+    let mut seen = std::collections::BTreeSet::new();
+    let mut after = None;
+    let mut pages = 0;
+    loop {
+        let reply = c.ok("list", json!({"after": after})).await;
+        let page: Page = serde_json::from_value(reply.clone()).unwrap();
+        pages += 1;
+        let encoded = serde_json::to_vec(&json!({"id": 1, "result": reply})).unwrap();
+        assert!(encoded.len() as u64 <= limits.max_frame);
+        assert!(page.sessions.len() < count);
+        for s in &page.sessions {
+            assert_eq!(s.argv[3].len(), payload.len());
+            assert!(seen.insert(s.id.clone()));
+        }
+        match page.next {
+            Some(next) => after = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(seen, ids);
+    assert!(pages >= 2);
+
+    let reply = c.ok("subscribe", json!({})).await;
+    let page: Page = serde_json::from_value(reply.clone()).unwrap();
+    let encoded = serde_json::to_vec(&json!({"id": 1, "result": reply})).unwrap();
+    assert!(encoded.len() as u64 <= limits.max_frame);
+    assert!(page.sessions.len() < count);
+    assert_eq!(
+        page.next.as_deref(),
+        Some(page.sessions.last().unwrap().id.as_str())
+    );
 }

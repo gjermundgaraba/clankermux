@@ -20,7 +20,7 @@ pub struct Limits {
     pub continuation: u64,
     /// Label bytes.
     pub label: u64,
-    /// Bytes per `cwd`, `title`, `pwd`, and `argv`.
+    /// Bytes per `cwd`, `title`, and `pwd`.
     pub text: u64,
     /// Retained markers per session.
     pub markers: u64,
@@ -52,7 +52,7 @@ impl Default for Limits {
             label: 256,
             text: 2048,
             markers: 1024,
-            records: 198,
+            records: 187,
             commands: 64,
             page: 32,
             hello_timeout: 10_000,

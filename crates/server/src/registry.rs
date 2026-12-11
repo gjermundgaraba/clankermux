@@ -686,10 +686,11 @@ fn check_command(
     env: Option<&BTreeMap<String, String>>,
     limits: &Limits,
 ) -> Result<(), Fail> {
-    if cwd.len() > proto::cap(limits.text)
-        || argv.iter().map(String::len).sum::<usize>() > proto::cap(limits.text)
-    {
-        return Err((ErrorCode::LimitExceeded, "cwd or argv too long".into()));
+    if cwd.len() > proto::cap(limits.text) {
+        return Err((ErrorCode::LimitExceeded, "cwd too long".into()));
+    }
+    if argv.iter().map(String::len).sum::<usize>() > proto::cap(limits.control_body) {
+        return Err((ErrorCode::LimitExceeded, "argv too long".into()));
     }
     if argv.is_empty()
         || argv
@@ -909,6 +910,47 @@ mod tests {
         assert_eq!(
             TIMING.next_due(Unparked::at(t0 + secs(10)), Some(t0)),
             t0 + secs(12)
+        );
+    }
+
+    #[test]
+    fn check_command_caps_argv_by_control_body_independently_of_text() {
+        let limits = Limits {
+            text: 32,
+            control_body: 128,
+            ..Limits::default()
+        };
+        assert!(
+            check_command(
+                &["/bin/sh".into(), "-c".into(), "a".repeat(64)],
+                "/tmp",
+                None,
+                &limits
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            check_command(
+                &[
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    "a".repeat(60),
+                    "b".repeat(60)
+                ],
+                "/tmp",
+                None,
+                &limits
+            ),
+            Err((ErrorCode::LimitExceeded, "argv too long".into()))
+        );
+        assert_eq!(
+            check_command(
+                &["/bin/cat".into()],
+                &format!("/tmp/{}", "a".repeat(32)),
+                None,
+                &limits
+            ),
+            Err((ErrorCode::LimitExceeded, "cwd too long".into()))
         );
     }
 }

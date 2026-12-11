@@ -489,9 +489,9 @@ AttachmentInfo
 `restored` means the session was running when a previous server
 incarnation stopped. It has a screen but no process and no exit.
 
-`cwd`, `title`, `pwd`, and `argv` as a whole are at most `limits.text`
-bytes each; longer values are refused at `create` and truncated when
-reported by the program.
+`cwd`, `title`, and `pwd` are at most `limits.text` bytes each; longer
+values are refused at `create` and truncated when reported by the
+program. `argv` as a whole is bounded by `limits.control_body`.
 
 ### Events
 
@@ -964,10 +964,11 @@ deliberate trade-off for version 2.
 
 ## Limits
 
-Announced in `WELCOME.limits`. `control_body` bounds client-sent JSON;
-server-sent JSON is bounded by `max_frame`: the defaults for `records`,
-`text`, `label` and `attachments` keep the largest `inspect` reply under
-the default `max_frame`, and a `list` or `subscribe` page holds fewer than `page`
+Announced in `WELCOME.limits`. `control_body` bounds client-sent JSON
+(including `create`'s `argv`); server-sent JSON is bounded by `max_frame`:
+the defaults for `control_body`, `records`, `text`, `label` and
+`attachments` keep the largest `inspect` reply under the default
+`max_frame`, and a `list` or `subscribe` page holds fewer than `page`
 sessions when more would not fit (`next` still names the last one sent).
 
 | Field          | Default    | Meaning                                       |
@@ -979,9 +980,9 @@ sessions when more would not fit (`next` still names the last one sent).
 | `scrollback`   | 10 MiB     | Scrollback per session                        |
 | `continuation` | 8 MiB      | Continuation tracking per session             |
 | `label`        | 256        | Label bytes                                   |
-| `text`         | 2048       | Bytes per `cwd`, `title`, `pwd`, and `argv`   |
+| `text`         | 2048       | Bytes per `cwd`, `title`, and `pwd`           |
 | `markers`      | 1024       | Retained markers per session                  |
-| `records`      | 198        | Program status records per session            |
+| `records`      | 187        | Program status records per session            |
 | `commands`     | 64         | Commands kept per session                     |
 | `page`         | 32         | Sessions per `list` or `subscribe` reply      |
 | `hello_timeout`| 10000      | Milliseconds allowed for `HELLO`              |

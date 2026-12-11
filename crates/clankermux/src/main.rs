@@ -68,7 +68,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Run the server.
-    Serve(Carriers),
+    Serve(ServeArgs),
     /// Start a session; `argv` after `--`, the login shell by default.
     Create(CreateArgs),
     /// List sessions.
@@ -501,17 +501,19 @@ fn session_line(s: &Session) {
     ));
 }
 
-async fn serve(socket: PathBuf, carriers: Carriers) -> Result<(), Fail> {
+async fn serve(socket: PathBuf, args: ServeArgs) -> Result<(), Fail> {
     use tokio::signal::unix::{SignalKind, signal};
 
-    let Carriers {
+    let ServeArgs {
         tcp,
         ws: ws_bind,
         origin,
         tls_cert,
         tls_key,
+        ring,
+        scrollback,
         park_timing,
-    } = carriers;
+    } = args;
     let origins = origin
         .iter()
         .map(|o| server::ws::origin(o).map_err(Fail::Usage))
@@ -522,6 +524,12 @@ async fn serve(socket: PathBuf, carriers: Carriers) -> Result<(), Fail> {
     };
     let socket = server::AbsolutePath::new(&socket)?;
     let mut config = server::default_config(socket.clone());
+    if let Some(ring) = ring {
+        config.limits.ring = ring;
+    }
+    if let Some(scrollback) = scrollback {
+        config.limits.scrollback = scrollback;
+    }
     if let Some(park) = park_timing {
         config.park = park;
     }
@@ -682,7 +690,7 @@ struct SendArgs {
 }
 
 #[derive(Args)]
-struct Carriers {
+struct ServeArgs {
     /// Also listen on the tailnet address, plaintext.
     #[arg(long, value_name = "PORT", num_args = 0..=1, default_missing_value = "7437")]
     tcp: Option<u16>,
@@ -707,6 +715,12 @@ struct Carriers {
     /// Private key PEM.
     #[arg(long, value_name = "PATH", requires = "ws", requires = "tls_cert")]
     tls_key: Option<PathBuf>,
+    /// Retained stream bytes per session (`4MiB`, `16M`, `4194304`). [default: 4MiB]
+    #[arg(long, value_name = "SIZE", value_parser = parse_ring_size)]
+    ring: Option<u64>,
+    /// Scrollback bytes per session (`10MiB`, `64M`, `10485760`). [default: 10MiB]
+    #[arg(long, value_name = "SIZE", value_parser = parse_byte_size)]
+    scrollback: Option<u64>,
     /// When running sessions are parked, in seconds (fractions allowed),
     /// for tests: every session every INTERVAL, and a session that
     /// changed once it has been quiet for QUIET or BUSY after its first
@@ -714,6 +728,41 @@ struct Carriers {
     /// park. Also on the last detach and on stop. [default: 300,2,5,30]
     #[arg(long, value_name = "INTERVAL,QUIET,GAP,BUSY", value_parser = parse_park_timing)]
     park_timing: Option<server::ParkTiming>,
+}
+
+const MAX_JSON_INTEGER: u64 = (1 << 53) - 1;
+
+fn parse_byte_size(spec: &str) -> Result<u64, String> {
+    let invalid = || "not a byte size: 4MiB, 16M, 4194304".to_string();
+    let spec = spec.trim();
+    let split = spec
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(spec.len());
+    let (digits, unit) = spec.split_at(split);
+    let value: u64 = digits.parse().map_err(|_| invalid())?;
+    let scale: u64 = match unit.trim().to_ascii_lowercase().as_str() {
+        "" | "b" => 1,
+        "k" | "kib" => 1024,
+        "m" | "mib" => 1024 * 1024,
+        "g" | "gib" => 1024 * 1024 * 1024,
+        "kb" => 1000,
+        "mb" => 1000 * 1000,
+        "gb" => 1000 * 1000 * 1000,
+        _ => return Err(invalid()),
+    };
+    let bytes = value.checked_mul(scale).ok_or_else(invalid)?;
+    if bytes > MAX_JSON_INTEGER || usize::try_from(bytes).ok().is_none_or(|n| n == usize::MAX) {
+        return Err(format!("byte size {spec:?} is too large"));
+    }
+    Ok(bytes)
+}
+
+fn parse_ring_size(spec: &str) -> Result<u64, String> {
+    let bytes = parse_byte_size(spec)?;
+    if bytes == 0 {
+        return Err("ring size must be at least 1 byte".into());
+    }
+    Ok(bytes)
 }
 
 fn parse_park_timing(spec: &str) -> Result<server::ParkTiming, String> {
@@ -1480,5 +1529,30 @@ mod tests {
         .map(|code| code.to_string());
         assert_eq!(codes[..expected.len()], expected);
         assert_eq!(codes[expected.len()..], ["child's"]);
+    }
+
+    #[test]
+    fn byte_sizes_parse_binary_and_decimal_units() {
+        assert_eq!(parse_byte_size("0"), Ok(0));
+        assert_eq!(parse_byte_size("4194304"), Ok(4 * 1024 * 1024));
+        assert_eq!(parse_byte_size("4194304B"), Ok(4 * 1024 * 1024));
+        assert_eq!(parse_byte_size("64k"), Ok(64 * 1024));
+        assert_eq!(parse_byte_size("64KiB"), Ok(64 * 1024));
+        assert_eq!(parse_byte_size("16M"), Ok(16 * 1024 * 1024));
+        assert_eq!(parse_byte_size("16MiB"), Ok(16 * 1024 * 1024));
+        assert_eq!(parse_byte_size("1g"), Ok(1024 * 1024 * 1024));
+        assert_eq!(parse_byte_size("1GiB"), Ok(1024 * 1024 * 1024));
+        assert_eq!(parse_byte_size("10KB"), Ok(10_000));
+        assert_eq!(parse_byte_size("10MB"), Ok(10_000_000));
+        assert_eq!(parse_byte_size("2GB"), Ok(2_000_000_000));
+        assert!(parse_byte_size("").is_err());
+        assert!(parse_byte_size("-1").is_err());
+        assert!(parse_byte_size("1.5M").is_err());
+        assert!(parse_byte_size("10TB").is_err());
+        assert!(parse_byte_size("1000000000GiB").is_err());
+        assert!(parse_byte_size(&(MAX_JSON_INTEGER + 1).to_string()).is_err());
+        assert!(parse_ring_size("0").is_err());
+        assert_eq!(parse_ring_size("1"), Ok(1));
+        assert_eq!(parse_ring_size("8MiB"), Ok(8 * 1024 * 1024));
     }
 }
