@@ -642,6 +642,11 @@ struct CreateArgs {
     cols: Option<u16>,
     #[arg(long)]
     rows: Option<u16>,
+    /// `latest` (default): the most recent viewport report wins;
+    /// `smallest`: the smallest viewport among the attachments; `fixed`:
+    /// only resize changes the size.
+    #[arg(long, value_parser = wire::<SizePolicy>)]
+    size_policy: Option<SizePolicy>,
     /// Keep the session listed after it exits.
     #[arg(long)]
     keep: bool,
@@ -1303,6 +1308,7 @@ async fn create(
         cwd,
         cols,
         rows,
+        size_policy,
         keep,
         env,
         attach,
@@ -1319,6 +1325,7 @@ async fn create(
         cols,
         rows,
         on_exit: keep.then_some(OnExit::Keep),
+        size_policy,
     };
     let created: Session = conn.call("create", params).await?;
     if attach {

@@ -102,6 +102,7 @@ const createParams = {
   cols: 120,
   rows: 40,
   on_exit: "keep",
+  size_policy: "fixed",
 } satisfies CreateParams;
 
 export const vectors = {
@@ -138,7 +139,7 @@ export const vectors = {
     offset: 0,
     marker: 0,
     attachments: [],
-    size: { policy: "latest" },
+    size: { policy: "fixed" },
   } satisfies Session,
   "session/inspect": {
     ...running,

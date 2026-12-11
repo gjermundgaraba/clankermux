@@ -226,6 +226,17 @@ fn client_payloads_refuse_unknown_fields_and_server_payloads_ignore_them() {
     assert!(serde_json::from_str::<Open>(r#"{"session":"s","profile":{"x":0}}"#).is_err());
     assert!(serde_json::from_str::<ReadParams>(r#"{"session":"s","scope":"all"}"#).is_err());
     assert!(serde_json::from_str::<TailParams>(r#"{"session":"s"}"#).is_err());
+    assert!(serde_json::from_str::<CreateParams>(r#"{"size_policy":"largest"}"#).is_err());
+    assert!(serde_json::from_str::<CreateParams>(r#"{"policy":"fixed"}"#).is_err());
+    for (wire, expected) in [
+        ("latest", SizePolicy::Latest),
+        ("smallest", SizePolicy::Smallest),
+        ("fixed", SizePolicy::Fixed),
+    ] {
+        let parsed: CreateParams =
+            serde_json::from_value(serde_json::json!({ "size_policy": wire })).unwrap();
+        assert_eq!(parsed.size_policy, Some(expected));
+    }
 
     let reply: Reply = serde_json::from_str(r#"{"id":1,"result":{},"future":true}"#).unwrap();
     assert_eq!(reply.id, 1);

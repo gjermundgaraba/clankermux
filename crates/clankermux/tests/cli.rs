@@ -1140,6 +1140,63 @@ async fn detach_and_resize_policy_from_the_command_line() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn create_size_policy_from_the_command_line() {
+    let server = start();
+    let conn = connect(&server).await;
+    let socket = server.socket.to_str().unwrap();
+
+    let (code, out, err) = run_on(
+        socket,
+        &[
+            "--json",
+            "create",
+            "--cols",
+            "100",
+            "--rows",
+            "30",
+            "--size-policy",
+            "fixed",
+            "--",
+            "/bin/cat",
+        ],
+    )
+    .await;
+    assert_eq!(code, 0, "{err}");
+    let created: Session = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        (created.cols, created.rows, created.size.policy),
+        (100, 30, SizePolicy::Fixed)
+    );
+    assert_eq!(
+        inspect(&conn, &created.id).await.size.policy,
+        SizePolicy::Fixed
+    );
+
+    let (code, out, err) = run_on(
+        socket,
+        &[
+            "--json",
+            "create",
+            "--size-policy",
+            "smallest",
+            "--",
+            "/bin/cat",
+        ],
+    )
+    .await;
+    assert_eq!(code, 0, "{err}");
+    let smallest: Session = serde_json::from_str(&out).unwrap();
+    assert_eq!(smallest.size.policy, SizePolicy::Smallest);
+
+    let (code, _, _) = run_on(
+        socket,
+        &["create", "--size-policy", "widest", "--", "/bin/cat"],
+    )
+    .await;
+    assert_eq!(code, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn api_lists_and_describes_the_catalog() {
     let server = start();
     let socket = server.socket.to_str().unwrap();

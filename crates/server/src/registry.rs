@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use proto::{
-    ClosedReason, ErrorCode, Event, Exit, FrameType, Limits, Numbered, OnExit, Page, Status,
-    StatusReason, SubscribeParams, Subscribed, encode_json_frame,
+    ClosedReason, ErrorCode, Event, Exit, FrameType, Limits, Numbered, OnExit, Page, SizePolicy,
+    Status, StatusReason, SubscribeParams, Subscribed, encode_json_frame,
 };
 use rustix::process::Signal;
 use tokio::io::unix::AsyncFd;
@@ -542,6 +542,7 @@ impl Registry {
             cwd,
             on_exit: params.on_exit.unwrap_or(OnExit::Remove),
             created_at: now(),
+            size_policy: params.size_policy.unwrap_or(SizePolicy::Latest),
             unparked: Some(Unparked::at(created)),
             ..Session::blank(limits, body)
         };

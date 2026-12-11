@@ -50,7 +50,7 @@ Each method is the protocol method of the same name (PROTOCOL.md has their param
 | Method | Protocol |
 | --- | --- |
 | `describe()`, `describe(method)` | `describe`: the catalog, or one method of it |
-| `create(params?)` | `create`, all its params (`label`, `argv`, `cwd`, `env`, `cols`, `rows`, `on_exit`); resolves with the session. It attaches nothing: `terminal.attach(id)` does. `terminal.size()` is the grid a terminal's container holds, to create at that size |
+| `create(params?)` | `create`, all its params (`label`, `argv`, `cwd`, `env`, `cols`, `rows`, `on_exit`, `size_policy`); resolves with the session. It attaches nothing: `terminal.attach(id)` does. `terminal.size()` is the grid a terminal's container holds, to create at that size |
 | `sessions()` | `list`, paged to its end |
 | `list(after?)` | `list`, one page |
 | `inspect(id)` | `inspect` |
