@@ -2,16 +2,18 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
-import { Engine, type KeyInput, type PackedFrame, RenderState } from "../../src/engine/index.ts";
+import { ENGINE, Engine, type KeyInput, type PackedFrame, RenderState } from "../../src/engine/index.ts";
 import { PACKED_STRIDE, packedText } from "../../src/engine/render.ts";
 import { type Frame, FrameType, type Session, encodeFrame, parseFrame } from "../../src/proto/index.ts";
 
 import type { ToMount } from "../../src/client/mount.ts";
 import { type Link, type ToPage, type ToWorker, runWorker } from "../../src/client/worker.ts";
-import { output, session, welcome } from "./bodies.ts";
+import { alternateEngine, output, session, wasmWithEngine, welcome } from "./bodies.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const wasm = readFileSync(`${here}../../ghostty-vt.wasm`);
+const ALT_ENGINE = alternateEngine();
+const altWasm = wasmWithEngine(wasm, ALT_ENGINE);
 let engine: Engine;
 beforeAll(async () => {
   engine = await Engine.load(wasm);
@@ -73,13 +75,16 @@ class FakeSocket {
     return found!;
   }
 
-  async welcome(incarnation = "i"): Promise<void> {
+  async welcome(incarnation = "i", engine?: string): Promise<void> {
     await vi.waitFor(() => expect(this.bodies(FrameType.Hello)).toHaveLength(1));
-    this.push(FrameType.Welcome, 0, welcome(incarnation));
+    this.push(FrameType.Welcome, 0, welcome(incarnation, engine));
   }
 
-  async serve(sessions: Session[] = [], { incarnation = "i", latest = 0, gap = false } = {}): Promise<void> {
-    await this.welcome(incarnation);
+  async serve(
+    sessions: Session[] = [],
+    { incarnation = "i", latest = 0, gap = false, engine }: { incarnation?: string; latest?: number; gap?: boolean; engine?: string } = {},
+  ): Promise<void> {
+    await this.welcome(incarnation, engine);
     const subscribe = await this.request("subscribe");
     const result =
       subscribe.params.after === undefined ? { sessions, oldest: 1, latest } : { oldest: 1, latest, gap };
@@ -141,13 +146,14 @@ function run(autoPaint = true) {
 
 async function start(
   autoPaint = true,
-  init: { url?: string | undefined; shouldReconnect?: boolean } = {},
+  init: { url?: string | undefined; wasm?: string | undefined; shouldReconnect?: boolean } = {},
 ) {
   const { posted, send } = run(autoPaint);
   const url = "url" in init ? init.url : "wss://127.0.0.1:7438/";
+  const wasmUrl = "wasm" in init ? init.wasm : "ghostty-vt.wasm";
   send({
     type: "init",
-    wasm: "ghostty-vt.wasm",
+    wasm: wasmUrl,
     url,
     client: undefined,
     ...(init.shouldReconnect !== undefined && { shouldReconnect: init.shouldReconnect }),
@@ -1384,4 +1390,237 @@ test("explicit reconnect cancels pending backoff and aborts an in-flight connect
   const recovered = await socket(3);
   await recovered.serve();
   await vi.waitFor(() => expect(worker.connectionLinks().at(-1)).toEqual({ state: "connected", session: undefined }));
+});
+
+test("dynamic wasm keeps a single socket when WELCOME.engine matches the default HELLO.engine", async () => {
+  const fetched: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    fetched.push(url);
+    return { ok: true, status: 200, arrayBuffer: async () => wasm };
+  });
+
+  const worker = await start(true, { wasm: undefined });
+  expect(fetched).toEqual([]);
+  worker.mount(1, "s");
+
+  const server = await socket(0);
+  await server.welcome("i", ENGINE);
+  expect(server.bodies(FrameType.Hello)[0]!.body.engine).toBe(ENGINE);
+
+  await vi.waitFor(() => expect(worker.of("wasm")).toHaveLength(1));
+  expect(worker.of("wasm")[0]!.engine).toBe(ENGINE);
+  worker.send({ type: "wasm", id: worker.of("wasm")[0]!.id, wasm: "http://cdn.test/current.wasm" });
+
+  const subscribe = await server.request("subscribe");
+  server.push(FrameType.Reply, 0, { id: subscribe.id, result: { sessions: [session("s")], oldest: 1, latest: 0 } });
+  const channel = await server.opened("s");
+  bootstrap(server, channel, session("s"), "one-step");
+  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+
+  expect(FakeSocket.all).toHaveLength(1);
+  expect(fetched).toEqual(["http://cdn.test/current.wasm"]);
+});
+
+test("dynamic wasm re-handshakes with a fresh dynamic URL when WELCOME.engine differs, and caches across reconnects", async () => {
+  const fetched: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    fetched.push(url);
+    return {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => (url.endsWith("alt.wasm") ? altWasm : wasm),
+    };
+  });
+
+  const worker = await start(true, { url: undefined, wasm: undefined });
+  worker.mount(1, "s");
+
+  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(1));
+  worker.send({ type: "url", id: worker.of("url")[0]!.id, url: "wss://proxy.test/?ticket=1" });
+  const probe = await socket(0);
+  await probe.welcome("alt-1", ALT_ENGINE);
+  expect(probe.bodies(FrameType.Hello)[0]!.body.engine).toBe(ENGINE);
+
+  await vi.waitFor(() => expect(worker.of("wasm")).toHaveLength(1));
+  expect(worker.of("wasm")[0]!.engine).toBe(ALT_ENGINE);
+  worker.send({ type: "wasm", id: worker.of("wasm")[0]!.id, wasm: "http://cdn.test/alt.wasm" });
+
+  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(2));
+  expect(probe.closed).toBe(true);
+  worker.send({ type: "url", id: worker.of("url")[1]!.id, url: "wss://proxy.test/?ticket=2" });
+
+  const matched = await socket(1);
+  expect(matched.url).toBe("wss://proxy.test/?ticket=2");
+  await matched.serve([session("s")], { incarnation: "alt-1", engine: ALT_ENGINE });
+  expect(matched.bodies(FrameType.Hello)[0]!.body.engine).toBe(ALT_ENGINE);
+  const channel = await matched.opened("s");
+  bootstrap(matched, channel, session("s"), "alt-screen");
+  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+
+  matched.close(1006, "");
+  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(3));
+  worker.send({ type: "url", id: worker.of("url")[2]!.id, url: "wss://proxy.test/?ticket=3" });
+  const reconnected = await socket(2);
+  await reconnected.serve([session("s")], { incarnation: "alt-1", engine: ALT_ENGINE });
+  expect(reconnected.bodies(FrameType.Hello)[0]!.body.engine).toBe(ALT_ENGINE);
+  const resumedChannel = await reconnected.opened("s");
+  expect(reconnected.bodies(FrameType.Open).find((o) => o.channel === resumedChannel)!.body.resume).toBeDefined();
+  expect(worker.of("wasm")).toHaveLength(1);
+  expect(fetched).toEqual(["http://cdn.test/alt.wasm"]);
+});
+
+test("switching engines across reconnects discards the old attachment and recreates render, selection, and key state", async () => {
+  const fetched: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    fetched.push(url);
+    return {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => (url.endsWith("alt.wasm") ? altWasm : wasm),
+    };
+  });
+
+  const worker = await start(true, { wasm: undefined });
+  worker.mount(1, "s");
+
+  const first = await socket(0);
+  await first.welcome("a", ENGINE);
+  await vi.waitFor(() => expect(worker.of("wasm")).toHaveLength(1));
+  worker.send({ type: "wasm", id: worker.of("wasm")[0]!.id, wasm: "http://cdn.test/current.wasm" });
+  const sub1 = await first.request("subscribe");
+  first.push(FrameType.Reply, 0, { id: sub1.id, result: { sessions: [session("s")], oldest: 1, latest: 0 } });
+  bootstrap(first, await first.opened("s"), session("s"), "engine-one");
+  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  worker.to(1, { type: "select", action: "press", at: { x: 0, y: 0 }, time: 0 });
+  worker.to(1, { type: "select", action: "drag", at: { x: 6, y: 0 }, time: 1 });
+  worker.to(1, { type: "select", action: "release", at: { x: 6, y: 0 }, time: 2, copy: 1 });
+  expect(worker.selections().at(-1)?.text).toBe("engine");
+
+  worker.send({ type: "reconnect" });
+  const probe = await socket(1);
+  await probe.welcome("b", ALT_ENGINE);
+  await vi.waitFor(() => expect(worker.of("wasm")).toHaveLength(2));
+  worker.send({ type: "wasm", id: worker.of("wasm")[1]!.id, wasm: "http://cdn.test/alt.wasm" });
+
+  const second = await socket(2);
+  await second.serve([session("s")], { incarnation: "b", latest: 0, gap: true, engine: ALT_ENGINE });
+  expect(second.bodies(FrameType.Hello)[0]!.body.engine).toBe(ALT_ENGINE);
+  const secondChannel = await second.opened("s");
+  expect(second.bodies(FrameType.Open).find((o) => o.channel === secondChannel)!.body.resume).toBeUndefined();
+  bootstrap(second, secondChannel, session("s"), "engine-two");
+  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+
+  worker.to(1, { type: "select", action: "press", at: { x: 0, y: 0 }, time: 10 });
+  worker.to(1, { type: "select", action: "drag", at: { x: 10, y: 0 }, time: 11 });
+  worker.to(1, { type: "select", action: "release", at: { x: 10, y: 0 }, time: 12, copy: 2 });
+  expect(worker.selections().at(-1)?.text).toBe("engine-two");
+
+  worker.to(1, { type: "key", input: key("KeyA", { key: "a" }) });
+  await vi.waitFor(() =>
+    expect(second.sent.filter((f) => f.header.type === FrameType.Input && f.header.channel === secondChannel)).toHaveLength(1),
+  );
+
+  worker.send({ type: "reconnect" });
+  const backProbe = await socket(3);
+  await backProbe.welcome("a", ENGINE);
+  const back = await socket(4);
+  await back.serve([session("s")], { incarnation: "a", latest: 0, gap: true, engine: ENGINE });
+  expect(back.bodies(FrameType.Hello)[0]!.body.engine).toBe(ENGINE);
+  expect(worker.of("wasm")).toHaveLength(2);
+  expect(fetched).toEqual(["http://cdn.test/current.wasm", "http://cdn.test/alt.wasm"]);
+});
+
+test("dynamic wasm reports engine_mismatch or load error without retrying, and retries if the socket drops mid-fetch", async () => {
+  const missing = await start(true, { wasm: undefined });
+  const s0 = await socket(0);
+  await s0.welcome("i", "ghostty-vt@0.0.1");
+  await vi.waitFor(() => expect(missing.of("wasm")).toHaveLength(1));
+  missing.send({ type: "wasm", id: missing.of("wasm")[0]!.id });
+  await vi.waitFor(() =>
+    expect(missing.connectionLinks().at(-1)).toEqual<Link>({
+      state: "ended",
+      reason: "engine_mismatch",
+      code: "engine_mismatch",
+      message: "no ghostty-vt.wasm provided for engine ghostty-vt@0.0.1",
+      retry: false,
+    }),
+  );
+  expect(s0.closed).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(FakeSocket.all).toHaveLength(1);
+
+  const wrong = await start(true, { wasm: undefined });
+  const s1 = await socket(1);
+  await s1.welcome("i", ALT_ENGINE);
+  await vi.waitFor(() => expect(wrong.of("wasm")).toHaveLength(1));
+  wrong.send({ type: "wasm", id: wrong.of("wasm")[0]!.id, wasm: "http://cdn.test/wrong.wasm" });
+  await vi.waitFor(() =>
+    expect(wrong.connectionLinks().at(-1)).toEqual<Link>({
+      state: "ended",
+      reason: "engine_mismatch",
+      code: "engine_mismatch",
+      message: `loaded wasm engine ${ENGINE} does not match server engine ${ALT_ENGINE}`,
+      retry: false,
+    }),
+  );
+  expect(s1.closed).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(FakeSocket.all).toHaveLength(2);
+
+  vi.stubGlobal("fetch", async () => ({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }));
+  const broken = await start(true, { wasm: undefined });
+  const s2 = await socket(2);
+  await s2.welcome("i", ENGINE);
+  await vi.waitFor(() => expect(broken.of("wasm")).toHaveLength(1));
+  broken.send({ type: "wasm", id: broken.of("wasm")[0]!.id, wasm: "http://cdn.test/missing.wasm" });
+  await vi.waitFor(() =>
+    expect(broken.connectionLinks().at(-1)).toMatchObject({
+      state: "ended",
+      reason: "error",
+      retry: false,
+    }),
+  );
+  expect(s2.closed).toBe(true);
+
+  vi.stubGlobal("fetch", async () => ({ ok: true, status: 200, arrayBuffer: async () => altWasm }));
+  const flapping = await start(true, { wasm: undefined });
+  const s3 = await socket(3);
+  await s3.welcome("i", ALT_ENGINE);
+  await vi.waitFor(() => expect(flapping.of("wasm")).toHaveLength(1));
+  flapping.send({ type: "wasm", id: flapping.of("wasm")[0]!.id, wasm: "http://cdn.test/alt.wasm" });
+  const s4 = await socket(4);
+  await s4.welcome("i", ENGINE);
+  await vi.waitFor(() =>
+    expect(flapping.connectionLinks().at(-1)).toEqual<Link>({
+      state: "ended",
+      reason: "engine_mismatch",
+      code: "engine_mismatch",
+      message: `server engine changed from ${ALT_ENGINE} to ${ENGINE} during handshake`,
+      retry: false,
+    }),
+  );
+  expect(s4.closed).toBe(true);
+
+  let releaseFetch!: () => void;
+  let fetches = 0;
+  vi.stubGlobal("fetch", async () => {
+    fetches++;
+    await new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    return { ok: true, status: 200, arrayBuffer: async () => wasm };
+  });
+  const dropped = await start(true, { wasm: undefined });
+  const s5 = await socket(5);
+  await s5.welcome("i", ENGINE);
+  await vi.waitFor(() => expect(dropped.of("wasm")).toHaveLength(1));
+  dropped.send({ type: "wasm", id: dropped.of("wasm")[0]!.id, wasm: "http://cdn.test/current.wasm" });
+  await vi.waitFor(() => expect(releaseFetch).toBeDefined());
+  s5.close(1006, "");
+  releaseFetch();
+
+  const s6 = await socket(6);
+  await s6.serve([], { incarnation: "i", engine: ENGINE });
+  await vi.waitFor(() => expect(dropped.connectionLinks().at(-1)).toEqual({ state: "connected", session: undefined }));
+  expect(fetches).toBe(1);
 });

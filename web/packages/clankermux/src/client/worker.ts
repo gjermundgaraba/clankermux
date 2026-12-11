@@ -33,6 +33,7 @@ import {
   type Open,
   closedLink,
   endedWith,
+  engineMismatchLink,
   lineOf,
   linkOf,
   mountMachine,
@@ -66,7 +67,9 @@ export interface MountInit {
 export type ToWorker =
   | {
       type: "init";
-      wasm: string;
+      /** Static WASM URL, or `undefined` when the page resolves the WASM URL
+       * per `WELCOME.engine` in answer to `{ type: "wasm" }`. */
+      wasm: string | undefined;
       /** Static WebSocket URL, or `undefined` when the page resolves the URL
        * on each connection attempt in answer to `{ type: "url" }`. */
       url: string | undefined;
@@ -80,6 +83,8 @@ export type ToWorker =
   | { type: "reconnect" }
   /** The page's answer to `{ type: "url", id }`. */
   | { type: "url"; id: number; url?: string; error?: string }
+  /** The page's answer to `{ type: "wasm", id, engine }`. */
+  | { type: "wasm"; id: number; wasm?: string; error?: string }
   /** The page's answer to `{ type: "shouldReconnect", id }`. */
   | { type: "shouldReconnect"; id: number; retry: boolean }
   /** A protocol request, answered by a `reply` with its `id`. */
@@ -127,6 +132,8 @@ export type ToPage =
   | { type: "failed"; message: string }
   /** Asks the page to resolve the WebSocket URL for the next attempt. */
   | { type: "url"; id: number }
+  /** Asks the page to resolve the ghostty-vt.wasm URL for `engine`. */
+  | { type: "wasm"; id: number; engine: string }
   /** Asks the page whether to reconnect after a WebSocket close. */
   | { type: "shouldReconnect"; id: number; close: SocketClose; attempt: number }
   | { type: "reply"; id: number; result?: unknown; error?: Failure }
@@ -278,11 +285,14 @@ function failureOf(err: unknown): Failure {
     : { kind: "protocol", message: err instanceof Error ? err.message : String(err) };
 }
 
+class EngineMismatchError extends Error {}
+
 class Hub {
   constructor(readonly post: WorkerPort["postMessage"]) {}
 
-  engine!: Engine;
-  keys!: KeyEncoder;
+  engine: Engine | undefined;
+  private initialized = false;
+  private dynamicWasm = false;
   private staticUrl: string | undefined;
   private customReconnect = false;
   private client: Peer | string = "clankermux-web";
@@ -294,7 +304,12 @@ class Hub {
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private connectAbort: AbortController | undefined;
   private pageRequestId = 0;
+  private readonly engines = new Map<string, { engine: Engine; keys: KeyEncoder }>();
   private readonly pendingUrls = new Map<number, { resolve: (url: string) => void; reject: (err: Error) => void }>();
+  private readonly pendingWasms = new Map<
+    number,
+    { resolve: (url: string | undefined) => void; reject: (err: Error) => void }
+  >();
   private readonly pendingReconnects = new Map<number, (retry: boolean) => void>();
   private readonly backoff = new Backoff();
   private channel = 0;
@@ -306,18 +321,33 @@ class Hub {
 
   async init(message: Extract<ToWorker, { type: "init" }>): Promise<void> {
     this.staticUrl = message.url;
+    this.dynamicWasm = message.wasm === undefined;
     this.customReconnect = message.shouldReconnect ?? false;
     if (message.client) this.client = message.client;
-    try {
-      const wasm = await (await fetch(message.wasm)).arrayBuffer();
-      this.engine = await Engine.load(wasm);
-    } catch (err) {
-      this.post({ type: "failed", message: `cannot load the engine: ${err}` });
-      return;
+    if (message.wasm !== undefined) {
+      try {
+        this.activateEngine(await this.loadWasm(message.wasm));
+      } catch (err) {
+        this.post({ type: "failed", message: `cannot load the engine: ${err}` });
+        return;
+      }
     }
-    this.keys = new KeyEncoder(this.engine);
+    this.initialized = true;
     this.post({ type: "ready" });
     await this.connect(++this.generation);
+  }
+
+  keysFor(engine: Engine): KeyEncoder {
+    const existing = this.engines.get(engine.id);
+    if (existing && existing.engine === engine) return existing.keys;
+    const keys = new KeyEncoder(engine);
+    this.engines.set(engine.id, { engine, keys });
+    return keys;
+  }
+
+  private activateEngine(engine: Engine): void {
+    this.engine = engine;
+    this.keysFor(engine);
   }
 
   answerUrl(id: number, url: string | undefined, error: string | undefined): void {
@@ -326,6 +356,14 @@ class Hub {
     this.pendingUrls.delete(id);
     if (error !== undefined || url === undefined) waiter.reject(new Error(error ?? "url resolver returned no url"));
     else waiter.resolve(url);
+  }
+
+  answerWasm(id: number, wasm: string | undefined, error: string | undefined): void {
+    const waiter = this.pendingWasms.get(id);
+    if (!waiter) return;
+    this.pendingWasms.delete(id);
+    if (error !== undefined) waiter.reject(new EngineMismatchError(error));
+    else waiter.resolve(wasm);
   }
 
   answerReconnect(id: number, retry: boolean): void {
@@ -351,6 +389,11 @@ class Hub {
   }
 
   private refuse(err: unknown): void {
+    if (err instanceof EngineMismatchError) {
+      this.statusAll(`engine_mismatch: ${err.message}`);
+      this.linkAll(engineMismatchLink(err.message));
+      return;
+    }
     this.statusAll(err instanceof Error ? err.message : String(err));
     this.linkAll(endedWith(err, false));
   }
@@ -404,6 +447,53 @@ class Hub {
     });
   }
 
+  private resolveWasm(engine: string, signal: AbortSignal): Promise<string | undefined> {
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) {
+        reject(ClientError.closed("aborted"));
+        return;
+      }
+      const id = ++this.pageRequestId;
+      const onAbort = () => {
+        this.pendingWasms.delete(id);
+        reject(ClientError.closed("aborted"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.pendingWasms.set(id, {
+        resolve: (wasm) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(wasm);
+        },
+        reject: (err) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(err);
+        },
+      });
+      this.post({ type: "wasm", id, engine });
+    });
+  }
+
+  private async loadWasm(url: string, signal?: AbortSignal): Promise<Engine> {
+    const response = await fetch(url, signal ? { signal } : undefined);
+    if (response.ok === false) throw new Error(`HTTP ${response.status}`);
+    return Engine.load(await response.arrayBuffer());
+  }
+
+  private async loadEngineFor(engine: string, signal: AbortSignal): Promise<Engine> {
+    const cached = this.engines.get(engine);
+    if (cached) return cached.engine;
+    const wasmUrl = await this.resolveWasm(engine, signal);
+    if (wasmUrl === undefined) {
+      throw new EngineMismatchError(`no ghostty-vt.wasm provided for engine ${engine}`);
+    }
+    try {
+      return await this.loadWasm(wasmUrl, signal);
+    } catch (err) {
+      if (signal.aborted) throw ClientError.closed("aborted");
+      throw new Error(`cannot load engine ${engine}: ${err}`);
+    }
+  }
+
   private decideReconnect(
     gen: number,
     close: SocketClose | undefined,
@@ -421,7 +511,7 @@ class Hub {
     this.post({ type: "shouldReconnect", id, close: close ?? { code: 1006, reason: "" }, attempt });
   }
 
-  private async openConnection(signal: AbortSignal): Promise<Connection> {
+  private async connectOnce(signal: AbortSignal, engine: string | undefined): Promise<Connection> {
     const url = this.staticUrl ?? (await this.resolveUrl(signal));
     const transport = await SocketTransport.connect(url, signal);
     if (signal.aborted) {
@@ -431,13 +521,59 @@ class Hub {
     const closeOnAbort = () => transport.close();
     signal.addEventListener("abort", closeOnAbort, { once: true });
     try {
-      return await Connection.connect(transport, hello(this.client, ENGINE));
+      return await Connection.connect(transport, hello(this.client, engine));
     } catch (err) {
       if (!(err instanceof ClientError && err.kind === "closed")) transport.close();
       throw err;
     } finally {
       signal.removeEventListener("abort", closeOnAbort);
     }
+  }
+
+  private async openConnection(signal: AbortSignal): Promise<Connection> {
+    const sentEngine = this.engine?.id ?? ENGINE;
+    const conn = await this.connectOnce(signal, sentEngine);
+    if (!this.dynamicWasm) return conn;
+
+    const targetEngine = conn.welcome.engine;
+    if (this.engine?.id === targetEngine && sentEngine === targetEngine) {
+      return conn;
+    }
+
+    let loaded: Engine;
+    try {
+      loaded = await this.loadEngineFor(targetEngine, signal);
+    } catch (err) {
+      conn.close();
+      throw err;
+    }
+
+    if (signal.aborted) {
+      conn.close();
+      throw ClientError.closed("aborted");
+    }
+
+    if (loaded.id !== targetEngine) {
+      conn.close();
+      throw new EngineMismatchError(`loaded wasm engine ${loaded.id} does not match server engine ${targetEngine}`);
+    }
+
+    this.activateEngine(loaded);
+
+    if (sentEngine === targetEngine) {
+      if (conn.closed) throw conn.closed;
+      return conn;
+    }
+
+    conn.close();
+    const matched = await this.connectOnce(signal, loaded.id);
+    if (matched.welcome.engine !== loaded.id) {
+      matched.close();
+      throw new EngineMismatchError(
+        `server engine changed from ${loaded.id} to ${matched.welcome.engine} during handshake`,
+      );
+    }
+    return matched;
   }
 
   private handleConnectError(gen: number, attempt: number, err: unknown): void {
@@ -611,7 +747,7 @@ class Hub {
   }
 
   reconnect(): void {
-    if (!this.engine) return;
+    if (!this.initialized) return;
     this.cancelConnect();
     const live = this.conn;
     if (live) {
@@ -642,8 +778,8 @@ class Mount {
   private readonly ackOnFocus: boolean;
   private focused = false;
   private sizeTakenByOtherClient = false;
-  private render: RenderState;
-  private readonly gesture: SelectionGesture;
+  private render: RenderState | undefined;
+  private gesture: SelectionGesture | undefined;
   private selected = false;
   private readonly inputQueue = new InputQueue();
   private readonly clipboard = new Osc52Scanner();
@@ -664,9 +800,24 @@ class Mount {
     this.visible = init.visible;
     this.readOnly = init.readOnly;
     this.ackOnFocus = init.ackOnFocus;
-    this.render = new RenderState(hub.engine);
-    this.gesture = new SelectionGesture(hub.engine);
     if (init.session !== undefined) this.step({ type: "page.attach", session: init.session, open: undefined });
+  }
+
+  private renderFor(engine: Engine): RenderState {
+    if (this.render && (this.fullNext || this.render.engine !== engine)) {
+      this.render.free();
+      this.render = undefined;
+    }
+    this.fullNext = false;
+    return (this.render ??= new RenderState(engine));
+  }
+
+  private gestureFor(engine: Engine): SelectionGesture {
+    if (this.gesture && this.gesture.engine !== engine) {
+      this.gesture.forget(undefined);
+      this.gesture = undefined;
+    }
+    return (this.gesture ??= new SelectionGesture(engine));
   }
 
   private get attachment(): Attachment | undefined {
@@ -698,7 +849,7 @@ class Mount {
   }
 
   private offer(conn: Connection): Open {
-    return { conn, channel: this.hub.nextChannel(), fresh: new Attachment(this.hub.engine) };
+    return { conn, channel: this.hub.nextChannel(), fresh: new Attachment(this.hub.engine!) };
   }
 
   private offerIfLive(): Open | undefined {
@@ -856,12 +1007,7 @@ class Mount {
     this.paintPending = true;
     const term = this.attachment?.term();
     if (!term || !this.visible || this.frameInFlight) return;
-    if (this.fullNext) {
-      this.render.free();
-      this.render = new RenderState(this.hub.engine);
-      this.fullNext = false;
-    }
-    const frame = this.render.takePackedFrame(term);
+    const frame = this.renderFor(term.engine).takePackedFrame(term);
     this.paintPending = false;
     this.frameInFlight = true;
     this.post({ type: "frame", mount: this.id, frame }, { transfer: frame.lines.map((row) => row.cells.data.buffer) });
@@ -877,19 +1023,20 @@ class Mount {
       }
       return;
     }
+    const gesture = this.gestureFor(term.engine);
     switch (message.action) {
       case "press":
         this.claim();
         if (this.selected) this.unselected();
-        term.select(this.gesture.press(term, at, time));
+        term.select(gesture.press(term, at, time));
         break;
       case "drag": {
-        const selection = this.gesture.drag(term, at);
+        const selection = gesture.drag(term, at);
         if (selection) term.select(selection);
         break;
       }
       case "release": {
-        this.gesture.release(term, at);
+        gesture.release(term, at);
         const text = term.selectionText() || undefined;
         this.selected = text !== undefined;
         this.post({ type: "selection", mount: this.id, text, copy: message.copy });
@@ -913,7 +1060,9 @@ class Mount {
   }
 
   private forgetSelection(term?: Terminal): void {
-    this.gesture.forget(term);
+    if (this.gesture && (!term || this.gesture.engine === term.engine)) {
+      this.gesture.forget(term);
+    }
     if (this.selected) this.unselected();
   }
 
@@ -931,8 +1080,8 @@ class Mount {
   dispose(): void {
     this.step({ type: "page.unmount" });
     if (this.paintTimer !== undefined) clearTimeout(this.paintTimer);
-    this.render.free();
-    this.gesture.forget(undefined);
+    this.render?.free();
+    this.gesture?.forget(undefined);
   }
 
   private sendInput(bytes: Uint8Array): void {
@@ -987,7 +1136,7 @@ class Mount {
       this.paint();
       return;
     }
-    this.sendInput(this.hub.keys.encode(term, input));
+    this.sendInput(this.hub.keysFor(term.engine).encode(term, input));
   }
 
   wheel(rows: number): void {
@@ -1001,7 +1150,15 @@ class Mount {
     }
     if (!term.mode(ALTERNATE_SCROLL_MODE)) return;
     const code = rows < 0 ? "ArrowUp" : "ArrowDown";
-    const arrow = this.hub.keys.encode(term, { code, key: code, action: "press", shift: false, ctrl: false, alt: false, meta: false });
+    const arrow = this.hub.keysFor(term.engine).encode(term, {
+      code,
+      key: code,
+      action: "press",
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+    });
     const bytes = new Uint8Array(arrow.length * Math.abs(rows));
     for (let i = 0; i < Math.abs(rows); i++) bytes.set(arrow, i * arrow.length);
     this.sendInput(bytes);
@@ -1034,7 +1191,7 @@ class Mount {
   paste(text: string): void {
     const term = this.attachment?.term();
     if (!term) return;
-    this.sendPaste(this.hub.engine.encodePaste(text, term.mode(2004)));
+    this.sendPaste(term.engine.encodePaste(text, term.mode(2004)));
   }
 
   setViewport(size: Size, profile: Profile, active: boolean): void {
@@ -1105,6 +1262,9 @@ export function runWorker(port: WorkerPort): void {
         return;
       case "url":
         hub.answerUrl(message.id, message.url, message.error);
+        return;
+      case "wasm":
+        hub.answerWasm(message.id, message.wasm, message.error);
         return;
       case "shouldReconnect":
         hub.answerReconnect(message.id, message.retry);

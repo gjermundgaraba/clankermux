@@ -46,6 +46,8 @@ export class Engine {
   private memoryView: Uint8Array | undefined;
   private dataView: DataView | undefined;
   readonly result: { SUCCESS: number; OUT_OF_SPACE: number; NO_VALUE: number; INVALID_VALUE: number };
+  /** The engine id reported by this wasm build (`ghostty-vt@<version>`). */
+  readonly id: string;
 
   private constructor(
     private readonly exports: Record<string, Function> & { memory: WebAssembly.Memory },
@@ -59,6 +61,15 @@ export class Engine {
       NO_VALUE: result("NO_VALUE"),
       INVALID_VALUE: result("INVALID_VALUE"),
     };
+    this.id = this.readEngineId();
+  }
+
+  private readEngineId(): string {
+    const version = this.scratch(this.sizeOf("GhosttyString"), (out) => {
+      this.check("ghostty_build_info", this.enumValue("GhosttyBuildInfo", "VERSION_STRING"), out);
+      return this.readString(out);
+    });
+    return `ghostty-vt@${version}`;
   }
 
   static async load(wasm: BufferSource): Promise<Engine> {

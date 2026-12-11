@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { beforeAll, expect, test } from "vitest";
 
-import { Decoder, Engine, KeyEncoder, type KeyInput, RenderState, SelectionGesture, keyName } from "../../src/engine/index.ts";
+import { Decoder, ENGINE, Engine, KeyEncoder, type KeyInput, RenderState, SelectionGesture, keyName } from "../../src/engine/index.ts";
 import { readyEnd, stepEnd } from "../../src/engine/decoder.ts";
 import { FLAG, NO_COLOR } from "../../src/engine/render.ts";
+import { alternateEngine, wasmWithEngine } from "../client/bodies.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 let engine: Engine;
@@ -14,6 +15,13 @@ beforeAll(async () => {
 
 const utf8 = (s: string) => new TextEncoder().encode(s);
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+
+test("engine reports the ghostty-vt version embedded in the loaded wasm", async () => {
+  expect(engine.id).toBe(ENGINE);
+  const alt = alternateEngine();
+  const patched = await Engine.load(wasmWithEngine(readFileSync(`${here}../../ghostty-vt.wasm`), alt));
+  expect(patched.id).toBe(alt);
+});
 
 test("memory views are reused and refreshed after an allocation forces wasm growth", async () => {
   const e = await Engine.load(readFileSync(`${here}../../ghostty-vt.wasm`));

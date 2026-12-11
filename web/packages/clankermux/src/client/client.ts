@@ -33,8 +33,10 @@ export interface ConnectOptions {
   /** A module worker whose script calls `runWorker(self)`; the client
    * owns it from here. */
   worker: Worker;
-  /** ghostty-vt.wasm, resolved against the page. */
-  wasm: string;
+  /** ghostty-vt.wasm, resolved against the page, or a function that
+   * resolves the WASM URL (or `undefined` when unsupported) for the
+   * server's `WELCOME.engine`. */
+  wasm: string | ((engine: string) => string | undefined | Promise<string | undefined>);
   /** The name and version the client gives in `HELLO`, which the
    * session's `attachments` list; `clankermux-web` and this package's
    * version by default. */
@@ -48,6 +50,7 @@ export interface ConnectOptions {
 
 interface ClientHooks {
   resolveUrl?: () => string | Promise<string>;
+  resolveWasm?: (engine: string) => string | undefined | Promise<string | undefined>;
   shouldReconnect?: (close: SocketClose, attempt: number) => boolean | Promise<boolean>;
 }
 
@@ -68,6 +71,7 @@ export interface EventGap {
  */
 export function connect(options: ConnectOptions): Promise<Client> {
   const resolveUrl = typeof options.url === "function" ? options.url : undefined;
+  const resolveWasm = typeof options.wasm === "function" ? options.wasm : undefined;
   return new Promise((resolve, reject) => {
     const client = new Client(
       options.worker,
@@ -77,12 +81,13 @@ export function connect(options: ConnectOptions): Promise<Client> {
       },
       {
         ...(resolveUrl && { resolveUrl }),
+        ...(resolveWasm && { resolveWasm }),
         ...(options.shouldReconnect && { shouldReconnect: options.shouldReconnect }),
       },
     );
     client.post({
       type: "init",
-      wasm: new URL(options.wasm, location.href).toString(),
+      wasm: typeof options.wasm === "string" ? new URL(options.wasm, location.href).toString() : undefined,
       url: typeof options.url === "string" ? options.url : undefined,
       client: options.client,
       ...(options.shouldReconnect && { shouldReconnect: true }),
@@ -136,6 +141,9 @@ export class Client {
         case "url":
           void this.resolveUrl(message.id);
           break;
+        case "wasm":
+          void this.resolveWasm(message.id, message.engine);
+          break;
         case "shouldReconnect":
           void this.decideReconnect(message.id, message.close, message.attempt);
           break;
@@ -177,6 +185,19 @@ export class Client {
       this.post({ type: "url", id, url });
     } catch (err) {
       this.post({ type: "url", id, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  private async resolveWasm(id: number, engine: string): Promise<void> {
+    try {
+      const wasm = await this.hooks.resolveWasm?.(engine);
+      if (wasm === undefined || wasm === "") {
+        this.post({ type: "wasm", id });
+      } else {
+        this.post({ type: "wasm", id, wasm: new URL(wasm, location.href).toString() });
+      }
+    } catch (err) {
+      this.post({ type: "wasm", id, error: err instanceof Error ? err.message : String(err) });
     }
   }
 

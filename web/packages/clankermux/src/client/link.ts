@@ -66,6 +66,10 @@ export function closedLink(close: SocketClose | undefined, retry: boolean): Link
   return { state: "ended", reason: "closed", ...(close && { close }), retry };
 }
 
+export function engineMismatchLink(message: string): Link {
+  return { state: "ended", reason: "engine_mismatch", code: "engine_mismatch", message, retry: false };
+}
+
 function closedWith(reason: ClosedReason, message: string | undefined): Link {
   return { state: "ended", reason, ...(message !== undefined && { message }), retry: reason === "stopping" };
 }
@@ -210,7 +214,11 @@ export const mountMachine: FSM<{}, MountEvent, keyof Contexts, MountSnapshot, un
       on: {
         "hub.live": ({ context, event: { open } }) => ({
           target: "opening",
-          context: opening(context.session, context.attachment ?? open.fresh, open),
+          context: opening(
+            context.session,
+            context.attachment?.engine === open.fresh.engine ? context.attachment : open.fresh,
+            open,
+          ),
         }),
         "page.attach": attach,
         "page.detach": detach,
