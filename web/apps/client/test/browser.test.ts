@@ -487,18 +487,18 @@ test("mouse tracking forwards SGR events while Shift+drag keeps local selection"
   });
   expect(await page.evaluate(() => harness().copies("only"))).toEqual([]);
 
-  const contextPrevented = page.evaluate(
-    () =>
-      new Promise<boolean>((resolve) => {
-        document.querySelector("#only")!.addEventListener(
-          "contextmenu",
-          (e) => resolve(e.defaultPrevented),
-          { once: true },
-        );
-      }),
-  );
+  await page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>("#only")!;
+    canvas.addEventListener(
+      "contextmenu",
+      (e) => { canvas.dataset.contextPrevented = String(e.defaultPrevented); },
+      { once: true },
+    );
+  });
   await page.mouse.click(box.x + 20, box.y + 8, { button: "right" });
-  expect(await contextPrevented).toBe(true);
+  await eventually("right click suppresses the context menu", async () =>
+    (await page.locator("#only").getAttribute("data-context-prevented")) === "true" ? true : undefined,
+  );
   await eventually("SGR right click", async () => {
     const data = readLog(dragLog);
     return /\x1b\[<2;\d+;\d+M/.test(data) && /\x1b\[<2;\d+;\d+m/.test(data) ? data : undefined;
