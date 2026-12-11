@@ -304,6 +304,13 @@ async fn create_defaults_and_limits() {
     assert_eq!(session.argv, ["/bin/sh"]);
     assert_eq!((session.cols, session.rows), (80, 24));
     assert_eq!(session.on_exit, OnExit::Remove);
+    assert_eq!(
+        session.size,
+        SizeInfo {
+            policy: SizePolicy::Latest,
+            owner: None,
+        }
+    );
     assert_eq!(session.label, "");
     assert_eq!(
         c.err("create", json!({"label": "x".repeat(300)})).await,
@@ -327,6 +334,7 @@ async fn create_defaults_and_limits() {
         json!({"argv": ["/bin/sh", "a\0b"]}),
         json!({"cwd": "/tmp\0"}),
         json!({"env": {"A": "x\0"}}),
+        json!({"size_policy": "largest"}),
     ] {
         assert_eq!(
             c.err("create", bad.clone()).await,

@@ -350,3 +350,87 @@ async fn opens_beyond_the_limit_are_refused() {
     c.open(3, json!({"session": session.id})).await;
     c.bootstrap(3).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_sets_the_initial_size_policy() {
+    let server = start(fast_limits());
+    let mut ctl = client(&server).await;
+    let mut events = client(&server).await;
+    let mut a = client(&server).await;
+    let mut b = client(&server).await;
+    events.ok("subscribe", json!({})).await;
+
+    let fixed = ctl
+        .create(json!({
+            "argv": ["/bin/cat"],
+            "cols": 120,
+            "rows": 40,
+            "size_policy": "fixed",
+        }))
+        .await;
+    assert_eq!(
+        fixed.size,
+        SizeInfo {
+            policy: SizePolicy::Fixed,
+            owner: None,
+        }
+    );
+    assert!(matches!(
+        events.event().await,
+        Event::SessionCreated { session }
+            if session.id == fixed.id
+                && session.size == SizeInfo { policy: SizePolicy::Fixed, owner: None }
+    ));
+
+    a.open(
+        1,
+        json!({"session": fixed.id, "viewport": {"cols": 80, "rows": 24}}),
+    )
+    .await;
+    let boot = a.bootstrap(1).await;
+    assert_eq!((boot.attached.cols, boot.attached.rows), (120, 40));
+    assert_eq!(boot.attached.session.size.policy, SizePolicy::Fixed);
+    assert_eq!(boot.attached.session.size.owner, None);
+    let inspected = ctl.inspect(&fixed.id).await;
+    assert_eq!(size_of(&inspected), (120, 40));
+    assert_eq!(inspected.attachments[0].viewport, Some(viewport(80, 24)));
+
+    let smallest = ctl
+        .create(json!({
+            "argv": ["/bin/cat"],
+            "cols": 120,
+            "rows": 40,
+            "size_policy": "smallest",
+        }))
+        .await;
+    assert_eq!(
+        smallest.size,
+        SizeInfo {
+            policy: SizePolicy::Smallest,
+            owner: None,
+        }
+    );
+    a.open(
+        2,
+        json!({"session": smallest.id, "viewport": {"cols": 100, "rows": 30}}),
+    )
+    .await;
+    let boot = a.bootstrap(2).await;
+    assert_eq!((boot.attached.cols, boot.attached.rows), (100, 30));
+    b.open(
+        1,
+        json!({"session": smallest.id, "viewport": {"cols": 80, "rows": 40}}),
+    )
+    .await;
+    let boot = b.bootstrap(1).await;
+    assert_eq!((boot.attached.cols, boot.attached.rows), (80, 30));
+    let inspected = ctl.inspect(&smallest.id).await;
+    assert_eq!(
+        (
+            size_of(&inspected),
+            inspected.size.policy,
+            inspected.size.owner
+        ),
+        ((80, 30), SizePolicy::Smallest, None)
+    );
+}

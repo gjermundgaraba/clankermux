@@ -59,7 +59,8 @@
       },
       "cols": 120,
       "rows": 40,
-      "on_exit": "keep"
+      "on_exit": "keep",
+      "size_policy": "fixed"
     }
   },
   "request/list": {
@@ -180,7 +181,7 @@
     "marker": 0,
     "attachments": [],
     "size": {
-      "policy": "latest"
+      "policy": "fixed"
     }
   },
   "session/inspect": {
@@ -716,7 +717,8 @@
     },
     "cols": 120,
     "rows": 40,
-    "on_exit": "keep"
+    "on_exit": "keep",
+    "size_policy": "fixed"
   },
   "params/create-empty": {},
   "params/list": {

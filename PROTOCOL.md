@@ -120,29 +120,30 @@ server produced them. The exception is a wait: a `wait`, or a `send` with
 processed and answered.
 
 <!-- generated: methods -->
-| Method      | Class    | Params                                              | Result                 | Errors |
-| ----------- | -------- | --------------------------------------------------- | ---------------------- | ------ |
-| `create`    | mutation | `label?, argv?, cwd?, env?, cols?, rows?, on_exit?` | Session                | `invalid_request`, `limit_exceeded`, `internal` |
-| `list`      | read     | `after?`                                            | Page                   | `invalid_request` |
-| `inspect`   | read     | `session`                                           | Session                | `invalid_request`, `no_such_session` |
-| `end`       | mutation | `session`                                           | `{}`                   | `invalid_request`, `no_such_session`, `not_running`, `signal_failed` |
-| `signal`    | mutation | `session, signal`                                   | `{}`                   | `invalid_request`, `no_such_session`, `not_running`, `signal_failed` |
-| `remove`    | mutation | `session`                                           | `{}`                   | `invalid_request`, `no_such_session`, `running`, `internal` |
-| `label`     | mutation | `session, label`                                    | Session                | `invalid_request`, `no_such_session`, `limit_exceeded` |
-| `resize`    | mutation | `session, cols?, rows?, policy?`                    | `{}`                   | `invalid_request`, `no_such_session`, `not_running` |
-| `read`      | read     | `session, scrollback?, format?, scope?`             | Read                   | `invalid_request`, `no_such_session`, `scope_unavailable`, `engine_mismatch`, `internal` |
-| `tail`      | read     | `session, after, max_bytes?`                        | Tail                   | `invalid_request`, `no_such_session`, `internal` |
-| `send`      | mutation | `session, text?, keys?, data?, paste?, wait?`       | Sent                   | `invalid_request`, `no_such_session`, `not_running`, `input_overflow`, `cancelled`, `internal` |
-| `wait`      | read     | `session, until, after?, timeout_ms?`               | Waited                 | `invalid_request`, `no_such_session`, `not_running`, `cancelled` |
-| `cancel`    | mutation | `id`                                                | `{cancelled}`          | `invalid_request` |
-| `detach`    | mutation | `session, channel, reason?`                         | `{}`                   | `invalid_request`, `no_such_session`, `no_such_attachment`, `limit_exceeded` |
-| `subscribe` | stream   | `after?, incarnation?`                              | Subscribed             | `invalid_request` |
-| `ack`       | mutation | `session, record_ids?`                              | `{record_ids}`         | `invalid_request`, `no_such_session` |
-| `describe`  | read     | `method?`                                           | Description \| Catalog | `invalid_request` |
+| Method      | Class    | Params                                                            | Result                 | Errors |
+| ----------- | -------- | ----------------------------------------------------------------- | ---------------------- | ------ |
+| `create`    | mutation | `label?, argv?, cwd?, env?, cols?, rows?, on_exit?, size_policy?` | Session                | `invalid_request`, `limit_exceeded`, `internal` |
+| `list`      | read     | `after?`                                                          | Page                   | `invalid_request` |
+| `inspect`   | read     | `session`                                                         | Session                | `invalid_request`, `no_such_session` |
+| `end`       | mutation | `session`                                                         | `{}`                   | `invalid_request`, `no_such_session`, `not_running`, `signal_failed` |
+| `signal`    | mutation | `session, signal`                                                 | `{}`                   | `invalid_request`, `no_such_session`, `not_running`, `signal_failed` |
+| `remove`    | mutation | `session`                                                         | `{}`                   | `invalid_request`, `no_such_session`, `running`, `internal` |
+| `label`     | mutation | `session, label`                                                  | Session                | `invalid_request`, `no_such_session`, `limit_exceeded` |
+| `resize`    | mutation | `session, cols?, rows?, policy?`                                  | `{}`                   | `invalid_request`, `no_such_session`, `not_running` |
+| `read`      | read     | `session, scrollback?, format?, scope?`                           | Read                   | `invalid_request`, `no_such_session`, `scope_unavailable`, `engine_mismatch`, `internal` |
+| `tail`      | read     | `session, after, max_bytes?`                                      | Tail                   | `invalid_request`, `no_such_session`, `internal` |
+| `send`      | mutation | `session, text?, keys?, data?, paste?, wait?`                     | Sent                   | `invalid_request`, `no_such_session`, `not_running`, `input_overflow`, `cancelled`, `internal` |
+| `wait`      | read     | `session, until, after?, timeout_ms?`                             | Waited                 | `invalid_request`, `no_such_session`, `not_running`, `cancelled` |
+| `cancel`    | mutation | `id`                                                              | `{cancelled}`          | `invalid_request` |
+| `detach`    | mutation | `session, channel, reason?`                                       | `{}`                   | `invalid_request`, `no_such_session`, `no_such_attachment`, `limit_exceeded` |
+| `subscribe` | stream   | `after?, incarnation?`                                            | Subscribed             | `invalid_request` |
+| `ack`       | mutation | `session, record_ids?`                                            | `{record_ids}`         | `invalid_request`, `no_such_session` |
+| `describe`  | read     | `method?`                                                         | Description \| Catalog | `invalid_request` |
 <!-- end generated -->
 
 - `create`: `argv` defaults to the user's login shell, `cwd` to the server
-  user's home directory, `cols` to 80, `rows` to 24, `on_exit` to `remove`.
+  user's home directory, `cols` to 80, `rows` to 24, `on_exit` to `remove`,
+  `size_policy` to `latest`.
   `env` is an object of additions and overrides; the server sets `TERM` to
   `xterm-ghostty` unless overridden. It also sets `CLANKERMUX_SESSION` to
   the new session's id and `CLANKERMUX_SOCKET` to the absolute path of its
@@ -824,12 +825,12 @@ size policy, `Session.size.policy`, decides what the reports do:
 | `smallest` | The smallest `cols` and, separately, the smallest `rows` among the attachments' recorded viewports, recomputed at each report and when an attachment closes; unchanged while none has reported |
 | `fixed`    | Reports are recorded and not applied                                 |
 
-A new session's policy is `latest`. `resize` applies its size under every
-policy; under `smallest` that size holds until the next report or close
-recomputes it. Setting `smallest` applies it at once; setting `latest` or
-`fixed` leaves the size until the next report or `resize`. Setting any
-policy clears `owner`. The policy is parked with the session and restored
-with it; `owner` is not.
+A new session's policy is `latest` unless `create` sets `size_policy`.
+`resize` applies its size under every policy; under `smallest` that size
+holds until the next report or close recomputes it. Setting `smallest`
+applies it at once; setting `latest` or `fixed` leaves the size until the
+next report or `resize`. Setting any policy clears `owner`. The policy is
+parked with the session and restored with it; `owner` is not.
 
 The server coalesces `VIEWPORT` reports arriving within 25 ms, then
 applies the policy, resizes its terminal, sets the PTY size, emits a mode

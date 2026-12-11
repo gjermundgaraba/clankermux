@@ -33,6 +33,7 @@ the human-readable listing.
     clankermux list                          # every session, one line each, with what needs attention
     clankermux --json list                   # the same as JSON
     clankermux create --label build -- make  # start a session; prints its id
+    clankermux create --size-policy fixed -- make   # keep its size across viewers (or latest, smallest)
     clankermux create --keep -- ./test.sh    # keep it listed after it exits
     clankermux create --wait -- make test    # run it, wait, exit with its status
     clankermux --json create --wait -- make test   # the same; prints {session, wait}

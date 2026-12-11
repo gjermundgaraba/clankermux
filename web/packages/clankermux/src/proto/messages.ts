@@ -240,6 +240,8 @@ export interface CreateParams {
   rows?: number;
   /** Default `remove`. */
   on_exit?: OnExit;
+  /** Default `latest`. */
+  size_policy?: SizePolicy;
 }
 
 export interface Cursor {
