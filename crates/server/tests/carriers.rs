@@ -315,7 +315,13 @@ async fn proxy_restricts_watch_and_interactive_connections() {
                 ErrorCode::ReadOnly
             );
         } else {
-            client.request("send", send).await.unwrap();
+            client
+                .send_json(
+                    FrameType::Request,
+                    0,
+                    &json!({"id":42,"method":"send","params":send}),
+                )
+                .await;
             wait_text(&mut admin, &session.id, "paste").await;
         }
     }
