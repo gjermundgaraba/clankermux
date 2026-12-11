@@ -5,6 +5,10 @@ import {
   type PackedFrame,
   KeyEncoder,
   type KeyInput,
+  type MouseButton,
+  MouseEncoder,
+  type MouseInput,
+  type MouseTracking,
   RenderState,
   SelectionGesture,
   type Terminal,
@@ -103,10 +107,22 @@ export type ToWorker =
    * the page's number for its copy, which the answer carries. */
   | { type: "select"; mount: number; action: "press" | "drag"; at: CellPoint; time: number }
   | { type: "select"; mount: number; action: "release"; at: CellPoint; time: number; copy: number }
+  /** A pointer event forwarded to the session while mouse tracking is on. */
+  | { type: "mouse"; mount: number; input: MouseInput }
   /** Text as typed, which no key sent: a composition's, the emoji picker's. */
   | { type: "text"; mount: number; text: string }
-  /** The wheel: `rows` through the history, up when negative. */
-  | { type: "wheel"; mount: number; rows: number }
+  /** The wheel: `rows` through the history, up when negative, or mouse
+   * wheel ticks when tracking is on and Shift is not held. */
+  | {
+      type: "wheel";
+      mount: number;
+      rows: number;
+      cols?: number;
+      at?: CellPoint;
+      shift?: boolean;
+      ctrl?: boolean;
+      alt?: boolean;
+    }
   /** The view through the history: `rows` from where it is, up when
    * negative, or back to the live screen. */
   | { type: "view"; mount: number; rows: number | "live" }
@@ -153,7 +169,9 @@ export type ToPage =
   /** The selection's text, or undefined once there is none; with `copy`,
    * the answer to the release of that number, so the text (if any) goes
    * to the clipboard. Every release is answered. */
-  | { type: "selection"; mount: number; text: string | undefined; copy?: number };
+  | { type: "selection"; mount: number; text: string | undefined; copy?: number }
+  /** The session's active mouse tracking mode, sent whenever it changes. */
+  | { type: "mouse"; mount: number; tracking: MouseTracking };
 
 /** The worker's end of the page's messages: `self` in a dedicated worker. */
 export interface WorkerPort {
@@ -780,6 +798,8 @@ class Mount {
   private sizeTakenByOtherClient = false;
   private render: RenderState | undefined;
   private gesture: SelectionGesture | undefined;
+  private mouseEncoder: MouseEncoder | undefined;
+  private mouseTracking: MouseTracking = "none";
   private selected = false;
   private readonly inputQueue = new InputQueue();
   private readonly clipboard = new Osc52Scanner();
@@ -818,6 +838,14 @@ class Mount {
       this.gesture = undefined;
     }
     return (this.gesture ??= new SelectionGesture(engine));
+  }
+
+  private mouseEncoderFor(engine: Engine): MouseEncoder {
+    if (this.mouseEncoder && this.mouseEncoder.engine !== engine) {
+      this.mouseEncoder.free();
+      this.mouseEncoder = undefined;
+    }
+    return (this.mouseEncoder ??= new MouseEncoder(engine));
   }
 
   private get attachment(): Attachment | undefined {
@@ -900,6 +928,8 @@ class Mount {
 
   private close(attachment: Attachment, line: Line | undefined): void {
     this.forgetSelection(attachment.term());
+    this.mouseEncoder?.reset();
+    this.setMouseTracking("none");
     if (line) {
       line.conn.release(line.channel);
       if (!attachment.closed()) line.conn.send(FrameType.Close, line.channel, new Uint8Array());
@@ -912,8 +942,10 @@ class Mount {
       case "screen": {
         this.backoff.reset();
         this.forgetSelection();
+        this.mouseEncoder?.reset();
         this.clipboard.reset();
         this.applyProfile(this.attachment?.term());
+        this.syncMouseTracking();
         this.paint();
         const session = this.attachment?.session;
         const text =
@@ -937,6 +969,7 @@ class Mount {
         for (const write of this.clipboard.feed(action.bytes)) {
           if (write.toClipboard) this.post({ type: "clipboard", mount: this.id, text: write.text });
         }
+        this.syncMouseTracking();
         this.paintPending = true;
         if (this.visible && !this.frameInFlight) this.paintTimer ??= setTimeout(() => this.paint(), PAINT_COALESCE_MS);
         break;
@@ -947,6 +980,7 @@ class Mount {
         this.paint();
         break;
       case "exited":
+        this.syncMouseTracking();
         this.paint();
         this.status(`exited: ${describe(action.exit)}`);
         this.step({ type: "frame.exited", exit: action.exit });
@@ -954,13 +988,17 @@ class Mount {
       case "gap":
         this.clipboard.reset();
         this.forgetSelection();
+        this.mouseEncoder?.reset();
+        this.syncMouseTracking();
         this.status("resynchronising");
         break;
       case "closed":
+        this.syncMouseTracking();
         this.status(`closed: ${action.reason}`);
         this.step({ type: "frame.closed", reason: action.reason, message: action.message });
         break;
       case "error":
+        this.syncMouseTracking();
         this.status(`${action.error.code}: ${action.error.message}`);
         this.step({ type: "frame.error", error: action.error, endsAttachment: this.attachment?.closed() === true });
         break;
@@ -1082,10 +1120,32 @@ class Mount {
     if (this.paintTimer !== undefined) clearTimeout(this.paintTimer);
     this.render?.free();
     this.gesture?.forget(undefined);
+    this.mouseEncoder?.free();
+  }
+
+  private setMouseTracking(tracking: MouseTracking): void {
+    if (tracking === this.mouseTracking) return;
+    this.mouseTracking = tracking;
+    this.post({ type: "mouse", mount: this.id, tracking });
+  }
+
+  private syncMouseTracking(): void {
+    const { attachment } = this;
+    const term = !this.readOnly && attachment && !attachment.ended() ? attachment.term() : undefined;
+    this.setMouseTracking(term ? this.mouseEncoderFor(term.engine).tracking(term) : "none");
+  }
+
+  private cellSize(): { width: number; height: number } {
+    return { width: this.viewport.cell_width ?? 1, height: this.viewport.cell_height ?? 1 };
   }
 
   private sendInput(bytes: Uint8Array): void {
     if (!this.typed(bytes)) return;
+    const line = lineOf(this.snapshot);
+    if (line) this.deliver(line.conn, async () => line.conn.send(FrameType.Input, line.channel, bytes));
+  }
+
+  private sendMouseBytes(bytes: Uint8Array): void {
     const line = lineOf(this.snapshot);
     if (line) this.deliver(line.conn, async () => line.conn.send(FrameType.Input, line.channel, bytes));
   }
@@ -1139,16 +1199,58 @@ class Mount {
     this.sendInput(this.hub.keysFor(term.engine).encode(term, input));
   }
 
-  wheel(rows: number): void {
+  mouse(input: MouseInput): void {
+    const { attachment } = this;
+    if (this.readOnly || !attachment || attachment.ended()) return;
+    const term = attachment.term();
+    if (!term) return;
+    const bytes = this.mouseEncoderFor(term.engine).encode(term, input, this.cellSize());
+    if (bytes.length === 0) return;
+    if (input.action === "press") this.sendInput(bytes);
+    else this.sendMouseBytes(bytes);
+  }
+
+  wheel(message: Extract<ToWorker, { type: "wheel" }>): void {
     const term = this.attachment?.term();
-    if (!term || rows === 0) return;
+    const { rows, cols = 0 } = message;
+    if (!term || (rows === 0 && cols === 0)) return;
+    const mouse = this.mouseEncoderFor(term.engine);
+    const tracking = !this.readOnly && !this.attachment?.ended() && mouse.tracking(term) !== "none";
+    if (tracking && !message.shift) {
+      const at = message.at ?? { x: 0, y: 0 };
+      const chunks: Uint8Array[] = [];
+      const pushSteps = (count: number, negative: MouseButton, positive: MouseButton) => {
+        if (count === 0) return;
+        const one = mouse.encode(
+          term,
+          {
+            action: "press",
+            button: count < 0 ? negative : positive,
+            x: at.x,
+            y: at.y,
+            shift: false,
+            ctrl: message.ctrl ?? false,
+            alt: message.alt ?? false,
+            anyButtonPressed: false,
+          },
+          this.cellSize(),
+        );
+        if (one.length === 0) return;
+        for (let i = 0; i < Math.abs(count); i++) chunks.push(one);
+      };
+      pushSteps(rows, "four", "five");
+      pushSteps(cols, "six", "seven");
+      if (chunks.length > 0) this.sendInput(concatBytes(chunks));
+      return;
+    }
+    if (rows === 0) return;
     this.claim();
     if (!term.alternate) {
       term.scroll(rows);
       this.paint();
       return;
     }
-    if (!term.mode(ALTERNATE_SCROLL_MODE)) return;
+    if (tracking || !term.mode(ALTERNATE_SCROLL_MODE)) return;
     const code = rows < 0 ? "ArrowUp" : "ArrowDown";
     const arrow = this.hub.keysFor(term.engine).encode(term, {
       code,
@@ -1305,8 +1407,11 @@ export function runWorker(port: WorkerPort): void {
       case "select":
         mount.select(message);
         break;
+      case "mouse":
+        mount.mouse(message.input);
+        break;
       case "wheel":
-        mount.wheel(message.rows);
+        mount.wheel(message);
         break;
       case "view":
         mount.view(message.rows);
@@ -1328,6 +1433,18 @@ export function runWorker(port: WorkerPort): void {
         break;
     }
   };
+}
+
+function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const chunk of chunks) total += chunk.length;
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.length;
+  }
+  return out;
 }
 
 function base64(bytes: Uint8Array): string {

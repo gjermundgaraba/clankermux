@@ -1,6 +1,8 @@
 export { Decoder, readyEnd } from "./decoder.ts";
 export { KeyEncoder, isText, keyName } from "./keys.ts";
 export type { KeyInput } from "./keys.ts";
+export { MouseEncoder } from "./mouse.ts";
+export type { MouseAction, MouseButton, MouseCellSize, MouseInput, MouseTracking } from "./mouse.ts";
 export { FLAG, NO_COLOR, RenderState } from "./render.ts";
 export type { Cell, Frame, FrameRow, PackedCells, PackedFrame } from "./render.ts";
 export { ENGINE } from "./pin.ts";
@@ -186,7 +188,9 @@ export class Engine {
       if (typeof value === "object") {
         out.set(this.pack(field.type, value), field.offset);
       } else if (field.size === 4) {
-        view.setInt32(field.offset, value, true);
+        if (field.type === "f32") view.setFloat32(field.offset, value, true);
+        else if (field.type.startsWith("u")) view.setUint32(field.offset, value, true);
+        else view.setInt32(field.offset, value, true);
       } else if (field.size === 2) {
         view.setUint16(field.offset, value, true);
       } else if (field.size === 1) {
@@ -369,7 +373,11 @@ export class Terminal {
         this.engine.enumValue("GhosttyTerminalData", key),
         out,
       );
-      return size === 2 ? this.engine.view.getUint16(out, true) : this.engine.view.getUint32(out, true);
+      return size === 1
+        ? this.engine.view.getUint8(out)
+        : size === 2
+          ? this.engine.view.getUint16(out, true)
+          : this.engine.view.getUint32(out, true);
     });
   }
 
@@ -416,6 +424,10 @@ export class Terminal {
 
   get alternate(): boolean {
     return this.get("ACTIVE_SCREEN", 4) === this.engine.enumValue("GhosttyTerminalScreen", "ALTERNATE");
+  }
+
+  get mouseTracking(): boolean {
+    return this.get("MOUSE_TRACKING", 1) !== 0;
   }
 
   get scrollbar(): Scrollbar {

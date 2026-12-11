@@ -1,4 +1,4 @@
-import type { CellPoint, PackedFrame } from "../engine/index.ts";
+import type { CellPoint, MouseButton, MouseInput, MouseTracking, PackedFrame } from "../engine/index.ts";
 import type { Scheme, Size } from "../proto/index.ts";
 import { CanvasRenderer, type Metrics } from "../renderer/index.ts";
 
@@ -108,6 +108,9 @@ function measure(font: string): Metrics {
   };
 }
 
+const DOM_BUTTONS: readonly (MouseButton | undefined)[] = ["left", "middle", "right", "eight", "nine"];
+const DOM_BUTTON_MASK: Record<number, number> = { 0: 1, 1: 4, 2: 2, 3: 8, 4: 16 };
+
 function isCopyChord(e: KeyboardEvent): boolean {
   return e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.code === "KeyC";
 }
@@ -169,6 +172,15 @@ export function mountOn(
   const copies = new Listeners<Copy>("isolateErrors");
 
   let selected: string | undefined;
+  let mouseTracking: MouseTracking = "none";
+  const pressedButtons = new Set<number>();
+  let pendingMotion: MouseInput | undefined;
+  let motionFrame = 0;
+  const cancelMotion = () => {
+    cancelAnimationFrame(motionFrame);
+    motionFrame = 0;
+    pendingMotion = undefined;
+  };
   const copier = new Copier({
     clipboard: () => navigator.clipboard,
     item: typeof ClipboardItem === "undefined" ? undefined : (text) => new ClipboardItem({ "text/plain": text }),
@@ -224,6 +236,10 @@ export function mountOn(
       case "selection":
         selected = message.text;
         if (message.copy !== undefined) copier.answer(message.copy, message.text);
+        break;
+      case "mouse":
+        mouseTracking = message.tracking;
+        if (mouseTracking !== "any" && pressedButtons.size === 0) cancelMotion();
         break;
     }
   };
@@ -383,20 +399,115 @@ export function mountOn(
     { signal },
   );
 
-  function cellAt(e: MouseEvent): CellPoint {
+  function pointerAt(e: MouseEvent): CellPoint {
     const rect = canvas.getBoundingClientRect();
-    const inside = (value: number, cells: number) => Math.min(Math.max(value, 0), Math.max(cells - 0.01, 0));
     return {
-      x: inside((e.clientX - rect.left) / metrics.cellWidth, grid.cols),
-      y: inside((e.clientY - rect.top) / metrics.cellHeight, grid.rows),
+      x: (e.clientX - rect.left) / metrics.cellWidth,
+      y: (e.clientY - rect.top) / metrics.cellHeight,
     };
   }
+  function cellAt(e: MouseEvent): CellPoint {
+    const point = pointerAt(e);
+    const inside = (value: number, cells: number) => Math.min(Math.max(value, 0), Math.max(cells - 0.01, 0));
+    return {
+      x: inside(point.x, grid.cols),
+      y: inside(point.y, grid.rows),
+    };
+  }
+  const flushMotion = () => {
+    cancelAnimationFrame(motionFrame);
+    motionFrame = 0;
+    if (pendingMotion) send({ type: "mouse", input: pendingMotion });
+    pendingMotion = undefined;
+  };
+  const queueMotion = (motion: MouseInput) => {
+    pendingMotion = motion;
+    motionFrame ||= requestAnimationFrame(flushMotion);
+  };
+  const stopMouseDrag = () => {
+    window.removeEventListener("mousemove", dragMove);
+    window.removeEventListener("mouseup", dragUp);
+  };
+  const releasePressedButton = (domButton: number, e: MouseEvent) => {
+    flushMotion();
+    pressedButtons.delete(domButton);
+    if (pressedButtons.size === 0) stopMouseDrag();
+    const button = DOM_BUTTONS[domButton];
+    if (!button) return;
+    const at = pointerAt(e);
+    send({
+      type: "mouse",
+      input: {
+        action: "release",
+        button,
+        x: at.x,
+        y: at.y,
+        shift: e.shiftKey,
+        ctrl: e.ctrlKey,
+        alt: e.altKey,
+        anyButtonPressed: pressedButtons.size > 0,
+      },
+    });
+  };
+  const dragMove = (m: MouseEvent) => {
+    for (const domButton of [...pressedButtons]) {
+      const mask = DOM_BUTTON_MASK[domButton];
+      if (mask !== undefined && (m.buttons & mask) === 0) releasePressedButton(domButton, m);
+    }
+    if (pressedButtons.size === 0) return;
+    if (mouseTracking !== "drag" && mouseTracking !== "any") return;
+    const domButton = [...pressedButtons].at(-1)!;
+    const button = DOM_BUTTONS[domButton];
+    const at = pointerAt(m);
+    queueMotion({
+      action: "motion",
+      ...(button !== undefined && { button }),
+      x: at.x,
+      y: at.y,
+      shift: m.shiftKey,
+      ctrl: m.ctrlKey,
+      alt: m.altKey,
+      anyButtonPressed: true,
+    });
+  };
+  const dragUp = (u: MouseEvent) => {
+    if (pressedButtons.has(u.button)) releasePressedButton(u.button, u);
+  };
+
   let endDrag: ((at: CellPoint, time: number) => void) | undefined;
   canvas.addEventListener(
     "mousedown",
     (e) => {
       e.preventDefault();
       input.focus({ preventScroll: true });
+      if (mouseTracking !== "none" && !e.shiftKey) {
+        const button = DOM_BUTTONS[e.button];
+        if (!button) return;
+        endDrag?.(cellAt(e), e.timeStamp);
+        if (pressedButtons.size === 0) cancelMotion();
+        else flushMotion();
+        const wasEmpty = pressedButtons.size === 0;
+        pressedButtons.add(e.button);
+        if (wasEmpty) {
+          window.addEventListener("mousemove", dragMove, { signal });
+          window.addEventListener("mouseup", dragUp, { signal });
+        }
+        const at = cellAt(e);
+        send({
+          type: "mouse",
+          input: {
+            action: "press",
+            button,
+            x: at.x,
+            y: at.y,
+            shift: e.shiftKey,
+            ctrl: e.ctrlKey,
+            alt: e.altKey,
+            anyButtonPressed: true,
+          },
+        });
+        return;
+      }
       if (e.button !== 0) return;
       endDrag?.(cellAt(e), e.timeStamp);
       send({ type: "select", action: "press", at: cellAt(e), time: e.timeStamp });
@@ -429,7 +540,32 @@ export function mountOn(
     },
     { signal },
   );
-  let wheeled = 0;
+  canvas.addEventListener(
+    "mousemove",
+    (e) => {
+      if (mouseTracking !== "any" || pressedButtons.size > 0 || endDrag !== undefined || e.shiftKey) return;
+      const at = cellAt(e);
+      queueMotion({
+        action: "motion",
+        x: at.x,
+        y: at.y,
+        shift: e.shiftKey,
+        ctrl: e.ctrlKey,
+        alt: e.altKey,
+        anyButtonPressed: false,
+      });
+    },
+    { signal },
+  );
+  canvas.addEventListener(
+    "contextmenu",
+    (e) => {
+      if (mouseTracking !== "none" && !e.shiftKey) e.preventDefault();
+    },
+    { signal },
+  );
+  let wheeledY = 0;
+  let wheeledX = 0;
   canvas.addEventListener(
     "wheel",
     (e) => {
@@ -441,11 +577,33 @@ export function mountOn(
           : e.deltaMode === WheelEvent.DOM_DELTA_PAGE
             ? e.deltaY * grid.rows
             : e.deltaY / metrics.cellHeight;
-      wheeled += rows;
-      const whole = Math.trunc(wheeled);
-      if (whole === 0) return;
-      wheeled -= whole;
-      send({ type: "wheel", rows: whole });
+      wheeledY += rows;
+      const wholeY = Math.trunc(wheeledY);
+      wheeledY -= wholeY;
+      let wholeX = 0;
+      if (mouseTracking !== "none" && !e.shiftKey) {
+        const cols =
+          e.deltaMode === WheelEvent.DOM_DELTA_LINE
+            ? e.deltaX
+            : e.deltaMode === WheelEvent.DOM_DELTA_PAGE
+              ? e.deltaX * grid.cols
+              : e.deltaX / metrics.cellWidth;
+        wheeledX += cols;
+        wholeX = Math.trunc(wheeledX);
+        wheeledX -= wholeX;
+      } else {
+        wheeledX = 0;
+      }
+      if (wholeY === 0 && wholeX === 0) return;
+      send({
+        type: "wheel",
+        rows: wholeY,
+        ...(wholeX !== 0 && { cols: wholeX }),
+        at: cellAt(e),
+        shift: e.shiftKey,
+        ctrl: e.ctrlKey,
+        alt: e.altKey,
+      });
     },
     { passive: false, signal },
   );
@@ -524,6 +682,9 @@ export function mountOn(
       disposed = true;
       cancelAnimationFrame(paintRequest);
       pendingFrame = undefined;
+      cancelMotion();
+      stopMouseDrag();
+      pressedButtons.clear();
       host.disposed();
       listening.abort();
       resizes.disconnect();

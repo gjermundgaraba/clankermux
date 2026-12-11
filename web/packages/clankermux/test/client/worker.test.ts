@@ -1624,3 +1624,133 @@ test("dynamic wasm reports engine_mismatch or load error without retrying, and r
   await vi.waitFor(() => expect(dropped.connectionLinks().at(-1)).toEqual({ state: "connected", session: undefined }));
   expect(fetches).toBe(1);
 });
+
+test("mouse tracking transitions notify the page and forward SGR events instead of local scroll", async () => {
+  const worker = await start();
+  const server = FakeSocket.all[0]!;
+  const s = session("s1");
+  await server.serve([s]);
+
+  worker.mount(1, "s1");
+  const channel = await server.opened("s1");
+  bootstrap(server, channel, s, "\x1b[?1000h\x1b[?1006hhello world");
+
+  const mouse = (
+    action: "press" | "release" | "motion",
+    x: number,
+    y: number,
+    extra: { button?: "left" | "middle" | "right"; shift?: boolean; ctrl?: boolean; alt?: boolean; anyButtonPressed?: boolean } = {},
+  ) => ({
+    action,
+    ...(extra.button !== undefined ? { button: extra.button } : {}),
+    x,
+    y,
+    shift: extra.shift ?? false,
+    ctrl: extra.ctrl ?? false,
+    alt: extra.alt ?? false,
+    anyButtonPressed: extra.anyButtonPressed ?? false,
+  });
+  const tracking = () =>
+    worker.posted
+      .filter((m): m is Message<"mouse"> => m.type === "mouse" && m.mount === 1)
+      .map((m) => m.tracking);
+  const frames = () => worker.posted.filter((m): m is Message<"frame"> => m.type === "frame" && m.mount === 1);
+  const inputs = () =>
+    server.sent
+      .filter((f) => f.header.type === FrameType.Input && f.header.channel === channel)
+      .map((f) => new TextDecoder().decode(f.payload));
+
+  let offset = 0;
+  const pushOutput = (text: string) => {
+    server.pushRaw(encodeFrame(FrameType.Output, channel, output(offset, text)));
+    offset += new TextEncoder().encode(text).length;
+  };
+
+  expect(tracking()).toEqual(["click"]);
+
+  worker.to(1, { type: "mouse", input: mouse("press", 2.2, 1.4, { button: "left" }) });
+  worker.to(1, { type: "mouse", input: mouse("motion", 3.2, 1.4, { button: "left", anyButtonPressed: true }) });
+  worker.to(1, { type: "mouse", input: mouse("release", 3.2, 1.4, { button: "left" }) });
+  await vi.waitFor(() => expect(inputs()).toEqual(["\x1b[<0;3;2M", "\x1b[<0;4;2m"]));
+
+  pushOutput("unchanged");
+  expect(tracking()).toEqual(["click"]);
+
+  pushOutput("\x1b[?1002h");
+  expect(tracking()).toEqual(["click", "drag"]);
+
+  worker.to(1, { type: "mouse", input: mouse("press", 1.2, 0.4, { button: "left" }) });
+  worker.to(1, { type: "mouse", input: mouse("motion", 2.2, 0.4, { button: "left", anyButtonPressed: true }) });
+  worker.to(1, { type: "mouse", input: mouse("motion", 2.9, 0.8, { button: "left", anyButtonPressed: true }) });
+  worker.to(1, { type: "mouse", input: mouse("motion", 3.1, 0.4, { button: "left", anyButtonPressed: true }) });
+  worker.to(1, { type: "mouse", input: mouse("release", 3.1, 0.4, { button: "left" }) });
+  await vi.waitFor(() =>
+    expect(inputs().slice(2)).toEqual(["\x1b[<0;2;1M", "\x1b[<32;3;1M", "\x1b[<32;4;1M", "\x1b[<0;4;1m"]),
+  );
+
+  pushOutput("\x1b[?1003h");
+  expect(tracking()).toEqual(["click", "drag", "any"]);
+
+  worker.to(1, { type: "select", action: "press", at: { x: 0.2, y: 0.4 }, time: 100 });
+  worker.to(1, { type: "select", action: "drag", at: { x: 4.8, y: 0.4 }, time: 110 });
+  worker.to(1, { type: "select", action: "release", at: { x: 4.8, y: 0.4 }, time: 120, copy: 1 });
+  const beforeHover = frames().length;
+  worker.to(1, { type: "mouse", input: mouse("motion", 6.2, 0.4) });
+  await vi.waitFor(() => expect(inputs().at(-1)).toBe("\x1b[<35;7;1M"));
+  expect(frames()).toHaveLength(beforeHover);
+
+  worker.to(1, { type: "wheel", rows: 2, cols: -1, at: { x: 4.2, y: 1.4 } });
+  await vi.waitFor(() => expect(inputs().at(-1)).toBe("\x1b[<65;5;2M\x1b[<65;5;2M\x1b[<66;5;2M"));
+
+  const beforeShiftWheel = inputs().length;
+  worker.to(1, { type: "wheel", rows: -1, at: { x: 4.2, y: 1.4 }, shift: true });
+  await Promise.resolve();
+  expect(inputs()).toHaveLength(beforeShiftWheel);
+
+  pushOutput("\x1b[?1049h\x1b[?1007h");
+  const beforeAltWheel = inputs().length;
+  worker.to(1, { type: "wheel", rows: -1, at: { x: 1.2, y: 0.4 } });
+  await vi.waitFor(() => expect(inputs().slice(beforeAltWheel)).toEqual(["\x1b[<64;2;1M"]));
+  worker.to(1, { type: "wheel", rows: -1, at: { x: 1.2, y: 0.4 }, shift: true });
+  await Promise.resolve();
+  expect(inputs().slice(beforeAltWheel)).toEqual(["\x1b[<64;2;1M"]);
+
+  pushOutput("\x1b[?1003l\x1b[?1006l");
+  expect(tracking()).toEqual(["click", "drag", "any", "none"]);
+
+  const afterDisable = inputs().length;
+  worker.to(1, { type: "mouse", input: mouse("press", 1.2, 0.4, { button: "left" }) });
+  await Promise.resolve();
+  expect(inputs()).toHaveLength(afterDisable);
+
+  worker.to(1, { type: "wheel", rows: -1, at: { x: 1.2, y: 0.4 } });
+  await vi.waitFor(() => expect(inputs().slice(afterDisable)).toEqual(["\x1b[A"]));
+
+  pushOutput("\x1b[?1000h\x1b[?1006h");
+  expect(tracking()).toEqual(["click", "drag", "any", "none", "click"]);
+  server.push(FrameType.Exited, channel, { code: 0 });
+  expect(tracking()).toEqual(["click", "drag", "any", "none", "click", "none"]);
+
+  worker.send({ type: "unmount", mount: 1 });
+});
+
+test("readOnly mounts suppress mouse tracking notifications and mouse input", async () => {
+  const worker = await start();
+  const server = FakeSocket.all[0]!;
+  const s = session("s1");
+  await server.serve([s]);
+
+  worker.mount(1, "s1", { readOnly: true });
+  const channel = await server.opened("s1");
+  bootstrap(server, channel, s, "\x1b[?1003h\x1b[?1006hreadonly");
+
+  expect(worker.posted.filter((m) => m.type === "mouse" && m.mount === 1)).toEqual([]);
+  worker.to(1, {
+    type: "mouse",
+    input: { action: "press", button: "left", x: 1.2, y: 0.4, shift: false, ctrl: false, alt: false, anyButtonPressed: false },
+  });
+  worker.to(1, { type: "wheel", rows: 1, at: { x: 1.2, y: 0.4 } });
+  expect(server.sent.filter((f) => f.header.type === FrameType.Input)).toEqual([]);
+
+  worker.send({ type: "unmount", mount: 1 });
+});
