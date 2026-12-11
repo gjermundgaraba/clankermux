@@ -41,7 +41,7 @@ A page holds one client: one worker, one WebSocket, the session list and the eve
 
 ## `connect`
 
-`connect({url, worker, wasm, client?})` starts the worker and resolves with the `Client` once the engine is loaded, before the connection is up: the worker connects, and after a loss reconnects, by itself, and the client's `onLink`, and each terminal's, says how that goes (below). Requests need a `connected` link. It rejects when the worker script or the engine cannot be loaded. An exception in the worker after that is the browser's to report: it costs the message being handled, and the client goes on. `client` is the `{name, version}` the connection gives in `HELLO`, which the server lists in each session's `attachments`; `clankermux-web` and this package's version by default.
+`connect({url, worker, wasm, client?, shouldReconnect?})` starts the worker and resolves with the `Client` once the engine is loaded, before the connection is up: the worker connects, and after a loss reconnects, by itself, and the client's `onLink`, and each terminal's, says how that goes (below). Requests need a `connected` link. It rejects when the worker script or the engine cannot be loaded. An exception in the worker after that is the browser's to report: it costs the message being handled, and the client goes on. `url` may be a string or `() => string | Promise<string>`, resolved afresh on each connection attempt (for short-lived WebSocket tickets or changing upstream URLs). `shouldReconnect(close, attempt)` decides whether to retry a WebSocket close (`attempt` is `0` when an established connection closed, or the failed attempt count from `1`); by default `4xxx` close codes (`4000`–`4999`) are not retried and all others are. `client` is the `{name, version}` the connection gives in `HELLO`, which the server lists in each session's `attachments`; `clankermux-web` and this package's version by default.
 
 ## `Client`
 
@@ -67,6 +67,7 @@ Each method is the protocol method of the same name (PROTOCOL.md has their param
 | `onSessions(listener)` | every session at each change (below) |
 | `onEvent(listener)` | each event, without loss across reconnects (below) |
 | `mount(options)` | a `Terminal` on this connection |
+| `reconnect()` | starts a fresh connection attempt immediately (resolving `url` again if it is a function), closing any open or pending connection and resetting backoff |
 | `close()` | disposes the terminals and terminates the worker, which ends the connection |
 
 A method rejects with a `ClientError`:
@@ -134,17 +135,21 @@ A session's `attention`, when present, is the program status record that most wa
 type Link =
   | { state: "connecting"; attempt: number }
   | { state: "connected"; session: Session | undefined }
-  | { state: "ended"; reason: LinkEnd; code?: ErrorCode; message?: string; exit?: Exit; retry: boolean };
+  | { state: "ended"; reason: LinkEnd; code?: ErrorCode; message?: string; exit?: Exit; close?: SocketClose; retry: boolean };
 type LinkEnd = "closed" | "removed" | "stopping" | "detached" | "exited" | "no_such_session" | "engine_mismatch" | "error";
+type SocketClose = { code: number; reason: string };
 ```
 
-`retry` means the worker reconnects or attaches again by itself, so a `connecting` or `connected` follows. Otherwise nothing follows until the page calls `attach`. The connection is the client's, so a connection-level change (the first table) reaches every terminal. After a connection-level end (the last three rows of the first table) there is no connection: the client's methods reject with `closed`, and a terminal's `attach`, or a terminal mounted then, connects again (`connecting` from attempt 1), so "Retry" can be `attach` or a new mount. An engine that failed to load rejects `connect`.
+`retry` means the worker reconnects or attaches again by itself, so a `connecting` or `connected` follows. Otherwise nothing follows until the page calls `client.reconnect()` or `terminal.attach()`. The connection is the client's, so a connection-level change (the first table) reaches every terminal. After a connection-level end (`retry: false`) there is no connection: the client's methods reject with `closed`, and `client.reconnect()`, a terminal's `attach`, or a terminal mounted then connects again (`connecting` from attempt 1). An engine that failed to load rejects `connect`.
 
 | When | Link |
 | --- | --- |
 | A connection is opened: at `connect`, and at each reconnect | `connecting`, `attempt` from 1; it starts again at 1 once a server answers |
-| A connection cannot be opened, or closes before `WELCOME` | nothing at once; the next `connecting` after a backoff |
-| The connection closes | `ended closed`, `retry: true`, then `connecting` |
+| A connection cannot be opened, or closes before `WELCOME`, and retry is allowed | nothing at once; the next `connecting` after a backoff |
+| A connection cannot be opened, or closes before `WELCOME`, and retry is disallowed (`4xxx` or `shouldReconnect` returned `false`) | `ended closed` with `close: { code, reason }`, `retry: false` |
+| The connection closes, and retry is allowed | `ended closed` with `close: { code, reason }`, `retry: true`, then `connecting` |
+| The connection closes, and retry is disallowed (`4xxx` or `shouldReconnect` returned `false`) | `ended closed` with `close: { code, reason }`, `retry: false` |
+| Dynamic `url` throws or rejects | `ended error` with its `message`, `retry: false` |
 | The server refuses the handshake (`ERROR` before `WELCOME`, e.g. `version_mismatch`), or sends something else first | `ended error` with the code when there is one, `retry: false` |
 | The server ends the connection (`ERROR` without an id, e.g. `protocol_error`) | `ended error` with the code, `retry: false` |
 | `subscribe` fails on a live connection | `ended error`, `retry: false`; the worker closes the connection |

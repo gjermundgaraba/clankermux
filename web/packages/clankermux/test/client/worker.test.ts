@@ -19,24 +19,32 @@ beforeAll(async () => {
 
 class FakeSocket {
   static all: FakeSocket[] = [];
+  static onCreate: ((socket: FakeSocket) => boolean) | undefined;
   binaryType = "";
   onopen: (() => void) | null = null;
   onmessage: ((e: { data: ArrayBuffer }) => void) | null = null;
   onerror: (() => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((e?: { code: number; reason: string }) => void) | null = null;
   sent: Frame[] = [];
+  closed = false;
 
   constructor(readonly url: string) {
     FakeSocket.all.push(this);
-    queueMicrotask(() => this.onopen?.());
+    if (!FakeSocket.onCreate || FakeSocket.onCreate(this)) {
+      queueMicrotask(() => {
+        if (!this.closed) this.onopen?.();
+      });
+    }
   }
 
   send(bytes: Uint8Array): void {
     this.sent.push(parseFrame(bytes, 1 << 20));
   }
 
-  close(): void {
-    this.onclose?.();
+  close(code?: number, reason = ""): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.onclose?.(code === undefined ? undefined : { code, reason });
   }
 
   push(type: FrameType, channel: number, body: unknown): void {
@@ -131,15 +139,27 @@ function run(autoPaint = true) {
   return { posted, send };
 }
 
-async function start(autoPaint = true) {
+async function start(
+  autoPaint = true,
+  init: { url?: string | undefined; shouldReconnect?: boolean } = {},
+) {
   const { posted, send } = run(autoPaint);
-  send({ type: "init", wasm: "ghostty-vt.wasm", url: "wss://127.0.0.1:7438/", client: undefined });
+  const url = "url" in init ? init.url : "wss://127.0.0.1:7438/";
+  send({
+    type: "init",
+    wasm: "ghostty-vt.wasm",
+    url,
+    client: undefined,
+    ...(init.shouldReconnect !== undefined && { shouldReconnect: init.shouldReconnect }),
+  });
   await vi.waitFor(() => expect(posted).toContainEqual({ type: "ready" }), { timeout: 5000 });
   let nextId = 100;
   const of = <T extends ToPage["type"]>(type: T) => posted.filter((m): m is Message<T> => m.type === type);
   return {
     send,
     posted,
+    of,
+    connectionLinks: () => of("connection").map((m) => m.link),
     mount(mount: number, session?: string, extra: { active?: boolean; visible?: boolean; readOnly?: boolean; ackOnFocus?: boolean } = {}) {
       send({
         type: "mount",
@@ -191,6 +211,7 @@ async function socket(index: number): Promise<FakeSocket> {
 
 beforeEach(() => {
   FakeSocket.all = [];
+  FakeSocket.onCreate = undefined;
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("fetch", async () => ({ arrayBuffer: async () => wasm }));
 });
@@ -1179,4 +1200,188 @@ test("hidden mounts skip extraction and return with a full frame even without fo
     extracts.mockRestore();
     worker.send({ type: "unmount", mount: 1 });
   }
+});
+
+test("a retryable WebSocket close surfaces its code and reason on the link and reconnects", async () => {
+  const worker = await start();
+  worker.mount(1, "s");
+  const server = await socket(0);
+  await server.serve([session("s")]);
+  bootstrap(server, await server.opened("s"), session("s"));
+  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+
+  server.close(1001, "going away");
+  await vi.waitFor(() =>
+    expect(worker.connectionLinks().slice(-2)).toEqual<Link[]>([
+      { state: "ended", reason: "closed", close: { code: 1001, reason: "going away" }, retry: true },
+      { state: "connecting", attempt: 1 },
+    ]),
+  );
+  expect(worker.links().slice(-2)).toEqual<Link[]>([
+    { state: "ended", reason: "closed", close: { code: 1001, reason: "going away" }, retry: true },
+    { state: "connecting", attempt: 1 },
+  ]);
+
+  const next = await socket(1);
+  await next.serve([session("s")]);
+  const channel = await next.opened("s");
+  next.push(FrameType.Attached, channel, { offset: 0, marker: 0, cols: 10, rows: 3, session: session("s") });
+  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+});
+
+test("a 4xxx WebSocket close stops retrying, surfaces code and reason, and reconnect resumes mounts", async () => {
+  const worker = await start();
+  worker.mount(1, "s");
+  const server = await socket(0);
+  await server.serve([session("s")]);
+  bootstrap(server, await server.opened("s"), session("s"));
+  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+
+  server.close(4001, "signed out");
+  const ended: Link = { state: "ended", reason: "closed", close: { code: 4001, reason: "signed out" }, retry: false };
+  await vi.waitFor(() => expect(worker.connectionLinks().at(-1)).toEqual(ended));
+  expect(worker.links().at(-1)).toEqual(ended);
+  expect(worker.screens().at(-1)).toBe("closed (4001): signed out");
+
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(FakeSocket.all).toHaveLength(1);
+
+  worker.send({ type: "reconnect" });
+  const next = await socket(1);
+  await next.serve([session("s")]);
+  const channel = await next.opened("s");
+  next.push(FrameType.Attached, channel, { offset: 0, marker: 0, cols: 10, rows: 3, session: session("s") });
+  await vi.waitFor(() =>
+    expect(worker.links().slice(-2)).toEqual<Link[]>([
+      { state: "connecting", attempt: 1 },
+      { state: "connected", session: session("s") },
+    ]),
+  );
+});
+
+test("a 4xxx WebSocket close before WELCOME or before open stops retrying and surfaces code and reason", async () => {
+  const beforeWelcome = await start();
+  beforeWelcome.mount(1);
+  const first = await socket(0);
+  await vi.waitFor(() => expect(first.bodies(FrameType.Hello)).toHaveLength(1));
+  first.close(4003, "forbidden");
+  const forbidden: Link = { state: "ended", reason: "closed", close: { code: 4003, reason: "forbidden" }, retry: false };
+  await vi.waitFor(() => expect(beforeWelcome.connectionLinks().at(-1)).toEqual(forbidden));
+  expect(beforeWelcome.links().at(-1)).toEqual(forbidden);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(FakeSocket.all).toHaveLength(1);
+
+  FakeSocket.onCreate = (s) => {
+    queueMicrotask(() => s.close(4004, "archived"));
+    return false;
+  };
+  const beforeOpen = await start();
+  await socket(1);
+  const archived: Link = { state: "ended", reason: "closed", close: { code: 4004, reason: "archived" }, retry: false };
+  await vi.waitFor(() => expect(beforeOpen.connectionLinks().at(-1)).toEqual(archived));
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(FakeSocket.all).toHaveLength(2);
+});
+
+test("shouldReconnect protocol lets the page retry 4xxx closes and stop retryable ones", async () => {
+  const worker = await start(true, { shouldReconnect: true });
+  const first = await socket(0);
+  await first.serve();
+  await vi.waitFor(() => expect(worker.connectionLinks().at(-1)).toEqual({ state: "connected", session: undefined }));
+
+  first.close(4002, "ticket expired");
+  await vi.waitFor(() => expect(worker.of("shouldReconnect")).toHaveLength(1));
+  expect(worker.of("shouldReconnect")[0]).toMatchObject({
+    close: { code: 4002, reason: "ticket expired" },
+    attempt: 0,
+  });
+  worker.send({ type: "shouldReconnect", id: worker.of("shouldReconnect")[0]!.id, retry: true });
+  await vi.waitFor(() =>
+    expect(worker.connectionLinks().slice(-2)).toEqual<Link[]>([
+      { state: "ended", reason: "closed", close: { code: 4002, reason: "ticket expired" }, retry: true },
+      { state: "connecting", attempt: 1 },
+    ]),
+  );
+
+  const second = await socket(1);
+  await vi.waitFor(() => expect(second.bodies(FrameType.Hello)).toHaveLength(1));
+  second.close(1006, "");
+  await vi.waitFor(() => expect(worker.of("shouldReconnect")).toHaveLength(2));
+  expect(worker.of("shouldReconnect")[1]).toMatchObject({
+    close: { code: 1006, reason: "" },
+    attempt: 1,
+  });
+  worker.send({ type: "shouldReconnect", id: worker.of("shouldReconnect")[1]!.id, retry: false });
+  await vi.waitFor(() =>
+    expect(worker.connectionLinks().at(-1)).toEqual<Link>({
+      state: "ended",
+      reason: "closed",
+      close: { code: 1006, reason: "" },
+      retry: false,
+    }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(FakeSocket.all).toHaveLength(2);
+});
+
+test("dynamic url protocol resolves a fresh URL on every attempt and stops on error", async () => {
+  const worker = await start(true, { url: undefined });
+  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(1));
+  worker.send({ type: "url", id: worker.of("url")[0]!.id, url: "wss://proxy.test/?ticket=1" });
+  const first = await socket(0);
+  expect(first.url).toBe("wss://proxy.test/?ticket=1");
+  await first.serve();
+
+  first.close(1006, "");
+  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(2));
+  worker.send({ type: "url", id: worker.of("url")[1]!.id, url: "wss://proxy.test/?ticket=2" });
+  const second = await socket(1);
+  expect(second.url).toBe("wss://proxy.test/?ticket=2");
+  await second.serve();
+
+  worker.send({ type: "reconnect" });
+  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(3));
+  expect(second.closed).toBe(true);
+  worker.send({ type: "url", id: worker.of("url")[2]!.id, url: "wss://proxy.test/?ticket=3" });
+  const third = await socket(2);
+  expect(third.url).toBe("wss://proxy.test/?ticket=3");
+  await third.serve();
+
+  worker.send({ type: "reconnect" });
+  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(4));
+  worker.send({ type: "url", id: worker.of("url")[3]!.id, error: "ticket rejected" });
+  await vi.waitFor(() =>
+    expect(worker.connectionLinks().at(-1)).toEqual<Link>({
+      state: "ended",
+      reason: "error",
+      message: "ticket rejected",
+      retry: false,
+    }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(FakeSocket.all).toHaveLength(3);
+});
+
+test("explicit reconnect cancels pending backoff and aborts an in-flight connect without duplicate sockets", async () => {
+  const worker = await start();
+  const first = await socket(0);
+  await first.serve();
+
+  first.close(1006, "");
+  await vi.waitFor(() => expect(worker.connectionLinks().at(-1)).toMatchObject({ state: "ended", retry: true }));
+  worker.send({ type: "reconnect" });
+  const second = await socket(1);
+  await second.serve();
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(FakeSocket.all).toHaveLength(2);
+
+  let created = 0;
+  FakeSocket.onCreate = () => ++created > 1;
+  worker.send({ type: "reconnect" });
+  const stalled = await socket(2);
+  worker.send({ type: "reconnect" });
+  expect(stalled.closed).toBe(true);
+  const recovered = await socket(3);
+  await recovered.serve();
+  await vi.waitFor(() => expect(worker.connectionLinks().at(-1)).toEqual({ state: "connected", session: undefined }));
 });

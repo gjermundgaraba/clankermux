@@ -18,7 +18,7 @@ import type {
   Waited,
 } from "../proto/index.ts";
 
-import { ClientError } from "./connection.ts";
+import { ClientError, type SocketClose } from "./connection.ts";
 import type { SendInput, WaitOptions } from "../control/client.ts";
 import { Listeners } from "./listeners.ts";
 import { type MountHost, type MountOptions, type Terminal, mountOn } from "./mount.ts";
@@ -27,8 +27,9 @@ import type { Failure, Link, ToPage, ToWorker } from "./worker.ts";
 export type { SendInput, WaitOptions };
 
 export interface ConnectOptions {
-  /** The server's WebSocket carrier, `wss://<node>:<port>/`. */
-  url: string;
+  /** The server's WebSocket carrier, `wss://<node>:<port>/`, or a
+   * function resolved on each connection attempt. */
+  url: string | (() => string | Promise<string>);
   /** A module worker whose script calls `runWorker(self)`; the client
    * owns it from here. */
   worker: Worker;
@@ -38,6 +39,16 @@ export interface ConnectOptions {
    * session's `attachments` list; `clankermux-web` and this package's
    * version by default. */
   client?: Peer;
+  /** Whether to reconnect after a WebSocket close (`attempt` is `0` when
+   * an established connection closed, or the failed attempt count from
+   * `1`). By default, `4xxx` close codes (`4000`–`4999`) are not retried
+   * and all others are. */
+  shouldReconnect?: (close: SocketClose, attempt: number) => boolean | Promise<boolean>;
+}
+
+interface ClientHooks {
+  resolveUrl?: () => string | Promise<string>;
+  shouldReconnect?: (close: SocketClose, attempt: number) => boolean | Promise<boolean>;
 }
 
 /** Events were lost: the server restarted (a new `incarnation`), or more
@@ -56,16 +67,25 @@ export interface EventGap {
  * the worker or the engine cannot be loaded.
  */
 export function connect(options: ConnectOptions): Promise<Client> {
+  const resolveUrl = typeof options.url === "function" ? options.url : undefined;
   return new Promise((resolve, reject) => {
-    const client = new Client(options.worker, (error) => {
-      if (error === undefined) resolve(client);
-      else reject(error);
-    });
+    const client = new Client(
+      options.worker,
+      (error) => {
+        if (error === undefined) resolve(client);
+        else reject(error);
+      },
+      {
+        ...(resolveUrl && { resolveUrl }),
+        ...(options.shouldReconnect && { shouldReconnect: options.shouldReconnect }),
+      },
+    );
     client.post({
       type: "init",
       wasm: new URL(options.wasm, location.href).toString(),
-      url: options.url,
+      url: typeof options.url === "string" ? options.url : undefined,
       client: options.client,
+      ...(options.shouldReconnect && { shouldReconnect: true }),
     });
   });
 }
@@ -93,6 +113,7 @@ export class Client {
   constructor(
     private readonly worker: Worker,
     started: (error?: Error) => void,
+    private readonly hooks: ClientHooks = {},
   ) {
     const failStartIfWorkerDidNotLoad = (e: ErrorEvent) => {
       if (this.started) return;
@@ -111,6 +132,12 @@ export class Client {
         case "failed":
           started(new Error(message.message));
           this.close();
+          break;
+        case "url":
+          void this.resolveUrl(message.id);
+          break;
+        case "shouldReconnect":
+          void this.decideReconnect(message.id, message.close, message.attempt);
           break;
         case "reply": {
           const waiter = this.pending.get(message.id);
@@ -141,6 +168,26 @@ export class Client {
   /** @internal */
   post(message: ToWorker): void {
     if (!this.closed) this.worker.postMessage(message);
+  }
+
+  private async resolveUrl(id: number): Promise<void> {
+    try {
+      const url = await this.hooks.resolveUrl?.();
+      if (typeof url !== "string") throw new Error("url resolver did not return a string");
+      this.post({ type: "url", id, url });
+    } catch (err) {
+      this.post({ type: "url", id, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  private async decideReconnect(id: number, close: SocketClose, attempt: number): Promise<void> {
+    let retry = false;
+    try {
+      retry = Boolean(await this.hooks.shouldReconnect?.(close, attempt));
+    } catch {
+      retry = false;
+    }
+    this.post({ type: "shouldReconnect", id, retry });
   }
 
   private call<M extends Method>(
@@ -287,6 +334,13 @@ export class Client {
     return mounted.terminal;
   }
 
+  /** Starts a fresh connection attempt immediately, resolving `url` again
+   * when it is a function. Closes any open or pending connection, resets
+   * backoff, and resumes mounted terminals once connected. */
+  reconnect(): void {
+    this.post({ type: "reconnect" });
+  }
+
   /** Disposes the terminals and terminates the worker, which ends the
    * connection; requests in flight reject with `closed`. */
   close(): void {
@@ -307,5 +361,5 @@ export class Client {
 }
 
 function errorOf(failure: Failure): ClientError {
-  return new ClientError(failure.kind, failure.message, failure.server);
+  return new ClientError(failure.kind, failure.message, failure.server, failure.close);
 }

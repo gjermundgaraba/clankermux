@@ -18,18 +18,25 @@ import {
 
 import pkg from "../../package.json" with { type: "json" };
 
+/** A WebSocket close event's status code and reason. */
+export interface SocketClose {
+  code: number;
+  reason: string;
+}
+
 export interface Transport {
   send(bytes: Uint8Array<ArrayBuffer>): void;
   close(): void;
   onMessage: ((bytes: Uint8Array) => void) | undefined;
-  onClose: (() => void) | undefined;
+  onClose: ((close?: SocketClose) => void) | undefined;
 }
 
 export type ErrorKind = "protocol" | "desync" | "server" | "closed";
 
 /** A failed request or connection. `kind: "server"` carries the server's
  * `ERROR` as `server`, and its code as `code`: a refused request, or a
- * `wait` that was cancelled (`cancelled`). */
+ * `wait` that was cancelled (`cancelled`). `kind: "closed"` carries the
+ * WebSocket's `{ code, reason }` as `close`, when the carrier closed. */
 export class ClientError extends Error {
   /** The protocol's error code, when the server sent one. */
   readonly code: ErrorCode | undefined;
@@ -38,6 +45,7 @@ export class ClientError extends Error {
     readonly kind: ErrorKind,
     message: string,
     readonly server?: ErrorMessage,
+    readonly close?: SocketClose,
   ) {
     super(message);
     this.name = "ClientError";
@@ -50,6 +58,10 @@ export class ClientError extends Error {
 
   static desync(message: string): ClientError {
     return new ClientError("desync", message);
+  }
+
+  static closed(message: string, close?: SocketClose): ClientError {
+    return new ClientError("closed", message, undefined, close);
   }
 
   static fromServer(error: ErrorMessage): ClientError {
@@ -79,7 +91,7 @@ export class Connection {
     readonly welcome: Welcome,
   ) {
     transport.onMessage = (bytes) => this.route(bytes);
-    transport.onClose = () => this.end(new ClientError("closed", "connection closed"));
+    transport.onClose = (close) => this.end(ClientError.closed("connection closed", close));
   }
 
   static connect(transport: Transport, hello: Hello): Promise<Connection> {
@@ -99,7 +111,7 @@ export class Connection {
           reject(ClientError.protocol(String(err)));
         }
       };
-      transport.onClose = () => reject(new ClientError("closed", "closed before WELCOME"));
+      transport.onClose = (close) => reject(ClientError.closed("closed before WELCOME", close));
       transport.send(encodeFrame(FrameType.Hello, 0, new TextEncoder().encode(JSON.stringify(hello))));
     });
   }

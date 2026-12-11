@@ -1,6 +1,6 @@
 import { StreamFramer } from "../proto/index.ts";
 
-import type { Transport } from "../client/connection.ts";
+import type { SocketClose, Transport } from "../client/connection.ts";
 import { type ControlClient, type ControlOptions, connectControl } from "./client.ts";
 
 const DEFAULT_MAX_FRAME = 16 * 1024 * 1024;
@@ -42,7 +42,7 @@ export class UnixSocketTransport implements Transport {
   private readonly queued: Uint8Array[] = [];
   private closed = false;
   private messageHandler: ((bytes: Uint8Array) => void) | undefined;
-  private closeHandler: (() => void) | undefined;
+  private closeHandler: ((close?: SocketClose) => void) | undefined;
 
   constructor(socket: ByteSocket, maxFrame = DEFAULT_MAX_FRAME) {
     this.socket = socket;
@@ -98,11 +98,11 @@ export class UnixSocketTransport implements Transport {
     }
   }
 
-  get onClose(): (() => void) | undefined {
+  get onClose(): ((close?: SocketClose) => void) | undefined {
     return this.closeHandler;
   }
 
-  set onClose(handler: (() => void) | undefined) {
+  set onClose(handler: ((close?: SocketClose) => void) | undefined) {
     this.closeHandler = handler;
     if (this.closed && handler) {
       queueMicrotask(() => {

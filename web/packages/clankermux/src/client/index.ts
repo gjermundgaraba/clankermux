@@ -3,7 +3,7 @@ export type { ConnectOptions, EventGap, SendInput, WaitOptions } from "./client.
 export { ClientError } from "./connection.ts";
 export type { Copy, CopyFailure, CopySource } from "./copy.ts";
 export type { Colors, MountOptions, Terminal } from "./mount.ts";
-export type { Link, LinkEnd } from "./worker.ts";
+export type { Link, LinkEnd, SocketClose } from "./worker.ts";
 export type {
   Acked,
   Attention,
