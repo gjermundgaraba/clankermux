@@ -308,10 +308,22 @@ export class Engine {
   decodeSnapshot(bytes: Uint8Array): Terminal {
     return this.withBytes(bytes, (src) => {
       const decoder = this.construct("ghostty_snapshot_decoder_new_buf", src, bytes.length);
+      let term: Terminal | undefined;
       try {
-        return new Terminal(this, this.take("ghostty_snapshot_decoder_decode", decoder));
+        term = new Terminal(this, this.take("ghostty_snapshot_decoder_ready", decoder));
+        const declared = term.scrollbackMaxBytes;
+        if (declared !== undefined && declared > 0) term.setScrollbackMaxBytes(undefined);
+        let historyPages = 0;
+        while (this.present("ghostty_snapshot_decoder_next", decoder)) historyPages += 1;
+        if (declared !== undefined && declared > 0) {
+          term.setScrollbackMaxBytes(historyPages > 0 ? Math.max(declared, term.primaryResidentBytes) : declared);
+        }
+        const restored = term;
+        term = undefined;
+        return restored;
       } finally {
         this.call("ghostty_snapshot_decoder_free", decoder);
+        term?.free();
       }
     });
   }
@@ -360,6 +372,35 @@ export class Terminal {
 
   get scrollbackRows(): number {
     return this.get("SCROLLBACK_ROWS", 4);
+  }
+
+  get scrollbackMaxBytes(): number | undefined {
+    const e = this.engine;
+    return e.scratch(4, (out) =>
+      e.present("ghostty_terminal_get", this.handle, e.enumValue("GhosttyTerminalData", "SCROLLBACK_MAX_BYTES"), out)
+        ? e.view.getUint32(out, true)
+        : undefined,
+    );
+  }
+
+  setScrollbackMaxBytes(bytes: number | undefined): void {
+    const e = this.engine;
+    const value = bytes === undefined ? 0xffffffff : Math.min(Math.max(0, Math.floor(bytes)), 0xfffffffe);
+    e.scratch(4, (ptr) => {
+      e.view.setUint32(ptr, value, true);
+      e.check("ghostty_terminal_set", this.handle, e.enumValue("GhosttyTerminalOption", "SCROLLBACK_MAX_BYTES"), ptr);
+    });
+  }
+
+  get primaryResidentBytes(): number {
+    const e = this.engine;
+    const size = e.sizeOf("GhosttyTerminalMemoryUsage");
+    return e.scratch(size, (out) => {
+      e.memory.fill(0, out, out + size);
+      e.view.setUint32(out + e.offsetOf("GhosttyTerminalMemoryUsage", "size"), size, true);
+      e.check("ghostty_terminal_get", this.handle, e.enumValue("GhosttyTerminalData", "MEMORY_USAGE"), out);
+      return Number(e.view.getBigUint64(out + e.offsetOf("GhosttyTerminalMemoryUsage", "primary_resident_bytes"), true));
+    });
   }
 
   get alternate(): boolean {

@@ -213,6 +213,39 @@ impl Term {
         u32::try_from(rows).map_err(|_| Error::LimitExceeded)
     }
 
+    pub fn scrollback_max_bytes(&self) -> Result<Option<usize>> {
+        let mut out: usize = 0;
+        // SAFETY: output type of SCROLLBACK_MAX_BYTES is size_t*.
+        let result = unsafe {
+            sys::ghostty_terminal_get(
+                self.0,
+                sys::GHOSTTY_TERMINAL_DATA_SCROLLBACK_MAX_BYTES,
+                (&raw mut out).cast::<c_void>(),
+            )
+        };
+        if result == sys::GHOSTTY_NO_VALUE {
+            return Ok(None);
+        }
+        check(result)?;
+        Ok(Some(out))
+    }
+
+    pub fn primary_resident_bytes(&self) -> Result<usize> {
+        let mut usage = sys::GhosttyTerminalMemoryUsage {
+            size: size_of::<sys::GhosttyTerminalMemoryUsage>(),
+            ..Default::default()
+        };
+        // SAFETY: usage has its size field initialized for the sized struct contract.
+        check(unsafe {
+            sys::ghostty_terminal_get(
+                self.0,
+                sys::GHOSTTY_TERMINAL_DATA_MEMORY_USAGE,
+                (&raw mut usage).cast::<c_void>(),
+            )
+        })?;
+        Ok(usize::try_from(usage.primary_resident_bytes).unwrap_or(usize::MAX))
+    }
+
     pub fn alternate_screen(&self) -> bool {
         self.get::<sys::GhosttyTerminalScreen>(sys::GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN)
             .is_ok_and(|screen| screen == sys::GHOSTTY_TERMINAL_SCREEN_ALTERNATE)

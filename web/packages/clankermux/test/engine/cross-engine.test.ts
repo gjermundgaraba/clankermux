@@ -14,9 +14,14 @@ beforeAll(async () => {
   engine = await Engine.load(readFileSync(`${here}../../ghostty-vt.wasm`));
 });
 
+const EXPECTED_SIZE: Record<string, [number, number]> = {
+  scrollback: [112, 5],
+  "scrollback-small": [112, 5],
+};
+
 test.each(names)("wasm decoder accepts the native encoder's %s snapshot", (name) => {
   const term = engine.decodeSnapshot(readFileSync(`${fixtures}${name}.ghostsnp`));
-  expect([term.cols, term.rows]).toEqual([20, 5]);
+  expect([term.cols, term.rows]).toEqual(EXPECTED_SIZE[name] ?? [20, 5]);
   expect(term.formatPlain()).toBe(readFileSync(`${fixtures}${name}.txt`, "utf8"));
   if (name === "basic") expect(term.title).toBe("fixture");
   term.free();
