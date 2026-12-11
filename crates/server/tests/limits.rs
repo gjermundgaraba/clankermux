@@ -90,7 +90,7 @@ async fn label_and_text_are_bounded_everywhere() {
     );
     let big_arg = "a".repeat(60);
     let big_argv = vec!["/bin/sh".into(), "-c".into(), ":".into(), big_arg];
-    let created = c.create(json!({"argv": big_argv})).await;
+    let created = c.create(json!({"argv": big_argv, "cwd": "/tmp"})).await;
     assert_eq!(created.argv, big_argv);
     let session = c
         .create(json!({"label": "12345678", "argv": ["/bin/cat"], "cwd": "/tmp"}))
