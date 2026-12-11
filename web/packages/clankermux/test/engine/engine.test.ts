@@ -287,3 +287,50 @@ test("a selection drags by cells, words and lines, copies wrapped lines whole, a
   render.free();
   term.free();
 });
+
+test("scrollback budget lifts for cross-target page growth and stays bounded afterward", () => {
+  const fresh = engine.terminalNew(20, 5);
+  expect(fresh.primaryResidentBytes).toBeGreaterThan(0);
+  fresh.setScrollbackMaxBytes(0);
+  expect(fresh.scrollbackMaxBytes).toBe(0);
+  fresh.setScrollbackMaxBytes(undefined);
+  expect(fresh.scrollbackMaxBytes).toBeUndefined();
+  fresh.setScrollbackMaxBytes(1_234_567);
+  expect(fresh.scrollbackMaxBytes).toBe(1_234_567);
+  fresh.free();
+
+  const basic = engine.decodeSnapshot(readFileSync(`${here}fixtures/basic.ghostsnp`));
+  expect(basic.scrollbackMaxBytes).toBe(10_000);
+  basic.free();
+
+  const history = engine.decodeSnapshot(readFileSync(`${here}fixtures/history.ghostsnp`));
+  expect(history.scrollbackMaxBytes).toBe(10 * 1024 * 1024);
+  history.free();
+
+  const bytes = readFileSync(`${here}fixtures/scrollback-small.ghostsnp`);
+  const oneShot = engine.decodeSnapshot(bytes);
+  const oneShotBudget = oneShot.scrollbackMaxBytes!;
+  expect(oneShotBudget).toBeGreaterThan(3 * 409_600);
+  expect(oneShotBudget).toBeGreaterThanOrEqual(oneShot.primaryResidentBytes);
+  oneShot.write(utf8("more output\r\n".repeat(4000)));
+  expect(oneShot.primaryResidentBytes).toBeLessThanOrEqual(oneShotBudget);
+  oneShot.free();
+
+  const streaming = new Decoder(engine, bytes.length);
+  streaming.push(bytes);
+  const term = streaming.ready();
+  expect(term.scrollbackMaxBytes).toBeUndefined();
+  term.write(utf8("live output\r\n".repeat(4000)));
+  while (streaming.stepAvailable() && streaming.nextPage()) {}
+  const restored = streaming.release()!;
+  expect(restored.scrollbackMaxBytes).toBe(oneShotBudget);
+  expect(restored.primaryResidentBytes).toBeLessThanOrEqual(oneShotBudget);
+  restored.free();
+
+  const partial = new Decoder(engine, bytes.length);
+  partial.push(bytes.subarray(0, readyEnd(bytes)!));
+  partial.ready();
+  const abandoned = partial.release()!;
+  expect(abandoned.scrollbackMaxBytes).toBe(3 * 409_600);
+  abandoned.free();
+});

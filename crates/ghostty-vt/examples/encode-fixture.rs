@@ -43,6 +43,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     kitty.vt_write(&b"line\r\n".repeat(3000));
     write(&dir, "kitty", &kitty)?;
+
+    let mut scrollback = Terminal::new(112, 5)?;
+    scrollback.set_scrollback_max_bytes(usize::try_from(proto::Limits::default().scrollback)?)?;
+    for i in 1..=12_000 {
+        scrollback.vt_write(format!("scrollback {i}\r\n").as_bytes());
+    }
+    write(&dir, "scrollback", &scrollback)?;
+
+    let mut scrollback_small = Terminal::new(112, 5)?;
+    scrollback_small.set_scrollback_max_bytes(3 * 409_600)?;
+    for i in 1..=1500 {
+        scrollback_small.vt_write(format!("small {i}\r\n").as_bytes());
+    }
+    write(&dir, "scrollback-small", &scrollback_small)?;
     Ok(())
 }
 

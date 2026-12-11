@@ -143,6 +143,9 @@ pub struct Decoder<H: Handler = ()> {
     terminal: Option<Terminal<H>>,
     handler: Option<H>,
     finished: bool,
+    declared_scrollback: Option<usize>,
+    restored_bytes: usize,
+    history_pages: usize,
 }
 
 impl Decoder<()> {
@@ -178,6 +181,9 @@ impl<H: Handler> Decoder<H> {
             terminal: None,
             handler: Some(handler),
             finished: false,
+            declared_scrollback: None,
+            restored_bytes: 0,
+            history_pages: 0,
         })
     }
 
@@ -249,20 +255,21 @@ impl<H: Handler> Decoder<H> {
         let source = self.source_mut();
         source.decoded = source.pos;
         // SAFETY: on success raw is a caller-owned terminal.
-        Ok(unsafe { self.adopt(raw) })
+        unsafe { self.adopt(raw) };
+        self.begin_scrollback_budget()?;
+        Ok(self.terminal.as_mut().expect("adopted"))
     }
 
     pub fn next_page(&mut self) -> Result<Step> {
         self.refuse_replaced_terminal()?;
         let source = self.source();
         let end = step_end(&source.data, source.decoded).expect("callers check step_available");
-        let result = unsafe { sys::ghostty_snapshot_decoder_next(self.raw) };
-        if result == sys::GHOSTTY_NO_VALUE {
+        if !self.step_next()? {
             self.source_mut().decoded = end;
             self.finished = true;
+            self.restore_scrollback_budget()?;
             return Ok(Step::Finished);
         }
-        check(result)?;
         self.source_mut().decoded = end;
         Ok(Step::Page)
     }
@@ -270,15 +277,37 @@ impl<H: Handler> Decoder<H> {
     /// Decodes a complete snapshot in one call; the engine refuses it
     /// after `ready`.
     fn decode(&mut self) -> Result<&mut Terminal<H>> {
-        let mut raw = ptr::null_mut();
-        let result = unsafe { sys::ghostty_snapshot_decoder_decode(self.raw, &raw mut raw) };
+        self.ready()?;
+        while self.step_next()? {}
         let source = self.source_mut();
         source.decoded = source.pos;
         self.compact();
-        check(result)?;
         self.finished = true;
-        // SAFETY: on success raw is a caller-owned terminal.
-        Ok(unsafe { self.adopt(raw) })
+        self.restore_scrollback_budget()?;
+        Ok(self.terminal.as_mut().expect("ready"))
+    }
+
+    fn step_next(&mut self) -> Result<bool> {
+        let before = match (self.declared_scrollback, self.owner.as_ref()) {
+            (Some(_), Some(owner)) => owner.primary_resident_bytes()?,
+            _ => 0,
+        };
+        let result = unsafe { sys::ghostty_snapshot_decoder_next(self.raw) };
+        if result == sys::GHOSTTY_NO_VALUE {
+            return Ok(false);
+        }
+        check(result)?;
+        if self.declared_scrollback.is_some()
+            && let Some(owner) = self.owner.as_ref()
+        {
+            let after = owner.primary_resident_bytes()?;
+            let delta = after.saturating_sub(before);
+            if delta > 0 {
+                self.history_pages += 1;
+                self.restored_bytes = self.restored_bytes.saturating_add(delta);
+            }
+        }
+        Ok(true)
     }
 
     pub fn terminal(&mut self) -> Option<&mut Terminal<H>> {
@@ -289,7 +318,37 @@ impl<H: Handler> Decoder<H> {
         if self.refuse_replaced_terminal().is_err() {
             return Err(NoTerminal::Replaced);
         }
+        let _ = self.restore_scrollback_budget();
         self.terminal.take().ok_or(NoTerminal::BeforeReady)
+    }
+
+    fn begin_scrollback_budget(&mut self) -> Result<()> {
+        let Some(owner) = self.owner.as_mut() else {
+            return Ok(());
+        };
+        if let Some(declared) = owner.scrollback_max_bytes()?
+            && declared > 0
+        {
+            self.declared_scrollback = Some(declared);
+            self.restored_bytes = owner.primary_resident_bytes()?;
+            owner.set_scrollback_max_bytes(usize::MAX)?;
+        }
+        Ok(())
+    }
+
+    fn restore_scrollback_budget(&mut self) -> Result<()> {
+        let Some(declared) = self.declared_scrollback.take() else {
+            return Ok(());
+        };
+        let Some(owner) = self.owner.as_mut() else {
+            return Ok(());
+        };
+        let budget = if self.history_pages > 0 {
+            declared.max(self.restored_bytes).min(usize::MAX - 1)
+        } else {
+            declared
+        };
+        owner.set_scrollback_max_bytes(budget)
     }
 
     fn compact(&mut self) {
@@ -412,5 +471,70 @@ mod tests {
             crate::formatter::format(&restored, options).unwrap(),
             crate::formatter::format(&term, options).unwrap()
         );
+    }
+
+    #[test]
+    fn scrollback_budget_preserves_disabled_unlimited_and_finite_limits() {
+        let mut disabled = Terminal::new(20, 5).unwrap();
+        disabled.set_scrollback_max_bytes(0).unwrap();
+        disabled.vt_write(b"no history\r\n");
+        let disabled_bytes = encode(&disabled).unwrap();
+        assert_eq!(
+            decode(&disabled_bytes)
+                .unwrap()
+                .scrollback_max_bytes()
+                .unwrap(),
+            Some(0)
+        );
+
+        let mut unlimited = Terminal::new(20, 5).unwrap();
+        unlimited.set_scrollback_max_bytes(usize::MAX).unwrap();
+        unlimited.vt_write(&b"line\r\n".repeat(3000));
+        let unlimited_bytes = encode(&unlimited).unwrap();
+        assert_eq!(
+            decode(&unlimited_bytes)
+                .unwrap()
+                .scrollback_max_bytes()
+                .unwrap(),
+            None
+        );
+
+        let mut tiny_no_history = Terminal::new(20, 5).unwrap();
+        tiny_no_history.set_scrollback_max_bytes(10_000).unwrap();
+        tiny_no_history.vt_write(b"hello");
+        let tiny_bytes = encode(&tiny_no_history).unwrap();
+        assert_eq!(
+            decode(&tiny_bytes).unwrap().scrollback_max_bytes().unwrap(),
+            Some(10_000)
+        );
+
+        let mut bounded = Terminal::new(80, 24).unwrap();
+        let limit = 10 * 1024 * 1024;
+        bounded.set_scrollback_max_bytes(limit).unwrap();
+        bounded.vt_write(&b"history\r\n".repeat(5000));
+        let bounded_bytes = encode(&bounded).unwrap();
+        assert_eq!(
+            decode(&bounded_bytes)
+                .unwrap()
+                .scrollback_max_bytes()
+                .unwrap(),
+            Some(limit)
+        );
+
+        let mut decoder = Decoder::new().unwrap();
+        decoder.push(&bounded_bytes);
+        let term = decoder.ready().unwrap();
+        assert_eq!(term.scrollback_max_bytes().unwrap(), None);
+        term.vt_write(&b"live\r\n".repeat(40_000));
+        while decoder.step_available() && decoder.next_page().unwrap() == Step::Page {}
+        let restored = decoder.into_terminal().unwrap();
+        assert_eq!(restored.scrollback_max_bytes().unwrap(), Some(limit));
+
+        let ready = ready_end(&bounded_bytes).unwrap();
+        let mut partial = Decoder::new().unwrap();
+        partial.push(&bounded_bytes[..ready]);
+        partial.ready().unwrap();
+        let abandoned = partial.into_terminal().unwrap();
+        assert_eq!(abandoned.scrollback_max_bytes().unwrap(), Some(limit));
     }
 }

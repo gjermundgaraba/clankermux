@@ -72,6 +72,9 @@ export class Decoder {
   private consumed = 0;
   private term: Terminal | undefined;
   private complete = false;
+  private declaredScrollback: number | undefined;
+  private restoredBytes = 0;
+  private historyPages = 0;
 
   constructor(
     readonly engine: Engine,
@@ -119,15 +122,31 @@ export class Decoder {
     if (end === undefined) throw new Error("READY not buffered");
     this.term = new Terminal(this.engine, this.engine.take("ghostty_snapshot_decoder_ready", this.decoder));
     this.consumed = end;
+    const declared = this.term.scrollbackMaxBytes;
+    if (declared !== undefined && declared > 0) {
+      this.declaredScrollback = declared;
+      this.restoredBytes = this.term.primaryResidentBytes;
+      this.term.setScrollbackMaxBytes(undefined);
+    }
     return this.term;
   }
 
   nextPage(): boolean {
     const end = stepEnd(this.source, this.consumed, this.filled);
     if (end === undefined) throw new Error("next page not buffered");
+    const before = this.declaredScrollback !== undefined ? this.term!.primaryResidentBytes : 0;
     const page = this.engine.present("ghostty_snapshot_decoder_next", this.decoder);
     this.consumed = end;
-    if (!page) this.complete = true;
+    if (page) {
+      this.historyPages += 1;
+      if (this.declaredScrollback !== undefined) {
+        const after = this.term!.primaryResidentBytes;
+        if (after > before) this.restoredBytes += after - before;
+      }
+    } else {
+      this.complete = true;
+      this.restoreScrollbackBudget();
+    }
     return page;
   }
 
@@ -140,10 +159,19 @@ export class Decoder {
   }
 
   release(): Terminal | undefined {
+    this.restoreScrollbackBudget();
     const term = this.term;
     this.term = undefined;
     this.free();
     return term;
+  }
+
+  private restoreScrollbackBudget(): void {
+    if (this.declaredScrollback === undefined || !this.term) return;
+    const budget =
+      this.historyPages > 0 ? Math.max(this.declaredScrollback, this.restoredBytes) : this.declaredScrollback;
+    this.declaredScrollback = undefined;
+    this.term.setScrollbackMaxBytes(budget);
   }
 
   free(): void {
