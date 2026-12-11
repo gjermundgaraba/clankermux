@@ -56,7 +56,7 @@ function describeLink(link: Link): string {
     case "connected":
       return link.session ? `connected, ${link.session.status}` : "connected, no session";
     case "ended":
-      return `ended: ${link.reason}${link.code ? ` (${link.code})` : ""}${link.retry ? ", retrying" : ""}`;
+      return `ended: ${link.reason}${link.code ? ` (${link.code})` : link.close ? ` (${link.close.code})` : ""}${link.retry ? ", retrying" : ""}`;
   }
 }
 

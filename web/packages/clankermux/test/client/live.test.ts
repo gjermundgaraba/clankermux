@@ -7,18 +7,18 @@ import { ENGINE, Engine } from "../../src/engine/index.ts";
 import { type Event, type Frame, FrameType, type Read, type Session } from "../../src/proto/index.ts";
 
 import { type Action, Attachment } from "../../src/client/attachment.ts";
-import { Connection, type Transport, hello } from "../../src/client/connection.ts";
+import { Connection, type SocketClose, type Transport, hello } from "../../src/client/connection.ts";
 import { type Served, StreamTransport, serve } from "./server.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 
 class WsTransport implements Transport {
   onMessage: ((bytes: Uint8Array) => void) | undefined;
-  onClose: (() => void) | undefined;
+  onClose: ((close?: SocketClose) => void) | undefined;
 
   constructor(private readonly ws: WebSocket) {
     ws.on("message", (data: Buffer) => this.onMessage?.(new Uint8Array(data)));
-    ws.on("close", () => this.onClose?.());
+    ws.on("close", (code: number, reason: Buffer) => this.onClose?.({ code, reason: reason.toString() }));
     ws.on("error", () => {});
   }
 

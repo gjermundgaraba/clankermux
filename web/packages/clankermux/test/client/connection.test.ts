@@ -2,22 +2,22 @@ import { expect, test } from "vitest";
 
 import { type Frame, FrameType, encodeFrame, parseFrame } from "../../src/proto/index.ts";
 
-import { ClientError, Connection, type Transport, hello } from "../../src/client/connection.ts";
+import { ClientError, Connection, type SocketClose, type Transport, hello } from "../../src/client/connection.ts";
 import { limits } from "./bodies.ts";
 
 class Fake implements Transport {
   sent: Frame[] = [];
   closed = false;
   onMessage: ((bytes: Uint8Array) => void) | undefined;
-  onClose: (() => void) | undefined;
+  onClose: ((close?: SocketClose) => void) | undefined;
 
   send(bytes: Uint8Array): void {
     this.sent.push(parseFrame(bytes, 1 << 20));
   }
 
-  close(): void {
+  close(close?: SocketClose): void {
     this.closed = true;
-    this.onClose?.();
+    this.onClose?.(close);
   }
 
   push(type: FrameType, channel: number, body: unknown): void {
@@ -121,4 +121,26 @@ test("before WELCOME a frame may be as long as the protocol's default max_frame"
   };
   await expect(handshake(limits.max_frame)).resolves.toBeInstanceOf(Connection);
   await expect(handshake(limits.max_frame + 1)).rejects.toMatchObject({ kind: "protocol", message: /exceeds max_frame/ });
+});
+
+test("transport close info is carried on ClientError before and after WELCOME", async () => {
+  const before = new Fake();
+  const connecting = Connection.connect(before, hello("test"));
+  before.close({ code: 4001, reason: "signed out" });
+  await expect(connecting).rejects.toMatchObject({
+    kind: "closed",
+    close: { code: 4001, reason: "signed out" },
+  });
+
+  const [fake, conn] = await connect();
+  const ended: ClientError[] = [];
+  conn.onEnd = (e) => ended.push(e);
+  const pending = conn.call("list", {});
+  fake.close({ code: 4003, reason: "archived" });
+  await expect(pending).rejects.toMatchObject({
+    kind: "closed",
+    close: { code: 4003, reason: "archived" },
+  });
+  expect(ended).toHaveLength(1);
+  expect(ended[0]).toMatchObject({ kind: "closed", close: { code: 4003, reason: "archived" } });
 });

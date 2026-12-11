@@ -24,13 +24,14 @@ import {
 } from "../proto/index.ts";
 
 import { type Action, Attachment } from "./attachment.ts";
-import { ClientError, Connection, type ErrorKind, type Transport, hello } from "./connection.ts";
+import { ClientError, Connection, type ErrorKind, type SocketClose, type Transport, hello } from "./connection.ts";
 import {
   type Line,
   type Link,
   type MountEvent,
   type MountSnapshot,
   type Open,
+  closedLink,
   endedWith,
   lineOf,
   linkOf,
@@ -38,13 +39,14 @@ import {
 } from "./link.ts";
 import { Osc52Scanner } from "./osc52.ts";
 
-export type { Link, LinkEnd } from "./link.ts";
+export type { Link, LinkEnd, SocketClose } from "./link.ts";
 
 /** A failed request, as it crosses to the page. */
 export interface Failure {
   kind: ErrorKind;
   message: string;
   server?: ErrorMessage;
+  close?: SocketClose;
 }
 
 /** What a mounted terminal starts with. `active`: the user is looking at
@@ -62,7 +64,24 @@ export interface MountInit {
 
 /** Messages from the page to the worker. */
 export type ToWorker =
-  | { type: "init"; wasm: string; url: string; client: Peer | undefined }
+  | {
+      type: "init";
+      wasm: string;
+      /** Static WebSocket URL, or `undefined` when the page resolves the URL
+       * on each connection attempt in answer to `{ type: "url" }`. */
+      url: string | undefined;
+      client: Peer | undefined;
+      /** When true, the worker asks the page `{ type: "shouldReconnect" }` on
+       * each WebSocket close instead of using the default `4xxx` policy. */
+      shouldReconnect?: boolean;
+    }
+  /** Starts a fresh connection attempt immediately, closing any open or
+   * pending connection and resetting backoff. */
+  | { type: "reconnect" }
+  /** The page's answer to `{ type: "url", id }`. */
+  | { type: "url"; id: number; url?: string; error?: string }
+  /** The page's answer to `{ type: "shouldReconnect", id }`. */
+  | { type: "shouldReconnect"; id: number; retry: boolean }
   /** A protocol request, answered by a `reply` with its `id`. */
   | { type: "request"; id: number; method: string; params: unknown }
   /** Cancels the pending `wait` (or `send` with `wait`) of request `id`. */
@@ -106,6 +125,10 @@ export type ToPage =
   | { type: "ready" }
   /** The engine did not load; nothing else follows. */
   | { type: "failed"; message: string }
+  /** Asks the page to resolve the WebSocket URL for the next attempt. */
+  | { type: "url"; id: number }
+  /** Asks the page whether to reconnect after a WebSocket close. */
+  | { type: "shouldReconnect"; id: number; close: SocketClose; attempt: number }
   | { type: "reply"; id: number; result?: unknown; error?: Failure }
   /** Every session on the server, at each change. */
   | { type: "sessions"; sessions: Session[] }
@@ -141,6 +164,8 @@ const SCROLL_KEYS: Record<string, number | "top" | "bottom"> = {
 const PAINT_COALESCE_MS = 16;
 const BACKOFF_MIN_MS = 250;
 const BACKOFF_MAX_MS = 5000;
+const APPLICATION_CLOSE_MIN = 4000;
+const APPLICATION_CLOSE_MAX = 4999;
 const ACKABLE_ATTENTION_STATES = new Set(["done", "error"]);
 const ALTERNATE_SCROLL_MODE = 1007;
 const SEND_REQUEST_OVERHEAD_BYTES = 1024;
@@ -159,22 +184,52 @@ class Backoff {
   }
 }
 
+function closeOf(event: CloseEvent | undefined): SocketClose | undefined {
+  return typeof event?.code === "number" ? { code: event.code, reason: event.reason ?? "" } : undefined;
+}
+
+function isRetryableClose(close: SocketClose | undefined): boolean {
+  return close === undefined || close.code < APPLICATION_CLOSE_MIN || close.code > APPLICATION_CLOSE_MAX;
+}
+
+function describeClose(close: SocketClose | undefined): string {
+  if (!close) return "closed";
+  return close.reason ? `closed (${close.code}): ${close.reason}` : `closed (${close.code})`;
+}
+
 class SocketTransport implements Transport {
   onMessage: ((bytes: Uint8Array) => void) | undefined;
-  onClose: (() => void) | undefined;
+  onClose: ((close?: SocketClose) => void) | undefined;
 
   private constructor(private readonly socket: WebSocket) {
     socket.onmessage = (e: MessageEvent<ArrayBuffer>) => this.onMessage?.(new Uint8Array(e.data));
-    socket.onclose = () => this.onClose?.();
+    socket.onclose = (e: CloseEvent) => this.onClose?.(closeOf(e));
   }
 
-  static connect(url: string): Promise<SocketTransport> {
+  static connect(url: string, signal?: AbortSignal): Promise<SocketTransport> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(ClientError.closed("aborted"));
+        return;
+      }
       const socket = new WebSocket(url);
       socket.binaryType = "arraybuffer";
-      socket.onopen = () => resolve(new SocketTransport(socket));
-      socket.onerror = () => reject(new Error(`cannot connect to ${url}`));
-      socket.onclose = () => reject(new Error(`cannot connect to ${url}`));
+      const onAbort = () => {
+        socket.onopen = null;
+        socket.onclose = null;
+        socket.close();
+        reject(ClientError.closed("aborted"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      socket.onopen = () => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve(new SocketTransport(socket));
+      };
+      // WebSocket always fires close after error on a failed handshake; waiting for close preserves CloseEvent's code and reason.
+      socket.onclose = (e: CloseEvent) => {
+        signal?.removeEventListener("abort", onAbort);
+        reject(ClientError.closed(`cannot connect to ${url}`, closeOf(e)));
+      };
     });
   }
 
@@ -214,7 +269,12 @@ class InputQueue {
 
 function failureOf(err: unknown): Failure {
   return err instanceof ClientError
-    ? { kind: err.kind, message: err.message, ...(err.server && { server: err.server }) }
+    ? {
+        kind: err.kind,
+        message: err.message,
+        ...(err.server && { server: err.server }),
+        ...(err.close && { close: err.close }),
+      }
     : { kind: "protocol", message: err instanceof Error ? err.message : String(err) };
 }
 
@@ -223,12 +283,19 @@ class Hub {
 
   engine!: Engine;
   keys!: KeyEncoder;
-  private url = "";
+  private staticUrl: string | undefined;
+  private customReconnect = false;
   private client: Peer | string = "clankermux-web";
   conn: Connection | undefined;
   private connectionLink: Link = { state: "connecting", attempt: 1 };
   private statusText = "connecting";
   private attempt = 0;
+  private generation = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  private connectAbort: AbortController | undefined;
+  private pageRequestId = 0;
+  private readonly pendingUrls = new Map<number, { resolve: (url: string) => void; reject: (err: Error) => void }>();
+  private readonly pendingReconnects = new Map<number, (retry: boolean) => void>();
   private readonly backoff = new Backoff();
   private channel = 0;
   readonly mounts = new Map<number, Mount>();
@@ -238,7 +305,8 @@ class Hub {
   private readonly requests = new Map<number, { conn: Connection; wire: number }>();
 
   async init(message: Extract<ToWorker, { type: "init" }>): Promise<void> {
-    this.url = message.url;
+    this.staticUrl = message.url;
+    this.customReconnect = message.shouldReconnect ?? false;
     if (message.client) this.client = message.client;
     try {
       const wasm = await (await fetch(message.wasm)).arrayBuffer();
@@ -249,7 +317,22 @@ class Hub {
     }
     this.keys = new KeyEncoder(this.engine);
     this.post({ type: "ready" });
-    await this.connect();
+    await this.connect(++this.generation);
+  }
+
+  answerUrl(id: number, url: string | undefined, error: string | undefined): void {
+    const waiter = this.pendingUrls.get(id);
+    if (!waiter) return;
+    this.pendingUrls.delete(id);
+    if (error !== undefined || url === undefined) waiter.reject(new Error(error ?? "url resolver returned no url"));
+    else waiter.resolve(url);
+  }
+
+  answerReconnect(id: number, retry: boolean): void {
+    const waiter = this.pendingReconnects.get(id);
+    if (!waiter) return;
+    this.pendingReconnects.delete(id);
+    waiter(retry);
   }
 
   private linkAll(link: Link): void {
@@ -272,18 +355,120 @@ class Hub {
     this.linkAll(endedWith(err, false));
   }
 
-  private async connect(): Promise<void> {
-    this.statusAll(this.eventCursor ? "reconnecting" : "connecting");
-    this.linkAll({ state: "connecting", attempt: ++this.attempt });
-    let conn: Connection;
-    try {
-      conn = await Connection.connect(await SocketTransport.connect(this.url), hello(this.client, ENGINE));
-    } catch (err) {
-      if (refusedByServer(err)) {
-        this.refuse(err);
+  private endClosed(close: SocketClose | undefined, retry: boolean): void {
+    this.statusAll(describeClose(close));
+    this.linkAll(closedLink(close, retry));
+  }
+
+  private cancelConnect(): void {
+    this.generation++;
+    if (this.reconnectTimer !== undefined) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
+    this.connectAbort?.abort();
+    this.connectAbort = undefined;
+    this.pendingReconnects.clear();
+  }
+
+  private scheduleReconnect(gen: number): void {
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined;
+      if (gen === this.generation) void this.connect(gen);
+    }, this.backoff.next());
+  }
+
+  private resolveUrl(signal: AbortSignal): Promise<string> {
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) {
+        reject(ClientError.closed("aborted"));
         return;
       }
-      setTimeout(() => void this.connect(), this.backoff.next());
+      const id = ++this.pageRequestId;
+      const onAbort = () => {
+        this.pendingUrls.delete(id);
+        reject(ClientError.closed("aborted"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.pendingUrls.set(id, {
+        resolve: (url) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(url);
+        },
+        reject: (err) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(err);
+        },
+      });
+      this.post({ type: "url", id });
+    });
+  }
+
+  private decideReconnect(
+    gen: number,
+    close: SocketClose | undefined,
+    attempt: number,
+    apply: (retry: boolean) => void,
+  ): void {
+    if (!this.customReconnect) {
+      apply(isRetryableClose(close));
+      return;
+    }
+    const id = ++this.pageRequestId;
+    this.pendingReconnects.set(id, (retry) => {
+      if (gen === this.generation) apply(retry);
+    });
+    this.post({ type: "shouldReconnect", id, close: close ?? { code: 1006, reason: "" }, attempt });
+  }
+
+  private async openConnection(signal: AbortSignal): Promise<Connection> {
+    const url = this.staticUrl ?? (await this.resolveUrl(signal));
+    const transport = await SocketTransport.connect(url, signal);
+    if (signal.aborted) {
+      transport.close();
+      throw ClientError.closed("aborted");
+    }
+    const closeOnAbort = () => transport.close();
+    signal.addEventListener("abort", closeOnAbort, { once: true });
+    try {
+      return await Connection.connect(transport, hello(this.client, ENGINE));
+    } catch (err) {
+      if (!(err instanceof ClientError && err.kind === "closed")) transport.close();
+      throw err;
+    } finally {
+      signal.removeEventListener("abort", closeOnAbort);
+    }
+  }
+
+  private handleConnectError(gen: number, attempt: number, err: unknown): void {
+    if (!(err instanceof ClientError) || err.kind !== "closed") {
+      this.refuse(err);
+      return;
+    }
+    this.decideReconnect(gen, err.close, attempt, (retry) => {
+      if (retry) this.scheduleReconnect(gen);
+      else this.endClosed(err.close, false);
+    });
+  }
+
+  private async connect(gen: number): Promise<void> {
+    this.statusAll(this.eventCursor ? "reconnecting" : "connecting");
+    this.linkAll({ state: "connecting", attempt: ++this.attempt });
+    const attempt = this.attempt;
+    const abort = new AbortController();
+    this.connectAbort = abort;
+    let conn: Connection;
+    try {
+      conn = await this.openConnection(abort.signal);
+    } catch (err) {
+      if (this.connectAbort === abort) this.connectAbort = undefined;
+      if (gen !== this.generation) return;
+      this.handleConnectError(gen, attempt, err);
+      return;
+    }
+    if (this.connectAbort === abort) this.connectAbort = undefined;
+    if (gen !== this.generation) {
+      conn.close();
       return;
     }
     this.attempt = 0;
@@ -293,23 +478,30 @@ class Hub {
       if (this.conn !== conn) return;
       this.conn = undefined;
       for (const mount of this.mounts.values()) mount.disconnected();
-      if (err.kind === "server") {
+      if (refusedByServer(err)) {
         this.refuse(err);
       } else {
-        this.linkAll({ state: "ended", reason: "closed", retry: true });
-        setTimeout(() => void this.connect(), this.backoff.next());
+        this.decideReconnect(gen, err.close, 0, (retry) => {
+          if (retry) {
+            this.linkAll(closedLink(err.close, true));
+            this.scheduleReconnect(gen);
+          } else {
+            this.endClosed(err.close, false);
+          }
+        });
       }
     };
     conn.onEvent = (event) => this.event(event);
     try {
       await this.subscribe(conn);
     } catch (err) {
-      if (endedTheConnection(err)) return;
+      if (gen !== this.generation || this.conn !== conn || endedTheConnection(err)) return;
       this.conn = undefined;
       conn.close();
       this.refuse(err);
       return;
     }
+    if (gen !== this.generation || this.conn !== conn) return;
     this.connectionLink = { state: "connected", session: undefined };
     this.statusText = "connected";
     this.post({ type: "connection", link: this.connectionLink });
@@ -409,7 +601,7 @@ class Hub {
     mount.status(this.statusText);
     const conn = this.live();
     if (conn) mount.connected(conn);
-    else if (this.connectionLink.state !== "ended") mount.link(this.connectionLink);
+    else if (this.connectionLink.state === "connecting") mount.link(this.connectionLink);
     this.reconnectIfEnded();
   }
 
@@ -418,10 +610,23 @@ class Hub {
     this.mounts.delete(id);
   }
 
+  reconnect(): void {
+    if (!this.engine) return;
+    this.cancelConnect();
+    const live = this.conn;
+    if (live) {
+      this.conn = undefined;
+      for (const mount of this.mounts.values()) mount.disconnected();
+      live.close();
+    }
+    this.attempt = 0;
+    this.backoff.reset();
+    void this.connect(this.generation);
+  }
+
   reconnectIfEnded(): void {
     if (this.connectionLink.state !== "ended") return;
-    this.attempt = 0;
-    void this.connect();
+    this.reconnect();
   }
 }
 
@@ -894,6 +1099,15 @@ export function runWorker(port: WorkerPort): void {
     switch (message.type) {
       case "init":
         void hub.init(message);
+        return;
+      case "reconnect":
+        hub.reconnect();
+        return;
+      case "url":
+        hub.answerUrl(message.id, message.url, message.error);
+        return;
+      case "shouldReconnect":
+        hub.answerReconnect(message.id, message.retry);
         return;
       case "request":
         void hub.request(message.id, message.method, message.params);

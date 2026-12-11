@@ -3,7 +3,9 @@ import { type FSM, type FSMSnapshot, setup, types } from "xstate/fsm";
 import type { ClosedReason, ErrorCode, ErrorMessage, Exit, Session } from "../proto/index.ts";
 
 import type { Attachment } from "./attachment.ts";
-import { ClientError, type Connection } from "./connection.ts";
+import { ClientError, type Connection, type SocketClose } from "./connection.ts";
+
+export type { SocketClose } from "./connection.ts";
 
 /** Why the link to the session ended. `closed`: the connection closed
  * (not a `CLOSED` frame, which the worker does not wait for when it
@@ -33,15 +35,17 @@ export type Link =
   | { state: "connected"; session: Session | undefined }
   /** The link ended. `code` and `message` are the error's, when there is
    * one, and `message` the reason a `detach` gave; `exit` is the
-   * program's, for `exited`. `retry`: the worker
-   * reconnects or attaches again by itself, so `connecting` or
-   * `connected` follows; otherwise nothing does until the page attaches. */
+   * program's, for `exited`; `close` is the WebSocket's `{ code, reason }`,
+   * for `closed`. `retry`: the worker reconnects or attaches again by
+   * itself, so `connecting` or `connected` follows; otherwise nothing does
+   * until the page reconnects or attaches. */
   | {
       state: "ended";
       reason: LinkEnd;
       code?: ErrorCode;
       message?: string;
       exit?: Exit;
+      close?: SocketClose;
       retry: boolean;
     };
 
@@ -56,6 +60,10 @@ export function endedWith(err: unknown, retry: boolean): Link {
   return server
     ? { state: "ended", reason: linkEnd(server.code), code: server.code, message: server.message, retry }
     : { state: "ended", reason: "error", message: err instanceof Error ? err.message : String(err), retry };
+}
+
+export function closedLink(close: SocketClose | undefined, retry: boolean): Link {
+  return { state: "ended", reason: "closed", ...(close && { close }), retry };
 }
 
 function closedWith(reason: ClosedReason, message: string | undefined): Link {
