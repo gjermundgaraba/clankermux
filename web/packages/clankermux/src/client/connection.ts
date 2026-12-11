@@ -163,6 +163,10 @@ export class Connection {
     this.end(new ClientError("closed", "connection closed"));
   }
 
+  get closed(): ClientError | undefined {
+    return this.ended;
+  }
+
   private route(bytes: Uint8Array): void {
     let frame: Frame;
     try {

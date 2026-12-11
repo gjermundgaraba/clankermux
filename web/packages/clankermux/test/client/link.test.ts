@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 
+import type { Engine } from "../../src/engine/index.ts";
 import type { Session } from "../../src/proto/index.ts";
 
 import type { Attachment } from "../../src/client/attachment.ts";
@@ -8,8 +9,9 @@ import { type Link, type MountEvent, type MountSnapshot, type Open, linkOf, moun
 import { session } from "./bodies.ts";
 
 let channels = 0;
-function offer(): Open {
-  return { conn: {} as Connection, channel: ++channels, fresh: {} as Attachment };
+const defaultEngine = {} as Engine;
+function offer(engine: Engine = defaultEngine): Open {
+  return { conn: {} as Connection, channel: ++channels, fresh: { engine } as Attachment };
 }
 
 function run(...events: MountEvent[]): MountSnapshot {
@@ -90,4 +92,21 @@ test("a mount that lets go of its attachment holds no channel, connection or att
   expect(lost.value).toBe("waiting");
   expect(lost.context).toMatchObject({ session: "s", channel: undefined, conn: undefined });
   expect(lost.context.attachment).toBeDefined();
+});
+
+test("reconnecting with the same engine preserves the attachment, while a new engine replaces it", () => {
+  const lost = run(...attached(), { type: "hub.down" });
+  const prior = lost.context.attachment!;
+
+  const sameEngineOffer = offer(defaultEngine);
+  const same = mountMachine.transition(lost, { type: "hub.live", open: sameEngineOffer })[0];
+  expect(same.value).toBe("opening");
+  expect(same.context.attachment).toBe(prior);
+
+  const otherEngine = {} as Engine;
+  const otherEngineOffer = offer(otherEngine);
+  const switched = mountMachine.transition(lost, { type: "hub.live", open: otherEngineOffer })[0];
+  expect(switched.value).toBe("opening");
+  expect(switched.context.attachment).toBe(otherEngineOffer.fresh);
+  expect(switched.context.attachment).not.toBe(prior);
 });

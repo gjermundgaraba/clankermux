@@ -2,14 +2,17 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { ENGINE } from "../../src/engine/index.ts";
 import { type Frame, FrameType, type Session, encodeFrame, parseFrame } from "../../src/proto/index.ts";
 
 import { ClientError, type EventGap, type Link, type SocketClose, connect } from "../../src/client/index.ts";
 import { type ToPage, type ToWorker, type WorkerPort, runWorker } from "../../src/client/worker.ts";
-import { welcome } from "./bodies.ts";
+import { alternateEngine, wasmWithEngine, welcome } from "./bodies.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const wasm = readFileSync(`${here}../../ghostty-vt.wasm`);
+const ALT_ENGINE = alternateEngine();
+const altWasm = wasmWithEngine(wasm, ALT_ENGINE);
 
 class FakeSocket {
   static all: FakeSocket[] = [];
@@ -60,9 +63,12 @@ class FakeSocket {
     return found!;
   }
 
-  async serve(sessions: Session[] = [], { incarnation = "i", latest = 0, gap = false } = {}): Promise<void> {
+  async serve(
+    sessions: Session[] = [],
+    { incarnation = "i", latest = 0, gap = false, engine }: { incarnation?: string; latest?: number; gap?: boolean; engine?: string } = {},
+  ): Promise<void> {
     await vi.waitFor(() => expect(this.bodies(FrameType.Hello)).toHaveLength(1));
-    this.push(FrameType.Welcome, 0, welcome(incarnation));
+    this.push(FrameType.Welcome, 0, welcome(incarnation, engine));
     const subscribe = await this.request("subscribe");
     const result =
       subscribe.params.after === undefined ? { sessions, oldest: 1, latest } : { oldest: 1, latest, gap };
@@ -308,4 +314,129 @@ test("reconnect() while connected switches to an updated upstream URL cleanly", 
   await vi.waitFor(() => expect(links.at(-1)).toEqual({ state: "connected", session: undefined }));
   expect(gaps).toEqual([{ event: "gap", incarnation: "b" }]);
   client.close();
+});
+
+test("connect() resolves ghostty-vt.wasm from WELCOME.engine across servers running different engine versions", async () => {
+  const fetched: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    fetched.push(url);
+    if (url === "http://page.test/wasm/current.wasm") return { ok: true, status: 200, arrayBuffer: async () => wasm };
+    if (url === "http://page.test/wasm/alt.wasm") return { ok: true, status: 200, arrayBuffer: async () => altWasm };
+    return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+  });
+
+  let upstream = "wss://server-current.test/";
+  const resolvedEngines: string[] = [];
+  const client = await connect({
+    url: () => upstream,
+    worker: fakeWorker(),
+    wasm: async (engine) => {
+      resolvedEngines.push(engine);
+      if (engine === ENGINE) return "/wasm/current.wasm";
+      if (engine === ALT_ENGINE) return "/wasm/alt.wasm";
+      return undefined;
+    },
+  });
+  const links: Link[] = [];
+  client.onLink((link) => links.push(link));
+
+  const first = await socket(0);
+  await first.serve([], { incarnation: "cur", engine: ENGINE });
+  expect(first.bodies(FrameType.Hello)[0]!.body.engine).toBe(ENGINE);
+  await vi.waitFor(() => expect(links.at(-1)).toEqual({ state: "connected", session: undefined }));
+
+  upstream = "wss://server-alt.test/";
+  client.reconnect();
+
+  const probe = await socket(1);
+  expect(probe.url).toBe("wss://server-alt.test/");
+  await vi.waitFor(() => expect(probe.bodies(FrameType.Hello)).toHaveLength(1));
+  expect(probe.bodies(FrameType.Hello)[0]!.body.engine).toBe(ENGINE);
+  probe.push(FrameType.Welcome, 0, welcome("alt", ALT_ENGINE));
+
+  const matched = await socket(2);
+  expect(probe.closed).toBe(true);
+  expect(matched.url).toBe("wss://server-alt.test/");
+  await matched.serve([], { incarnation: "alt", latest: 0, gap: true, engine: ALT_ENGINE });
+  expect(matched.bodies(FrameType.Hello)[0]!.body.engine).toBe(ALT_ENGINE);
+  await vi.waitFor(() => expect(links.at(-1)).toEqual({ state: "connected", session: undefined }));
+
+  expect(resolvedEngines).toEqual([ENGINE, ALT_ENGINE]);
+  expect(fetched).toEqual(["http://page.test/wasm/current.wasm", "http://page.test/wasm/alt.wasm"]);
+  client.close();
+});
+
+test("connect() ends with engine_mismatch when dynamic wasm provides no matching binary or throws", async () => {
+  vi.stubGlobal("fetch", async () => ({ ok: true, status: 200, arrayBuffer: async () => wasm }));
+
+  const unsupported = await connect({
+    url: "wss://server-old.test/",
+    worker: fakeWorker(),
+    wasm: (engine) => (engine === ENGINE ? "./ghostty-vt.wasm" : undefined),
+  });
+  const unsupportedLinks: Link[] = [];
+  unsupported.onLink((link) => unsupportedLinks.push(link));
+  const s0 = await socket(0);
+  await vi.waitFor(() => expect(s0.bodies(FrameType.Hello)).toHaveLength(1));
+  s0.push(FrameType.Welcome, 0, welcome("old", "ghostty-vt@0.0.1"));
+  await vi.waitFor(() =>
+    expect(unsupportedLinks.at(-1)).toEqual<Link>({
+      state: "ended",
+      reason: "engine_mismatch",
+      code: "engine_mismatch",
+      message: "no ghostty-vt.wasm provided for engine ghostty-vt@0.0.1",
+      retry: false,
+    }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(FakeSocket.all).toHaveLength(1);
+  unsupported.close();
+
+  const mismatched = await connect({
+    url: "wss://server-alt.test/",
+    worker: fakeWorker(),
+    wasm: () => "./ghostty-vt.wasm",
+  });
+  const mismatchedLinks: Link[] = [];
+  mismatched.onLink((link) => mismatchedLinks.push(link));
+  const s1 = await socket(1);
+  await vi.waitFor(() => expect(s1.bodies(FrameType.Hello)).toHaveLength(1));
+  s1.push(FrameType.Welcome, 0, welcome("alt", ALT_ENGINE));
+  await vi.waitFor(() =>
+    expect(mismatchedLinks.at(-1)).toEqual<Link>({
+      state: "ended",
+      reason: "engine_mismatch",
+      code: "engine_mismatch",
+      message: `loaded wasm engine ${ENGINE} does not match server engine ${ALT_ENGINE}`,
+      retry: false,
+    }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(FakeSocket.all).toHaveLength(2);
+  mismatched.close();
+
+  const throwing = await connect({
+    url: "wss://server-err.test/",
+    worker: fakeWorker(),
+    wasm: () => {
+      throw new Error("manifest lookup failed");
+    },
+  });
+  const throwingLinks: Link[] = [];
+  throwing.onLink((link) => throwingLinks.push(link));
+  const s2 = await socket(2);
+  await vi.waitFor(() => expect(s2.bodies(FrameType.Hello)).toHaveLength(1));
+  s2.push(FrameType.Welcome, 0, welcome("err", ALT_ENGINE));
+  await vi.waitFor(() =>
+    expect(throwingLinks.at(-1)).toEqual<Link>({
+      state: "ended",
+      reason: "engine_mismatch",
+      code: "engine_mismatch",
+      message: "manifest lookup failed",
+      retry: false,
+    }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(FakeSocket.all).toHaveLength(3);
+  throwing.close();
 });
