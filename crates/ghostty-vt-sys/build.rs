@@ -54,7 +54,9 @@ fn main() {
 }
 
 /// `aarch64-apple-darwin` -> `aarch64-macos`, `x86_64-unknown-linux-gnu` ->
-/// `x86_64-linux-gnu`: zig drops the vendor and calls Darwin macOS.
+/// `x86_64-linux-gnu.2.17`: zig drops the vendor, calls Darwin macOS, and pins
+/// Linux GNU targets to glibc 2.17 so the archive never pulls newer libc
+/// symbols from the build host.
 fn zig_target(rust_target: &str) -> String {
     let mut parts = rust_target.splitn(4, '-');
     let arch = parts.next().unwrap();
@@ -64,9 +66,10 @@ fn zig_target(rust_target: &str) -> String {
         Some(os) => os,
         None => panic!("unexpected target triple {rust_target}"),
     };
-    match parts.next() {
-        Some(abi) => format!("{arch}-{os}-{abi}"),
-        None => format!("{arch}-{os}"),
+    match (os, parts.next()) {
+        ("linux", Some("gnu")) => format!("{arch}-linux-gnu.2.17"),
+        (_, Some(abi)) => format!("{arch}-{os}-{abi}"),
+        (_, None) => format!("{arch}-{os}"),
     }
 }
 

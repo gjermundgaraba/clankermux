@@ -21,8 +21,12 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
+            zig_target: x86_64-linux-gnu.2.17
+            max_glibc: "2.17"
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
+            zig_target: aarch64-linux-gnu.2.17
+            max_glibc: "2.17"
           - target: aarch64-apple-darwin
             os: macos-26
     runs-on: ${{ matrix.os }}
@@ -30,14 +34,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-      - run: cargo build --release --locked -p clankermux --target ${{ matrix.target }}
+      - name: build
+        env:
+          TARGET: ${{ matrix.target }}
+          ZIG_TARGET: ${{ matrix.zig_target }}
+        run: |
+          if [ -n "$ZIG_TARGET" ]; then
+            export ZIG="$(mise which zig 2>/dev/null || command -v zig)"
+            export ZIG_CC_TARGET="$ZIG_TARGET"
+            target_lower=$(printf '%s' "$TARGET" | tr '-' '_')
+            target_upper=$(printf '%s' "$target_lower" | tr '[:lower:]' '[:upper:]')
+            export "CC_${target_lower}=$PWD/scripts/zig-cc.sh"
+            export "AR_${target_lower}=$PWD/scripts/zig-ar.sh"
+            export "CARGO_TARGET_${target_upper}_LINKER=$PWD/scripts/zig-cc.sh"
+          fi
+          cargo build --release --locked -p clankermux --target "$TARGET"
       - name: package
         env:
           TARGET: ${{ matrix.target }}
+          MAX_GLIBC: ${{ matrix.max_glibc }}
         run: |
           asset=clankermux-${GITHUB_REF_NAME#v}-$TARGET
           cp "target/$TARGET/release/clankermux" "$asset"
           strip "$asset"
+          "./$asset" --version
+          if [ -n "$MAX_GLIBC" ]; then
+            scripts/check-glibc.sh "$asset" "$MAX_GLIBC"
+          fi
           echo "ASSET=$asset" >> "$GITHUB_ENV"
       - name: upload
         if: startsWith(github.ref, 'refs/tags/v')
