@@ -11,19 +11,20 @@ import type {
   Read,
   ReadParams,
   ResizeParams,
-  SendParams,
   Sent,
   Session,
-  StreamCursor,
   Tail,
   Until,
   Waited,
 } from "../proto/index.ts";
 
 import { ClientError } from "./connection.ts";
+import type { SendInput, WaitOptions } from "../control/client.ts";
 import { Listeners } from "./listeners.ts";
 import { type MountHost, type MountOptions, type Terminal, mountOn } from "./mount.ts";
 import type { Failure, Link, ToPage, ToWorker } from "./worker.ts";
+
+export type { SendInput, WaitOptions };
 
 export interface ConnectOptions {
   /** The server's WebSocket carrier, `wss://<node>:<port>/`. */
@@ -45,17 +46,6 @@ export interface ConnectOptions {
 export interface EventGap {
   event: "gap";
   incarnation: string;
-}
-
-/** `send`'s input: exactly one of `text`, `keys` and `data`. */
-export type SendInput = Omit<SendParams, "session">;
-
-export interface WaitOptions {
-  /** The cursor to wait from; now by default. */
-  after?: StreamCursor;
-  timeout_ms?: number;
-  /** Aborting it cancels the wait, which rejects with `cancelled`. */
-  signal?: AbortSignal;
 }
 
 /**

@@ -5,6 +5,7 @@ The browser client of [clankermux](https://github.com/gjermundgaraba/clankermux)
 | Subpath | Exports |
 | --- | --- |
 | `.` | `connect`, `Client`, the `Terminal` it mounts, their types, `ClientError` |
+| `./control` | `connectControl`, `connectSocket`, `ControlClient`, `UnixSocketTransport`, `Connection`, `Transport`, `ClientError`; runtime-agnostic control client without a `Worker` or WASM |
 | `./worker` | `runWorker`, for the worker module; no DOM types |
 | `./ghostty-vt.wasm` | the engine build the server's engine id names |
 | `./proto`, `./renderer` | the protocol messages and the canvas renderer; `Methods` maps each method to its params and result types, and `Catalog` is what `describe()` answers: the server's methods, events, frames and error codes with their JSON Schemas |
@@ -241,3 +242,22 @@ The terminal reports a colour scheme, `light` or `dark`, with its colours; progr
 It is reported again when the preference changes, and when an attribute changes on the canvas or an ancestor (a `class`, `style` or `data-*` that pins the page's scheme) and the scheme or the colours differ from the last report. A stylesheet swapped without an attribute change is not noticed; call `report()` after it.
 
 To pin it, set `color-scheme` on the canvas (or an ancestor) in CSS, or pass `scheme: () => "dark"`, or a function of your own; it is read on every report.
+
+## Control client (`./control`)
+
+`@gjermundgaraba/clankermux/control` exports a control-only client that wraps `Connection` without a `Worker`, DOM, or WASM, sending `HELLO` without `engine`.
+
+```ts
+import { connectSocket } from "@gjermundgaraba/clankermux/control";
+
+const client = await connectSocket("/run/user/1000/clankermux.sock");
+client.onEvent((event) => console.log(event));
+await client.subscribe();
+const session = await client.create({ argv: ["/bin/sh"], on_exit: "keep" });
+await client.send(session.id, { text: "echo hello\n" });
+client.close();
+```
+
+- `connectControl(transport, options?)` connects over any `Transport` (Node, Deno, Bun, workers, tests) and resolves with a `ControlClient`.
+- `UnixSocketTransport` frames a `ByteSocket` (such as Node's `net.Socket`) with the wire header; `connectSocket(path, options?)` connects to a Unix socket path and completes `HELLO`/`WELCOME`.
+- `ControlClient` exposes the same typed control methods as `Client` (`describe`, `create`, `sessions`, `list`, `inspect`, `end`, `signal`, `remove`, `label`, `resize`, `send`, `wait`, `read`, `tail`, `ack`, `detach`, plus `subscribe` and `call`), `onEvent`, `onEnd`, `welcome`, and `close`. Aborting `signal` on `wait`, `send`, or `call` sends `cancel` for the pending request.

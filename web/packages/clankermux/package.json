@@ -11,6 +11,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/client/index.ts",
+    "./control": "./src/control/index.ts",
     "./worker": "./src/client/worker.ts",
     "./proto": "./src/proto/index.ts",
     "./renderer": "./src/renderer/index.ts",
@@ -26,6 +27,10 @@
       ".": {
         "types": "./dist/client/index.d.ts",
         "default": "./dist/client/index.js"
+      },
+      "./control": {
+        "types": "./dist/control/index.d.ts",
+        "default": "./dist/control/index.js"
       },
       "./worker": {
         "types": "./dist/client/worker.d.ts",
@@ -43,7 +48,7 @@
     }
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.control.json",
     "test": "vitest run",
     "build": "tsc -p tsconfig.build.json"
   },
