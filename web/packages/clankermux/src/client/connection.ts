@@ -148,7 +148,7 @@ export class Connection {
   }
 
   close(): void {
-    this.transport.close();
+    this.end(new ClientError("closed", "connection closed"));
   }
 
   private route(bytes: Uint8Array): void {
