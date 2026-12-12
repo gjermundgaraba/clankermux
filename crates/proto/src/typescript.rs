@@ -119,7 +119,7 @@ fn fields(schema: &Value, indent: &str, block: bool) -> String {
 
 fn ty(schema: &Value, indent: &str) -> String {
     let Value::Object(map) = schema else {
-        return "unknown".into();
+        return if schema == false { "never" } else { "unknown" }.into();
     };
     if let Some(name) = ref_name(schema) {
         return name.to_string();

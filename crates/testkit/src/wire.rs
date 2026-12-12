@@ -315,7 +315,7 @@ impl Bootstrap {
     pub fn terminal(&self) -> ghostty_vt::Terminal {
         let mut bytes = self.ready.clone();
         bytes.extend_from_slice(&self.rest);
-        snapshot::decode(&bytes).unwrap()
+        snapshot::decode(bytes.as_slice()).unwrap()
     }
 
     pub fn text(&self) -> String {
@@ -415,7 +415,7 @@ pub async fn wait_parked_text(state: &Path, id: &str, needle: &str) {
         let Ok(bytes) = std::fs::read(dir.join("snapshot.ghostsnp")) else {
             return false;
         };
-        let term = snapshot::decode(&bytes).unwrap();
+        let term = snapshot::decode(bytes.as_slice()).unwrap();
         let text = formatter::format(
             &term,
             formatter::Options {

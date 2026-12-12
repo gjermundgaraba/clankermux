@@ -53,16 +53,18 @@ pub struct Welcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Request {
+#[schemars(rename = "Request")]
+pub struct Request<T = Value> {
     pub id: i64,
     pub method: String,
-    pub params: Value,
+    pub params: T,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Reply {
+#[schemars(rename = "Reply")]
+pub struct Reply<T = Value> {
     pub id: i64,
-    pub result: Value,
+    pub result: T,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -245,22 +245,27 @@ fn client_payloads_refuse_unknown_fields_and_server_payloads_ignore_them() {
 }
 
 fn closed_objects(schema: &Value, defs: &serde_json::Map<String, Value>, out: &mut Vec<bool>) {
-    fn walk(schema: &Value, out: &mut Vec<bool>) {
+    fn walk(schema: &Value, already_closed: bool, out: &mut Vec<bool>) {
         match schema {
             Value::Object(map) => {
+                let closed =
+                    already_closed || map.get("additionalProperties") == Some(&Value::Bool(false));
                 if map.contains_key("properties") {
-                    out.push(map.get("additionalProperties") == Some(&Value::Bool(false)));
+                    out.push(closed);
                 }
-                map.values().for_each(|v| walk(v, out));
+                for (key, value) in map {
+                    let same_object = matches!(key.as_str(), "oneOf" | "anyOf" | "allOf");
+                    walk(value, same_object && closed, out);
+                }
             }
-            Value::Array(items) => items.iter().for_each(|v| walk(v, out)),
+            Value::Array(items) => items.iter().for_each(|v| walk(v, already_closed, out)),
             _ => {}
         }
     }
 
-    walk(schema, out);
+    walk(schema, false, out);
     for name in catalog::reachable(&[schema], defs) {
-        walk(&defs[&name], out);
+        walk(&defs[&name], false, out);
     }
 }
 
@@ -472,5 +477,16 @@ fn the_version_texts_name_the_protocol_version() {
     for name in ["Hello", "Welcome"] {
         let description = &catalog.defs[name]["properties"]["version"]["description"];
         assert_eq!(description, &format!("Always {VERSION}."), "{name}");
+    }
+}
+
+#[test]
+fn json_character_budget_matches_the_wire_encoder() {
+    for ch in (0..=127)
+        .map(char::from)
+        .chain(['é', '界', '🦀', '\u{2028}', char::MAX])
+    {
+        let bytes = serde_json::to_vec(&ch).unwrap();
+        assert_eq!(json_char_len(ch) + 2, bytes.len(), "{ch:?}");
     }
 }

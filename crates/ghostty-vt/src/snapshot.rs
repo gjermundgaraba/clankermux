@@ -1,4 +1,5 @@
 use std::ffi::c_void;
+use std::io::Read;
 use std::ptr;
 
 use ghostty_vt_sys as sys;
@@ -222,6 +223,12 @@ impl<H: Handler> Decoder<H> {
         })
     }
 
+    fn read_from(&mut self, mut input: impl Read) -> Result<usize> {
+        input
+            .read_to_end(&mut self.source_mut().data)
+            .map_err(|_| Error::Io)
+    }
+
     pub fn push(&mut self, bytes: &[u8]) {
         self.compact();
         self.source_mut().data.extend_from_slice(bytes);
@@ -357,22 +364,26 @@ impl<H: Handler> Drop for Decoder<H> {
     }
 }
 
-pub fn decode(bytes: &[u8]) -> Result<Terminal> {
+pub fn decode(input: impl Read) -> Result<Terminal> {
     let mut decoder = Decoder::new()?;
-    decoder.push(bytes);
+    decoder.read_from(input)?;
     decoder.ready()?;
     decoder.finish()
 }
 
-/// Restore the visible logical lines. History after READY is only
-/// decoded and validated if a line wraps onto the screen from above.
-pub fn decode_screen(bytes: &[u8]) -> Result<Terminal> {
-    let end = ready_end(bytes).ok_or(Error::InvalidValue)?;
+/// Restore the visible logical lines. A line wrapping onto the screen
+/// from above requires decoding the rest of the snapshot.
+pub fn decode_screen(mut input: impl Read) -> Result<Terminal> {
     let mut decoder = Decoder::new()?;
-    decoder.push(&bytes[..end]);
+    while !decoder.ready_available() {
+        let chunk = decoder.source().data.len().max(16 * 1024);
+        if decoder.read_from(input.by_ref().take(chunk as u64))? == 0 {
+            return Err(Error::InvalidValue);
+        }
+    }
     let term = decoder.ready()?;
     if term.row_continues(term.screen_top()?)? {
-        decoder.push(&bytes[end..]);
+        decoder.read_from(input)?;
         return decoder.finish();
     }
     Ok(decoder.into_terminal().expect("ready"))
@@ -481,7 +492,7 @@ mod tests {
         disabled.vt_write(b"no history\r\n");
         let disabled_bytes = encode(&disabled).unwrap();
         assert_eq!(
-            decode(&disabled_bytes)
+            decode(disabled_bytes.as_slice())
                 .unwrap()
                 .scrollback_max_bytes()
                 .unwrap(),
@@ -493,7 +504,7 @@ mod tests {
         unlimited.vt_write(&b"line\r\n".repeat(3000));
         let unlimited_bytes = encode(&unlimited).unwrap();
         assert_eq!(
-            decode(&unlimited_bytes)
+            decode(unlimited_bytes.as_slice())
                 .unwrap()
                 .scrollback_max_bytes()
                 .unwrap(),
@@ -505,7 +516,10 @@ mod tests {
         tiny_no_history.vt_write(b"hello");
         let tiny_bytes = encode(&tiny_no_history).unwrap();
         assert_eq!(
-            decode(&tiny_bytes).unwrap().scrollback_max_bytes().unwrap(),
+            decode(tiny_bytes.as_slice())
+                .unwrap()
+                .scrollback_max_bytes()
+                .unwrap(),
             Some(10_000)
         );
 
@@ -515,7 +529,7 @@ mod tests {
         bounded.vt_write(&b"history\r\n".repeat(5000));
         let bounded_bytes = encode(&bounded).unwrap();
         assert_eq!(
-            decode(&bounded_bytes)
+            decode(bounded_bytes.as_slice())
                 .unwrap()
                 .scrollback_max_bytes()
                 .unwrap(),
