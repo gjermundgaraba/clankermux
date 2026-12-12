@@ -1,30 +1,10 @@
-import type {
-  Acked,
-  Catalog,
-  CreateParams,
-  Description,
-  Event,
-  Method,
-  Methods,
-  Page,
-  Peer,
-  Read,
-  ReadParams,
-  ResizeParams,
-  Sent,
-  Session,
-  Tail,
-  Until,
-  Waited,
-} from "../proto/index.ts";
+import type { Event, Method, Methods, Peer, Session } from "../proto/index.ts";
 
 import { ClientError, type SocketClose } from "./connection.ts";
-import type { SendInput, WaitOptions } from "../control/client.ts";
 import { Listeners } from "./listeners.ts";
 import { type MountHost, type MountOptions, type Terminal, mountOn } from "./mount.ts";
+import { SessionClient } from "./sessions.ts";
 import type { Failure, Link, ToPage, ToWorker } from "./worker.ts";
-
-export type { SendInput, WaitOptions };
 
 export interface ConnectOptions {
   /** The server's WebSocket carrier, `wss://<node>:<port>/`, or a
@@ -63,11 +43,10 @@ export interface EventGap {
 }
 
 /**
- * Starts the worker and its connection to the server at `url`. Resolves
- * once the engine is loaded, before the connection is up: the worker
- * connects, and reconnects after a loss, by itself, and the client's
- * `onLink` (and each mounted terminal's) says how it goes. Rejects when
- * the worker or the engine cannot be loaded.
+ * Resolves when the worker is ready, before the connection is up.
+ * A fixed WASM URL loads at startup and a load failure rejects this call.
+ * With a resolver, the worker waits for the server's engine id before
+ * loading WASM. Follow connection and engine failures via `onLink`.
  */
 export function connect(options: ConnectOptions): Promise<Client> {
   const resolveUrl = typeof options.url === "function" ? options.url : undefined;
@@ -96,12 +75,11 @@ export function connect(options: ConnectOptions): Promise<Client> {
 }
 
 /**
- * One connection to a server: each method is the protocol method of the
- * same name, and rejects with a `ClientError` (the server's `code`, or
- * `closed` when there is no connection). Terminals mount from it and share
- * its connection.
+ * Mounted terminals share this client's connection. Protocol requests
+ * reject with a `ClientError` carrying the server's error code or
+ * `closed` when there is no connection.
  */
-export class Client {
+export class Client extends SessionClient {
   private nextId = 1;
   private readonly pending = new Map<
     number,
@@ -120,6 +98,7 @@ export class Client {
     started: (error?: Error) => void,
     private readonly hooks: ClientHooks = {},
   ) {
+    super();
     const failStartIfWorkerDidNotLoad = (e: ErrorEvent) => {
       if (this.started) return;
       e.preventDefault();
@@ -202,7 +181,7 @@ export class Client {
   }
 
   private async decideReconnect(id: number, close: SocketClose, attempt: number): Promise<void> {
-    let retry = false;
+    let retry: boolean;
     try {
       retry = Boolean(await this.hooks.shouldReconnect?.(close, attempt));
     } catch {
@@ -211,12 +190,13 @@ export class Client {
     this.post({ type: "shouldReconnect", id, retry });
   }
 
-  private call<M extends Method>(
+  protected call<M extends Method>(
     method: M,
     params: Methods[M]["params"],
-    signal?: AbortSignal,
+    options?: { signal?: AbortSignal },
   ): Promise<Methods[M]["result"]> {
     if (this.closed) return Promise.reject(new ClientError("closed", "closed"));
+    const signal = options?.signal;
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const cancelOnServer = () => this.post({ type: "cancel", id });
@@ -226,97 +206,6 @@ export class Client {
       if (signal?.aborted) cancelOnServer();
       else signal?.addEventListener("abort", cancelOnServer, { once: true });
     });
-  }
-
-  /** The server's catalog, or one method of it. */
-  describe(): Promise<Catalog>;
-  describe(method: string): Promise<Description>;
-  describe(method?: string): Promise<Catalog | Description> {
-    return this.call("describe", method === undefined ? {} : { method });
-  }
-
-  create(params: CreateParams = {}): Promise<Session> {
-    return this.call("create", params);
-  }
-
-  /** Every session, `list` paged to its end. */
-  async sessions(): Promise<Session[]> {
-    const all: Session[] = [];
-    for (let page = await this.list(); ; page = await this.list(page.next)) {
-      all.push(...page.sessions);
-      if (page.next === undefined) return all;
-    }
-  }
-
-  /** One page of sessions, after the session id `after`. */
-  list(after?: string): Promise<Page> {
-    return this.call("list", after === undefined ? {} : { after });
-  }
-
-  inspect(session: string): Promise<Session> {
-    return this.call("inspect", { session });
-  }
-
-  /** Hangs up the session's processes (SIGHUP). */
-  async end(session: string): Promise<void> {
-    await this.call("end", { session });
-  }
-
-  /** Sends `signal` (`HUP`, `INT`, `TERM`, `KILL`, ...) to the session's processes. */
-  async signal(session: string, signal: string): Promise<void> {
-    await this.call("signal", { session, signal });
-  }
-
-  /** Removes a session that is `exited` or `restored`. */
-  async remove(session: string): Promise<void> {
-    await this.call("remove", { session });
-  }
-
-  label(session: string, label: string): Promise<Session> {
-    return this.call("label", { session, label });
-  }
-
-  /** Sets the size, the size policy, or both. */
-  async resize(session: string, size: Omit<ResizeParams, "session">): Promise<void> {
-    await this.call("resize", { session, ...size });
-  }
-
-  /** Text, keys or bytes to the session's program, with a wait armed
-   * before they are written when `input.wait` is given; aborting
-   * `options.signal` cancels that wait. */
-  send(session: string, input: SendInput, options: { signal?: AbortSignal } = {}): Promise<Sent> {
-    return this.call("send", { session, ...input }, options.signal);
-  }
-
-  /** Waits on the server until one of `until` holds, or the timeout,
-   * which is a result. */
-  wait(session: string, until: Until, options: WaitOptions = {}): Promise<Waited> {
-    const { signal, after, timeout_ms } = options;
-    return this.call(
-      "wait",
-      { session, until, ...(after !== undefined && { after }), ...(timeout_ms !== undefined && { timeout_ms }) },
-      signal,
-    );
-  }
-
-  /** The screen, or the scope and format asked for. */
-  read(session: string, options: Omit<ReadParams, "session"> = {}): Promise<Read> {
-    return this.call("read", { session, ...options });
-  }
-
-  /** The stream as text, from the offset `after`. */
-  tail(session: string, after: number, options: { max_bytes?: number } = {}): Promise<Tail> {
-    return this.call("tail", { session, after, ...options });
-  }
-
-  /** Marks the session's `done` and `error` records seen: all, or those named. */
-  ack(session: string, recordIds?: string[]): Promise<Acked> {
-    return this.call("ack", { session, ...(recordIds !== undefined && { record_ids: recordIds }) });
-  }
-
-  /** Ends another attachment, by its `channel` in the session's `attachments`. */
-  async detach(session: string, channel: number, reason?: string): Promise<void> {
-    await this.call("detach", { session, channel, ...(reason !== undefined && { reason }) });
   }
 
   /** The connection's link, at each change: `connecting` with its

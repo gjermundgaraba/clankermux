@@ -51,11 +51,11 @@ pub fn spawn(
         .stdin(Stdio::from(slave.try_clone()?))
         .stdout(Stdio::from(slave.try_clone()?))
         .stderr(Stdio::from(slave));
-    // SAFETY: setsid and the ioctl are async-signal-safe.
+    // After fork, pre_exec must avoid allocation and locks. Borrow fd 0 directly.
     unsafe {
         command.pre_exec(|| {
             rustix::process::setsid()?;
-            rustix::process::ioctl_tiocsctty(std::io::stdin())?;
+            rustix::process::ioctl_tiocsctty(rustix::stdio::stdin())?;
             Ok(())
         });
     }
@@ -71,7 +71,6 @@ fn open_master() -> io::Result<OwnedFd> {
     )?)
 }
 
-/// `posix_openpt` has no `O_CLOEXEC` here; the flag is set right after.
 #[cfg(not(target_os = "linux"))]
 fn open_master() -> io::Result<OwnedFd> {
     let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
@@ -189,7 +188,7 @@ mod holders {
     pub fn holders(path: &str) -> Vec<u32> {
         use std::ffi::CStr;
 
-        // From <sys/proc_info.h>; the libc crate lacks these three.
+        // The libc crate omits these definitions from <sys/proc_info.h>.
         const PROC_ALL_PIDS: u32 = 1;
         const PROC_PIDFDVNODEPATHINFO: i32 = 2;
         #[repr(C)]

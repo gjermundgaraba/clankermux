@@ -25,17 +25,14 @@ function recordAt(buf: Uint8Array, len: number, pos: number): [number, number] |
   return end <= len ? [tag, end] : undefined;
 }
 
-function endOfStep(buf: Uint8Array, len: number, pos: number, last: (tag: number) => boolean): number | undefined {
+export function readyEnd(buf: Uint8Array, len = buf.length): number | undefined {
+  let pos = ENVELOPE_LEN;
   for (;;) {
     const record = recordAt(buf, len, pos);
     if (!record) return undefined;
-    if (last(record[0])) return record[1];
+    if (record[0] === TAG_READY) return record[1];
     pos = record[1];
   }
-}
-
-export function readyEnd(buf: Uint8Array, len = buf.length): number | undefined {
-  return endOfStep(buf, len, ENVELOPE_LEN, (tag) => tag === TAG_READY);
 }
 
 /** Where the step one decoder `next` call takes ends, from the first record

@@ -397,7 +397,6 @@ impl<H: Handler> Terminal<H> {
                 cb::pwd_changed::<H> as _,
             ),
             (sys::GHOSTTY_TERMINAL_OPT_RESET, cb::reset::<H> as _),
-            // An empty answer reports the engine's default.
             (sys::GHOSTTY_TERMINAL_OPT_XTVERSION, cb::xtversion::<H> as _),
         ];
         // SAFETY: the slot lives as long as the terminal, and each callback

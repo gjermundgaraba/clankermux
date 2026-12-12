@@ -51,8 +51,8 @@ struct Cli {
     /// Print replies as JSON.
     #[arg(long, global = true)]
     json: bool,
-    /// The session: its id, label, or four or more characters from either
-    /// end of the id; `$CLANKERMUX_SESSION` when left out.
+    /// Session id, label, or at least four characters from either end of the id.
+    /// Defaults to `$CLANKERMUX_SESSION` on the socket named by `$CLANKERMUX_SOCKET`.
     #[arg(short, long, global = true)]
     session: Option<String>,
     /// Relay between stdio and the Unix socket, for `ssh`.
@@ -79,8 +79,7 @@ enum Command {
     Attach {
         #[arg(long)]
         read_only: bool,
-        /// Prefix key (`C-x`); followed by `d` it detaches, twice it is
-        /// sent.
+        /// Press the prefix then `d` to detach, or twice to send the prefix.
         #[arg(long, default_value = DETACH_KEY, value_parser = parse_detach_key)]
         detach_key: u8,
     },
@@ -678,8 +677,7 @@ struct CreateArgs {
     /// With `--wait`: give up after DUR (`500ms`, `10s`, `2m`).
     #[arg(long, value_name = "DUR", value_parser = parse_duration, requires = "wait")]
     timeout: Option<u64>,
-    /// Prefix key for `--attach` (`C-x`); followed by `d` it detaches,
-    /// twice it is sent.
+    /// With `--attach`, press the prefix then `d` to detach, or twice to send the prefix.
     #[arg(long, default_value = DETACH_KEY, value_parser = parse_detach_key)]
     detach_key: u8,
     #[arg(last = true)]
@@ -1528,7 +1526,7 @@ async fn main() {
             code
         }
     };
-    // The stdin reader thread of an attach must not keep the process up.
+    // Tokio waits for blocking stdin reads on runtime shutdown, even after detach.
     std::process::exit(code)
 }
 
