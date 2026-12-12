@@ -186,7 +186,6 @@ const SCROLL_KEYS: Record<string, number | "top" | "bottom"> = {
   End: "bottom",
 };
 
-const PAINT_COALESCE_MS = 16;
 const BACKOFF_MIN_MS = 250;
 const BACKOFF_MAX_MS = 5000;
 const APPLICATION_CLOSE_MIN = 4000;
@@ -803,7 +802,6 @@ class Mount {
   private selected = false;
   private readonly inputQueue = new InputQueue();
   private readonly clipboard = new Osc52Scanner();
-  private paintTimer: ReturnType<typeof setTimeout> | undefined;
   private paintPending = false;
   private frameInFlight = false;
   private fullNext = false;
@@ -970,8 +968,7 @@ class Mount {
           if (write.toClipboard) this.post({ type: "clipboard", mount: this.id, text: write.text });
         }
         this.syncMouseTracking();
-        this.paintPending = true;
-        if (this.visible && !this.frameInFlight) this.paintTimer ??= setTimeout(() => this.paint(), PAINT_COALESCE_MS);
+        this.paint();
         break;
       case "resized":
         if (this.active && (action.cols !== this.viewport.cols || action.rows !== this.viewport.rows)) {
@@ -1025,10 +1022,6 @@ class Mount {
     if (this.visible === visible) return;
     this.visible = visible;
     if (visible) this.repaint();
-    else if (this.paintTimer !== undefined) {
-      clearTimeout(this.paintTimer);
-      this.paintTimer = undefined;
-    }
   }
 
   painted(): void {
@@ -1038,10 +1031,6 @@ class Mount {
   }
 
   private paint(): void {
-    if (this.paintTimer !== undefined) {
-      clearTimeout(this.paintTimer);
-      this.paintTimer = undefined;
-    }
     this.paintPending = true;
     const term = this.attachment?.term();
     if (!term || !this.visible || this.frameInFlight) return;
@@ -1117,7 +1106,6 @@ class Mount {
 
   dispose(): void {
     this.step({ type: "page.unmount" });
-    if (this.paintTimer !== undefined) clearTimeout(this.paintTimer);
     this.render?.free();
     this.gesture?.forget(undefined);
     this.mouseEncoder?.free();

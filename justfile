@@ -42,3 +42,9 @@ release-build:
 # The release binary as a server for local development, under target/dev.
 dev-serve: release-build
     scripts/dev-serve.sh
+
+# Benchmark the release server and keyboard-to-canvas path (requires Python 3 and Playwright Chromium).
+measure: wasm
+    cargo build --release -p clankermux --bin clankermux --example measure
+    target/release/examples/measure
+    cd web/apps/client && CLANKERMUX_MEASURE=1 pnpm exec vitest run test/browser.test.ts -t 'keyboard latency' --silent=false

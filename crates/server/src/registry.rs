@@ -33,6 +33,7 @@ pub type Fail = (ErrorCode, String);
 
 const RETAINED_FRAMES: u64 = 2;
 const PAGE_MARGIN: usize = 4096;
+const PTY_READ_BUDGET: usize = 256 * 1024;
 const STOP_GRACE: Duration = Duration::from_secs(2);
 
 pub struct Config {
@@ -780,6 +781,7 @@ async fn read_pty(
     use tokio::io::AsyncWriteExt;
     let mut log = log.map(tokio::fs::File::from_std);
     let mut buf = vec![0u8; 64 * 1024];
+    let mut since_yield = 0;
     loop {
         let Ok(mut guard) = master.readable().await else {
             break;
@@ -802,6 +804,14 @@ async fn read_pty(
                     s.take_events()
                 };
                 registry.emit_all(events);
+                if log.is_some() {
+                    continue;
+                }
+                since_yield += n;
+                if since_yield >= PTY_READ_BUDGET {
+                    since_yield = 0;
+                    tokio::task::yield_now().await;
+                }
             }
             Err(_would_block) => {}
         }

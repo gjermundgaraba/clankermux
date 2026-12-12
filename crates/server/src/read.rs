@@ -1,6 +1,5 @@
-use ghostty_vt::ScrollbackRow;
 use ghostty_vt::formatter::{self, Format, Options, Region, VtExtras};
-use ghostty_vt::{Term, Terminal};
+use ghostty_vt::{ScrollbackRow, Term, Terminal, snapshot};
 use proto::{ErrorCode, ReadFormat, ReadParams, ReadScope, TailParams};
 
 use crate::registry::{Fail, Registry, internal};
@@ -221,7 +220,11 @@ pub fn read(registry: &Registry, p: &ReadParams) -> Result<proto::Read, Fail> {
             drop(s);
             blocking(|| {
                 let bytes = std::fs::read(path).map_err(internal)?;
-                let term = ghostty_vt::snapshot::decode(&bytes).map_err(internal)?;
+                let term = match rows {
+                    Rows::Screen(0) | Rows::Alternate => snapshot::decode_screen(&bytes),
+                    _ => snapshot::decode(&bytes),
+                }
+                .map_err(internal)?;
                 from_terminal(&term, rows, format, budget)
             })?
         }
