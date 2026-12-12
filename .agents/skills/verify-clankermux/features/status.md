@@ -4,7 +4,7 @@ A program reports completion or trouble. A user can find the record that needs a
 
 ## Sub-features
 
-- `status-attention` identifies unfinished review of a program report.
+- `status-attention` prioritizes blocked work, unseen errors, unseen completions and ongoing work, in that order.
 - `status-ack` marks a named record or all eligible records seen.
 - `events-replay` resumes a numbered stream for the same server lifetime.
 
@@ -25,4 +25,6 @@ Run `"$verify" status`. The first session emits OSC 7501 with `state=done:id=bui
 
 ## Gotchas
 
-A completed job record can belong to a running shell. A new daemon has a new event incarnation. Never compare a bare sequence across restarts. A missing acknowledgement is a failure if the report was observed and the selected client opted in.
+A completed job record can belong to a running shell. An opted-in web terminal must be focused and connected to acknowledge the current `done` or `error` attention. A blocked record takes priority and can leave a completion unseen.
+
+A new daemon has a new event incarnation. Never compare a bare sequence across restarts.

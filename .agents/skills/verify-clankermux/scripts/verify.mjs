@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { listeningOn } from "../../../../web/packages/clankermux/test/client/listening.ts";
 
 const journeys = { sessions, output, status, restore, attach, browser };
 const choice = process.argv[2] ?? "all";
@@ -50,15 +51,14 @@ async function until(label, probe) {
   throw Error("Timed out waiting for " + label);
 }
 
-async function stop(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+async function stop(child, expected = 0) {
+  assert.equal(child.exitCode ?? child.signalCode, null, "process exited before shutdown");
   const exit = once(child, "close");
   child.kill("SIGTERM");
   const timer = setTimeout(() => child.kill("SIGKILL"), 8000);
   try {
     const [code, signal] = await exit;
-    record({ stopped: child.pid, code, signal });
-    assert.notEqual(signal, "SIGKILL", "graceful stop timed out");
+    assert.equal(code ?? signal, expected, "unexpected shutdown result");
   } finally {
     clearTimeout(timer);
   }
@@ -69,35 +69,50 @@ class Lab {
   socket = join(this.dir, "sock");
   options = { cwd: this.dir, env: { HOME: this.dir, XDG_STATE_HOME: this.dir, PATH: "/usr/bin:/bin" } };
 
-  cli(args, expected = 0) {
+  cli(args, expected = 0, input) {
     const argv = ["--socket", this.socket, "--json", ...args];
     const { status, stdout, stderr, error } = spawnSync(binary, argv, {
-      ...this.options, encoding: "utf8", timeout: 12000, maxBuffer: 4 * 1024 * 1024,
+      ...this.options, input, encoding: "utf8", timeout: 12000, maxBuffer: 4 * 1024 * 1024,
     });
-    record({ argv, status, stdout, stderr });
+    record({ argv, input, status, stdout, stderr });
     if (error) throw error;
     assert.equal(status, expected, args.join(" ") + "\n" + stderr);
     if (stdout && !expected) return JSON.parse(stdout);
   }
 
-  spawn(args) {
+  async spawn(args) {
     const argv = ["--socket", this.socket, ...args];
     const child = spawn(binary, argv, { ...this.options, stdio: ["ignore", "pipe", "pipe"] });
+    await once(child, "spawn");
     record({ argv, pid: child.pid });
+    child.once("close", (code, signal) => record({ stopped: child.pid, code, signal }));
     child.stderr.setEncoding("utf8").on("data", (stderr) => record({ pid: child.pid, stderr }));
     return child;
   }
 
   async start(extra = [], expected = []) {
-    this.daemon = this.spawn(["serve", ...extra]);
-    let listening = "";
-    this.daemon.stderr.on("data", (text) => { listening += text; });
-    await until("server listening", () => {
-      assert.equal(this.daemon.exitCode, null, listening);
-      return listening.includes("listening on " + this.socket) && (!extra.length || listening.includes("wss://"));
-    });
+    const daemon = await this.spawn(["serve", ...extra]);
+    this.daemon = daemon;
+    let ws;
+    if (extra.includes("--ws")) {
+      ws = await Promise.race([listeningOn(daemon.stderr), sleep(10000, null, { ref: false })]);
+      assert.match(ws, /^wss:\/\/127\.0\.0\.1:\d+$/);
+    } else {
+      let listening = "";
+      daemon.stderr.on("data", (text) => { listening += text; });
+      await until("server listening", () => {
+        assert.equal(daemon.exitCode ?? daemon.signalCode, null, listening);
+        return listening.includes("listening on " + this.socket + "\n");
+      });
+    }
     assert.deepEqual(doctor(this).map((session) => session.id), expected);
-    return listening.match(/wss:\/\/\S+/)?.[0];
+    return ws;
+  }
+
+  async shutdown() {
+    const daemon = this.daemon;
+    this.daemon = undefined;
+    if (daemon) await stop(daemon);
   }
 
   create(label, ...argv) {
@@ -137,6 +152,9 @@ async function sessions(lab) {
   lab.cli(["resize", "-s", "renamed", "96x32", "--policy", "fixed"]);
   const info = lab.cli(["api", "call", "inspect", JSON.stringify({ session: id })]);
   assert.deepEqual([info.cols, info.rows, info.size.policy], [96, 32, "fixed"]);
+  lab.cli(["signal", "-s", id, "KILL"]);
+  lab.cli(["wait", "-s", id, "--exit", "--timeout", "5s"], 137);
+  assert.equal(lab.inspect(id).exit.signal, "KILL");
   await lab.remove(id);
   lab.cli(["inspect", "-s", id], 3);
   lab.cli(["create", "--cwd", lab.dir, "--wait", "--timeout", "5s", "--", "/bin/sh", "-c", "exit 7"], 7);
@@ -165,6 +183,18 @@ async function output(lab) {
   assert.equal(tail.next_offset, after.offset);
   lab.cli(["wait", "-s", id, "--match", "absent", "--timeout", "100ms"], 124);
   await lab.remove(id);
+
+  const bytes = Buffer.from([0, 255]);
+  const expected = Buffer.concat([bytes, Buffer.from("\x1b[200~x\x1b[201~")]);
+  const reader = lab.create("bytes", "/bin/sh", "-c",
+    "stty raw -echo; printf '\\033[?2004hready'; dd bs=1 count=" + expected.length + " 2>/dev/null | od -An -tx1");
+  const screen = () => lab.cli(["read", "-s", reader]).text;
+  await until("bracketed paste enabled", () => screen().includes("ready"));
+  lab.cli(["send", "-s", reader, "--bytes"], 0, bytes);
+  lab.cli(["send", "-s", reader, "--paste", "x"]);
+  lab.cli(["wait", "-s", reader, "--exit", "--timeout", "5s"]);
+  assert.equal(screen().replaceAll(/\s/g, ""), "ready" + expected.toString("hex"));
+  await lab.remove(reader);
 }
 
 async function status(lab) {
@@ -173,7 +203,7 @@ async function status(lab) {
   const result = lab.cli(["wait", "-s", id, "--status", "done", "--timeout", "5s"]);
   assert.equal(result.record.id, "build");
   assert.equal(lab.inspect(id).attention.record, "build");
-  const events = lab.spawn(["events", "--after", "0"]);
+  const events = await lab.spawn(["events", "--after", "0"]);
   try {
     let stream = "";
     events.stdout.setEncoding("utf8").on("data", (stdout) => {
@@ -188,7 +218,7 @@ async function status(lab) {
     assert.equal(info.program_status.find((r) => r.id === "build").seen, true);
     assert(!info.attention);
   } finally {
-    await stop(events);
+    await stop(events, "SIGTERM");
   }
   await lab.remove(id);
 }
@@ -201,7 +231,7 @@ async function restore(lab) {
   const live = read();
   assert(live.text.includes("restore-42"));
   assert.equal(live.status, "running");
-  await stop(lab.daemon);
+  await lab.shutdown();
   const dir = join(lab.dir, "clankermux/sessions", id);
   const files = readdirSync(dir, { recursive: true });
   record({ parked: id, files });
@@ -230,21 +260,33 @@ async function attach(lab) {
   const screen = (session) => lab.cli(["read", "-s", session]).text;
   lab.cli(["send", "-s", outer, "native-42", "--enter"]);
   await until("native echoes", () => screen(id).includes("native-42\nnative-42\n") && screen(outer).includes("native-42"));
+  const viewer = lab.create("watch", ...client, "attach", "--read-only", "-s", id);
+  const watch = await until("read-only attachment", () => lab.inspect(id).attachments.find((a) => a.read_only));
+  await until("initial snapshot", () => screen(viewer).includes("native-42"));
+  lab.cli(["send", "-s", outer, "viewer-42", "--enter"]);
+  await until("live output", () => screen(viewer).includes("viewer-42"));
+  lab.cli(["detach", "-s", id, String(watch.channel), "--reason", "verification complete"]);
+  await until("viewer exit", () => lab.inspect(viewer).status === "exited");
+  assert.deepEqual(lab.inspect(id).attachments.map((a) => a.channel), [nested.attachments[0].channel]);
+  lab.cli(["send", "-s", outer, "survivor-42", "--enter"]);
+  await until("writer still attached", () => screen(id).includes("survivor-42\nsurvivor-42\n"));
   lab.cli(["send", "-s", outer, "--keys", "ctrl+a", "d"]);
   await until("driver exit", () => lab.inspect(outer).status === "exited");
   assert.equal(lab.inspect(outer).exit.code, 0);
   await until("local detach", () => lab.inspect(id).attachments.length === 0);
-  const viewer = lab.create("watch", ...client, "attach", "--read-only", "-s", id);
-  const watch = await until("read-only attachment", () => lab.inspect(id).attachments.find((a) => a.read_only));
-  await until("initial snapshot", () => screen(viewer).includes("native-42"));
-  lab.cli(["send", "-s", id, "viewer-42", "--enter"]);
-  await until("live output", () => screen(viewer).includes("viewer-42"));
-  lab.cli(["detach", "-s", id, String(watch.channel), "--reason", "verification complete"]);
-  await until("viewer exit", () => lab.inspect(viewer).status === "exited");
-  const survivor = lab.inspect(id);
-  assert.equal(survivor.status, "running");
-  assert.deepEqual(survivor.attachments, []);
+  assert.equal(lab.inspect(id).status, "running");
   for (const session of [outer, viewer, id]) await lab.remove(session);
+}
+
+function echoesVisible(rows) {
+  const canvas = document.querySelector("#screen");
+  const height = canvas.height / rows;
+  const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, 2 * height);
+  const background = "rgb(" + data.slice(0, 3).join(", ") + ")";
+  if (background !== getComputedStyle(document.body).backgroundColor) return false;
+  const pixels = new Uint32Array(data.buffer);
+  const first = pixels.subarray(0, pixels.length / 2);
+  return first.some((pixel) => pixel !== first[0]) && first.every((pixel, i) => pixel === pixels[i + first.length]);
 }
 
 async function browser(lab) {
@@ -261,13 +303,14 @@ async function browser(lab) {
   let chrome;
   try {
     const origin = "http://127.0.0.1:" + site.address().port;
-    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1",
-      "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", "key.pem", "-out", "cert.pem"], { cwd: lab.dir, stdio: "pipe" });
-    const ws = await lab.start(["--ws", "127.0.0.1:0", "--origin", origin, "--tls-cert", "cert.pem", "--tls-key", "key.pem"]);
+    const tls = join(root, "web/packages/clankermux/test/client/fixtures/tls");
+    const ws = await lab.start(["--ws", "127.0.0.1:0", "--origin", origin,
+      "--tls-cert", join(tls, "cert.pem"), "--tls-key", join(tls, "key.pem")]);
     const id = lab.create("shared-proof", "/bin/cat");
-    assert(ws?.startsWith("wss://127.0.0.1:"));
     const url = origin + "/?ws=" + encodeURIComponent(ws);
-    chrome = await chromium.launch({ executablePath: process.env.CHROME, args: ["--ignore-certificate-errors"] });
+    chrome = await chromium.launch({
+      executablePath: process.env.CHROME, handleSIGINT: false, args: ["--ignore-certificate-errors"],
+    });
     const errors = [];
     const open = async (address) => {
       record({ open: address });
@@ -296,20 +339,21 @@ async function browser(lab) {
     const peer = await open(page.url());
     await peer.getByText("connected, running", { exact: true }).waitFor();
     await until("two viewers", () => lab.inspect(id).attachments.length === 2);
-    const image = () => page.locator("#screen").evaluate((canvas) => canvas.toDataURL());
-    const before = await image();
     record({ typeInSecondViewer: "shared-42", key: "Enter" });
     await peer.locator("#screen").click();
     await peer.keyboard.type("shared-42");
     await peer.keyboard.press("Enter");
     await until("two echoes", () => lab.cli(["read", "-s", id]).text.includes("shared-42\nshared-42\n"));
-    await until("first viewer repainted", async () => (await image()) !== before);
+    const { cols, rows } = lab.inspect(id);
+    await page.locator("#where").filter({ hasText: cols + "×" + rows }).waitFor();
+    await page.waitForFunction(echoesVisible, rows);
     await proof("shared");
     await peer.close();
     await until("peer detached", () => lab.inspect(id).attachments.length === 1);
     record({ scheme: "dark" });
     await page.getByRole("combobox", { name: "Colour scheme" }).selectOption("dark");
     await page.locator('html[data-scheme="dark"]').waitFor();
+    await page.waitForFunction(echoesVisible, rows);
     await proof("dark");
     await button("End");
     await until("exited", () => lab.inspect(id).status === "exited");
@@ -348,7 +392,7 @@ for (const name of names) {
     throw error;
   } finally {
     try {
-      await stop(lab.daemon);
+      await lab.shutdown();
     } finally {
       rmSync(lab.dir, { recursive: true, force: true });
       assert(!existsSync(lab.dir));

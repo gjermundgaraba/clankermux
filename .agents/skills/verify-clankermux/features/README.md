@@ -4,7 +4,7 @@ Choose the rows touched by the change and run the commands in each linked recipe
 
 | Feature | Live journey | Additional coverage |
 |---|---|---|
-| [Session lifecycle](sessions.md) | `sessions` | Target resolution, child exit codes, signal handling |
+| [Session lifecycle](sessions.md) | `sessions` | Target resolution, child exit codes, signals, logging, environment and retention limits |
 | [Input, output and search](output.md) | `output` | Keys, paste, raw bytes, output cursors, prompt waits and cancellation |
 | [Status and events](status.md) | `status` | Replay, attention, acknowledgements and retention |
 | [Restart and recovery](restore.md) | `restore` | Graceful stop, abrupt loss, saved data and missing generations |

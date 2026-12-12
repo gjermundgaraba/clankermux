@@ -9,7 +9,7 @@ Start with the [feature map](features/README.md). Choose the affected entry poin
 
 ## Launch
 
-Use the Rust toolchain in `rust-toolchain.toml`, Node from `.node-version`, pnpm from `web/package.json`, libclang with C23 support, OpenSSL with `req -addext` and Playwright Chromium. Set `CHROME` only to use another Chromium binary. For a fresh checkout run the following.
+Use the Rust toolchain in `rust-toolchain.toml`, Node from `.node-version`, pnpm from `web/package.json`, libclang with C23 support and Playwright Chromium. The input check uses `stty`, `dd` and `od`. Set `CHROME` only to use another Chromium binary. For a fresh checkout run the following.
 
 ```bash
 mise install
@@ -25,7 +25,7 @@ verify=.agents/skills/verify-clankermux/scripts/verify.mjs
 
 Each invocation runs its own launch and teardown. Each journey gets a separate temporary directory, Unix socket, home and `XDG_STATE_HOME`. The runner starts `target/release/clankermux --socket "$socket" serve` from this empty directory. It waits for the listening announcement, checks the live API and checks the session list before seeding. Only the recovery journey reuses state during its own restart. It expects one known ID then. No existing socket, account token or session is used.
 
-The browser journey serves the actual four built demo assets on a random loopback port. It adds `--ws 127.0.0.1:0`, an exact page origin and a one-day local certificate to the daemon. Readiness requires the WebSocket URL and the demo's `connected, no session` state. Only the ephemeral Chromium instance accepts the local test certificate. Concurrent runs may share completed builds. Avoid rebuilding assets during a run.
+The browser journey serves the four built demo assets on a random loopback port. It starts the daemon with `--ws 127.0.0.1:0`, the exact page origin and the browser suite's [loopback TLS fixture](../../../web/packages/clankermux/test/client/fixtures/tls/). Readiness requires the full WebSocket URL and the demo's `connected, no session` state. Only the temporary Chromium instance ignores certificate errors. Concurrent runs may share completed builds. Avoid rebuilding assets during a run.
 
 Local proof covers the native release binary, PTYs, the worker, WASM, the browser client and encrypted loopback WebSockets. A temporary file server replaces a hosted site. The local certificate replaces deployed TLS. External SSH, tailnet routing, certificate trust, reverse-proxy identity, release packaging, production environments and real display latency require separate evidence. No publishing or deployment is part of these checks.
 
@@ -67,7 +67,9 @@ Include the action, expected result, actual state, independent side effect, feat
 
 ## Cleanup
 
-The runner tracks its own subprocess handles. It closes Chromium and the page server, terminates the event reader and daemon, waits for exit and removes only its own scratch directories. A forced stop after the grace period fails the run. On interruption allow cleanup to finish. If the runner itself is killed, match the recorded PID, command and private socket to the live process before stopping that exact instance. Never stop processes by name or remove a shared state directory. Preserve the evidence and verify `cleaned` precedes `passed` for each completed journey.
+The runner closes Chromium and the page server, signals the event reader and daemon, waits for exit and removes only its own scratch directories. The event reader must stop on SIGTERM. The daemon must handle SIGTERM and exit with code zero. An early exit or a forced stop fails the run.
+
+On interruption allow cleanup to finish. If the runner itself is killed, match the recorded PID, command and private socket to the live process before stopping that exact instance. Never stop processes by name or remove a shared state directory. Preserve the evidence and verify `cleaned` precedes `passed` for each completed journey.
 
 ## Helpers
 

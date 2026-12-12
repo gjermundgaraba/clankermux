@@ -19,9 +19,9 @@ Use `api list`, `api describe` or `api call` on the CLI. Native clients select `
 
 Build both the native binary and the web workspace. Run `"$verify" doctor` and `"$verify" sessions` for the release catalog and an independent `api call inspect`. Run `"$verify" browser` for the packaged demo assets and a real loopback WSS connection.
 
-- **Discover.** Run `cargo test -p server --test describe --test errors --test strict` and `cargo test -p clankermux --test cli`. Require the advertised method schema and examples to agree with successful replies. Invalid arguments, unknown targets and absent servers should have distinguishable errors.
+- **Discover.** Run `pnpm -C web/packages/clankermux exec vitest run test/client/catalog.test.ts` to validate each advertised example against its schema. Run `cargo test -p server --test describe --test errors --test strict` and `cargo test -p clankermux --test cli` for live replies and distinguishable errors for invalid arguments, unknown targets and absent servers.
 - **Control.** Run `pnpm -C web/packages/clankermux exec vitest run test/control/live.test.ts test/client/live.test.ts`. Confirm the negotiated protocol, creation, listing, label and geometry changes, output matching, subscription replay, abort handling and rejection of pending calls on close.
-- **Carry.** Run `cargo test -p clankermux --test cli --test wss` and `cargo test -p server --test carriers`. Confirm the native WSS attachment, local TCP exchange, allowed origin and denied origin, frame boundaries, proxy access modes and stdio relay lifecycle.
+- **Carry.** Run `cargo test -p clankermux --test cli --test wss` for Rust session creation and listing over WSS and the stdio relay lifecycle. Run `cargo test -p server --test carriers` for WSS attachment, local TCP exchange, allowed and denied origins, frame boundaries and proxy access modes.
 - **Compare.** For a contract change run `just check`. It checks the generated protocol tables, Rust bindings, TypeScript types and the consuming applications. Compare the same session's ID and geometry across the independent CLI and browser observations.
 
 ## Gotchas
