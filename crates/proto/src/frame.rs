@@ -177,16 +177,27 @@ fn encode_parts(frame_type: FrameType, channel: u32, parts: &[&[u8]]) -> Vec<u8>
     out
 }
 
+/// Encoded byte length of one character inside a JSON string.
+#[inline]
+pub const fn json_char_len(ch: char) -> usize {
+    match ch {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{08}' | '\u{0c}' => 2,
+        '\0'..='\u{1f}' => 6,
+        _ => ch.len_utf8(),
+    }
+}
+
 pub fn encode_json_frame<T: serde::Serialize>(
     frame_type: FrameType,
     channel: u32,
     body: &T,
 ) -> Vec<u8> {
-    encode_frame(
-        frame_type,
-        channel,
-        &serde_json::to_vec(body).expect("serializable"),
-    )
+    let mut frame = Vec::with_capacity(128);
+    frame.resize(HEADER_LEN, 0);
+    serde_json::to_writer(&mut frame, body).expect("serializable");
+    let length = u32::try_from(frame.len() - HEADER_LEN).expect("frame payload longer than u32");
+    frame[..HEADER_LEN].copy_from_slice(&encode_header(frame_type, channel, length));
+    frame
 }
 
 pub fn parse_frame(message: &[u8], max_frame: u64) -> Result<(Header, &[u8]), FrameError> {

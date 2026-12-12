@@ -223,8 +223,9 @@ fn field_names(schema: &Value) -> String {
         .and_then(Value::as_object)
         .map_or_default(|properties| {
             properties
-                .keys()
-                .map(|name| {
+                .iter()
+                .filter(|(_, field)| **field != false)
+                .map(|(name, _)| {
                     let mark = if required.contains(name.as_str()) {
                         ""
                     } else {

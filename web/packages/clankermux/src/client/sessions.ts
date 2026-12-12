@@ -18,8 +18,10 @@ import type {
   Waited,
 } from "../proto/index.ts";
 
+type WithoutSession<T> = T extends { session: string } ? Omit<T, "session"> : never;
+
 /** `send`'s input: exactly one of `text`, `keys` and `data`. */
-export type SendInput = Omit<SendParams, "session">;
+export type SendInput = WithoutSession<SendParams>;
 
 export interface WaitOptions {
   /** The cursor to wait from; now by default. */
@@ -85,7 +87,7 @@ export abstract class SessionClient {
   }
 
   /** Sets the size, the size policy, or both. */
-  async resize(session: string, size: Omit<ResizeParams, "session">): Promise<void> {
+  async resize(session: string, size: WithoutSession<ResizeParams>): Promise<void> {
     await this.call("resize", { session, ...size });
   }
 
@@ -108,7 +110,7 @@ export abstract class SessionClient {
   }
 
   /** The screen, or the scope and format asked for. */
-  read(session: string, options: Omit<ReadParams, "session"> = {}): Promise<Read> {
+  read(session: string, options: WithoutSession<ReadParams> = {}): Promise<Read> {
     return this.call("read", { session, ...options });
   }
 

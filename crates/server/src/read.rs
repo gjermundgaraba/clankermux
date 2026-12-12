@@ -11,11 +11,25 @@ pub const REPLY_MARGIN: usize = 4096;
 const TAIL_MAX_BYTES: u64 = 64 * 1024;
 
 fn json_len(text: &str) -> usize {
-    serde_json::to_string(text).map_or(usize::MAX, |s| s.len() - 2)
+    const BYTE_LENGTHS: [usize; 256] = {
+        let mut lengths = [1; 256];
+        let mut byte = 0u8;
+        while byte.is_ascii() {
+            lengths[byte as usize] = proto::json_char_len(byte as char);
+            byte += 1;
+        }
+        lengths
+    };
+    text.bytes().map(|b| BYTE_LENGTHS[usize::from(b)]).sum()
+}
+
+fn fits_json(text: &str, budget: usize) -> bool {
+    const MAX_ESCAPE_BYTES: usize = proto::json_char_len('\0');
+    text.len() <= budget / MAX_ESCAPE_BYTES || (text.len() <= budget && json_len(text) <= budget)
 }
 
 fn fit_json(text: &mut String, budget: usize) -> bool {
-    if json_len(text) <= budget {
+    if fits_json(text, budget) {
         return false;
     }
     let mut kept = 0;
@@ -25,7 +39,7 @@ fn fit_json(text: &mut String, budget: usize) -> bool {
         if kept + len > budget {
             if kept == 0 {
                 for (at, ch) in line.char_indices().rev() {
-                    let len = json_len(ch.encode_utf8(&mut [0; 4]));
+                    let len = proto::json_char_len(ch);
                     if kept + len > budget {
                         break;
                     }
@@ -47,7 +61,13 @@ fn unavailable(message: &str) -> Fail {
 }
 
 fn text_lines(text: &str, skip: usize) -> String {
-    let mut out = text.lines().skip(skip).collect::<Vec<_>>().join("\n");
+    let mut out = String::with_capacity(text.len() + 1);
+    for (i, line) in text.lines().skip(skip).enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(line);
+    }
     if !out.is_empty() {
         out.push('\n');
     }
@@ -111,7 +131,10 @@ fn from_terminal(term: &Term, rows: Rows, format: ReadFormat, budget: usize) -> 
                 region: Region::FromRow(row),
             },
         )
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .map(|bytes| {
+            String::from_utf8(bytes)
+                .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+        })
         .map_err(internal)
     };
     if format == ReadFormat::Text {
@@ -129,7 +152,7 @@ fn from_terminal(term: &Term, rows: Rows, format: ReadFormat, budget: usize) -> 
         return Ok(Text { text, truncated });
     }
     let text = run(from)?;
-    if json_len(&text) <= budget {
+    if fits_json(&text, budget) {
         return Ok(Text {
             text,
             truncated: false,
@@ -142,7 +165,7 @@ fn from_terminal(term: &Term, rows: Rows, format: ReadFormat, budget: usize) -> 
     let (mut low, mut high) = (from.0 + 1, end);
     while low < high {
         let mid = low + (high - low) / 2;
-        if json_len(&run(ScrollbackRow(mid))?) <= budget {
+        if fits_json(&run(ScrollbackRow(mid))?, budget) {
             high = mid;
         } else {
             low = mid + 1;
@@ -219,10 +242,10 @@ pub fn read(registry: &Registry, p: &ReadParams) -> Result<proto::Read, Fail> {
             let path = parked.snapshot_path.clone();
             drop(s);
             blocking(|| {
-                let bytes = std::fs::read(path).map_err(internal)?;
+                let file = std::fs::File::open(path).map_err(internal)?;
                 let term = match rows {
-                    Rows::Screen(0) | Rows::Alternate => snapshot::decode_screen(&bytes),
-                    _ => snapshot::decode(&bytes),
+                    Rows::Screen(0) | Rows::Alternate => snapshot::decode_screen(file),
+                    _ => snapshot::decode(file),
                 }
                 .map_err(internal)?;
                 from_terminal(&term, rows, format, budget)
@@ -276,16 +299,21 @@ pub fn tail(registry: &Registry, p: &TailParams) -> Result<proto::Tail, Fail> {
         return Err(past());
     }
     let start = p.after.max(stream.retained_start());
-    let previous = start
-        .checked_sub(1)
-        .and_then(|at| stream.read(at, at + 1))
-        .and_then(|b| b.first().copied());
-    let bytes = stream.bytes_from(start);
-    let mut filter = Filter::new(previous, start > p.after);
+    let (first, second) = stream
+        .read_slices(start, end)
+        .expect("retained stream range");
+    let mut filter = Filter::new(stream.byte_before(start), start > p.after);
     let Ran {
         consumed,
         unfinished,
-    } = blocking(|| filter.run(bytes, proto::cap(max), budget, s.exited_at.is_some()));
+    } = blocking(|| {
+        filter.run(
+            [first, second],
+            proto::cap(max),
+            budget,
+            s.exited_at.is_some(),
+        )
+    });
     let next = start + consumed as u64;
     Ok(proto::Tail {
         text: filter.out,
@@ -323,74 +351,86 @@ impl Filter {
         }
     }
 
-    fn run(
+    fn run<'a>(
         &mut self,
-        bytes: impl IntoIterator<Item = u8>,
+        chunks: impl IntoIterator<Item = &'a [u8]>,
         max: usize,
         budget: usize,
         ended: bool,
     ) -> Ran {
+        let done = |consumed| Ran {
+            consumed,
+            unfinished: false,
+        };
         let mut boundary = 0;
-        let mut len = 0;
-        for (i, byte) in bytes.into_iter().enumerate() {
-            len = i + 1;
-            if self.vt == Vt::Ground && self.utf8.is_empty() {
-                boundary = i;
-                if i >= max {
-                    return Ran {
-                        consumed: i,
-                        unfinished: false,
-                    };
+        let mut consumed = 0;
+        for mut bytes in chunks {
+            while let Some((&byte, rest)) = bytes.split_first() {
+                if self.vt == Vt::Ground && self.utf8.is_empty() {
+                    boundary = consumed;
+                    if consumed >= max {
+                        return done(consumed);
+                    }
+                    if !self.skip_cut {
+                        let limit = bytes.len().min(max - consumed).min(budget - self.json);
+                        let n = self.plain(&bytes[..limit]);
+                        if n > 0 {
+                            consumed += n;
+                            bytes = &bytes[n..];
+                            continue;
+                        }
+                    }
                 }
-            }
-            let mark = (self.out.len(), self.json);
-            match self.vt.feed(byte) {
-                Feed::Text => self.ground(byte),
-                Feed::Escape => self.interrupt(),
-                Feed::Sequence => {}
-            }
-            if self.json > budget {
-                self.out.truncate(mark.0);
-                self.json = mark.1;
-                return Ran {
-                    consumed: boundary,
-                    unfinished: false,
-                };
+                let mark = (self.out.len(), self.json);
+                match self.vt.feed(byte) {
+                    Feed::Text => self.ground(byte),
+                    Feed::Escape => self.interrupt(),
+                    Feed::Sequence => {}
+                }
+                if self.json > budget {
+                    self.out.truncate(mark.0);
+                    self.json = mark.1;
+                    return done(boundary);
+                }
+                consumed += 1;
+                bytes = rest;
             }
         }
         if self.vt == Vt::Ground && self.utf8.is_empty() {
+            return done(consumed);
+        }
+        if !ended {
             return Ran {
-                consumed: len,
-                unfinished: false,
+                consumed: boundary,
+                unfinished: true,
             };
         }
-        if ended {
-            if !self.utf8.is_empty() {
-                self.utf8.clear();
-                if self.json + 3 > budget {
-                    return Ran {
-                        consumed: boundary,
-                        unfinished: false,
-                    };
-                }
-                self.emit('\u{fffd}');
+        if !self.utf8.is_empty() {
+            self.utf8.clear();
+            if self.json + 3 > budget {
+                return done(boundary);
             }
-            return Ran {
-                consumed: len,
-                unfinished: false,
-            };
+            self.emit('\u{fffd}');
         }
-        Ran {
-            consumed: boundary,
-            unfinished: true,
+        done(consumed)
+    }
+
+    fn plain(&mut self, bytes: &[u8]) -> usize {
+        let n = bytes
+            .iter()
+            .position(|&b| !(b' '..=b'~').contains(&b) || matches!(b, b'"' | b'\\'))
+            .unwrap_or(bytes.len());
+        if n > 0 {
+            let text = std::str::from_utf8(&bytes[..n]).expect("printable ASCII");
+            self.out.push_str(text);
+            self.json += n;
+            self.previous = Some(bytes[n - 1]);
         }
+        n
     }
 
     fn emit(&mut self, ch: char) {
-        self.json += match ch {
-            '"' | '\\' | '\n' | '\t' => 2,
-            _ => ch.len_utf8(),
-        };
+        self.json += proto::json_char_len(ch);
         self.out.push(ch);
     }
 
@@ -473,7 +513,7 @@ mod tests {
         let Ran {
             consumed,
             unfinished,
-        } = f.run(bytes.iter().copied(), max, usize::MAX, ended);
+        } = f.run([bytes], max, usize::MAX, ended);
         (f.out, consumed, unfinished)
     }
 
@@ -487,10 +527,35 @@ mod tests {
         assert_eq!(filter("é\u{9b}x\x7f".as_bytes(), 99, false).0, "éx");
         assert_eq!(filter(b"a\xffb", 99, false).0, "a\u{fffd}b");
         let mut f = Filter::new(Some(b'\r'), false);
-        f.run(*b"\nx", 99, usize::MAX, false);
+        f.run([b"\nx".as_slice()], 99, usize::MAX, false);
         assert_eq!(f.out, "x");
         assert_eq!(filter(b"50%\r\x1b[K\ndone", 99, false).0, "50%\ndone");
         assert_eq!(filter(b"a\x1b[\n1mb", 99, false).0, "a\nb");
+    }
+
+    #[test]
+    fn tail_offsets_and_json_limits_are_independent_of_the_ring_split() {
+        let bytes = "abc\r\nélan\x1b[31m\"x\\y\x1b[0mTAIL".as_bytes();
+        let expected = "abc\nélan\"x\\yT";
+        let budget = serde_json::to_vec(expected).unwrap().len() - 2;
+        assert_eq!(json_len(expected), budget);
+        for split in 0..=bytes.len() {
+            let mut f = Filter::new(None, false);
+            let result = f.run(
+                [&bytes[..split], &bytes[split..]],
+                usize::MAX,
+                budget,
+                false,
+            );
+            assert_eq!(f.out, expected);
+            assert_eq!(
+                result,
+                Ran {
+                    consumed: bytes.len() - 3,
+                    unfinished: false
+                }
+            );
+        }
     }
 
     #[test]
@@ -513,7 +578,7 @@ mod tests {
         );
         let mut f = Filter::new(None, false);
         assert_eq!(
-            f.run(*b"ab\"c", 99, 3, false),
+            f.run([b"ab\"c".as_slice()], 99, 3, false),
             Ran {
                 consumed: 2,
                 unfinished: false
@@ -525,7 +590,7 @@ mod tests {
             (&b"aGVsbG8=\x07title\x1b[1mbold"[..], "bold"),
         ] {
             let mut f = Filter::new(None, true);
-            f.run(cut.iter().copied(), 99, usize::MAX, false);
+            f.run([cut], 99, usize::MAX, false);
             assert_eq!(f.out, text);
         }
     }

@@ -87,6 +87,22 @@ impl Writer {
         self.send(encode_json_frame(frame_type, channel, body))
     }
 
+    pub fn reply(&self, id: i64, result: impl serde::Serialize) {
+        self.send_json(FrameType::Reply, 0, &proto::Reply { id, result });
+    }
+
+    pub fn reject(&self, id: i64, (code, message): Fail) {
+        self.send_json(
+            FrameType::Error,
+            0,
+            &ErrorMessage {
+                id: Some(id),
+                code,
+                message,
+            },
+        );
+    }
+
     pub fn over_high_water(&self) -> bool {
         self.queued.load(Ordering::Acquire) > HIGH_WATER
     }
@@ -255,21 +271,6 @@ pub fn error_frame(channel: u32, code: ErrorCode, message: String) -> Vec<u8> {
     )
 }
 
-pub fn reply(writer: &Writer, id: i64, outcome: Result<serde_json::Value, Fail>) {
-    match outcome {
-        Ok(result) => writer.send_json(FrameType::Reply, 0, &proto::Reply { id, result }),
-        Err((code, message)) => writer.send_json(
-            FrameType::Error,
-            0,
-            &ErrorMessage {
-                id: Some(id),
-                code,
-                message,
-            },
-        ),
-    };
-}
-
 struct Connection {
     access: Access,
     registry: Arc<Registry>,
@@ -397,7 +398,7 @@ impl Connection {
                     .ok()
                     .and_then(|v| v.get("id")?.as_i64())
                 {
-                    reply(&self.writer, id, Err((ErrorCode::InvalidRequest, message)));
+                    self.writer.reject(id, (ErrorCode::InvalidRequest, message));
                     return ControlFlow::Continue(());
                 }
                 self.fatal(ErrorCode::InvalidRequest, message);
@@ -405,23 +406,25 @@ impl Connection {
             }
         };
         if !self.permits(&request) {
-            reply(
-                &self.writer,
+            self.writer.reject(
                 request.id,
-                Err((
+                (
                     ErrorCode::ReadOnly,
                     "operation not allowed on this connection".into(),
-                )),
+                ),
             );
             return ControlFlow::Continue(());
         }
-        control::dispatch(
+        let id = request.id;
+        if let Err(fail) = control::dispatch(
             &self.registry,
             &self.writer,
             &self.pending,
             &mut self.subscribed,
             request,
-        );
+        ) {
+            self.writer.reject(id, fail);
+        }
         ControlFlow::Continue(())
     }
 

@@ -862,7 +862,7 @@ fn text_chunks(text: &str, budget: usize) -> Vec<String> {
     let mut chunks = vec![String::new()];
     let mut size = 0;
     for c in text.chars() {
-        let len = serde_json::to_string(&c).map_or(6, |s| s.len() - 2);
+        let len = proto::json_char_len(c);
         if size + len > budget && size > 0 {
             chunks.push(String::new());
             size = 0;

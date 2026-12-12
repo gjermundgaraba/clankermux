@@ -395,6 +395,17 @@ pub fn catalog(release: Option<&str>) -> Catalog {
         tidy(&mut method.result);
     }
 
+    exclusive_fields(
+        &mut defs["SendParams"],
+        &["text", "keys", "data"],
+        |field, properties| {
+            if field == "keys" {
+                properties.insert("paste".into(), json!({"const":false}));
+            }
+        },
+    );
+    exclusive_fields(&mut defs["OutputMatch"], &["text", "regex"], |_, _| {});
+
     let events = variants(&defs["Event"])
         .map(|branch| event_info(branch, &vectors))
         .collect();
@@ -494,6 +505,29 @@ pub(crate) fn description(schema: &Value) -> &str {
         .get("description")
         .and_then(Value::as_str)
         .unwrap_or_default()
+}
+
+fn exclusive_fields(
+    schema: &mut Value,
+    names: &[&str],
+    refine: impl Fn(&str, &mut Map<String, Value>),
+) {
+    let mut branches = Vec::new();
+    for &name in names {
+        let mut properties: Map<String, Value> = names
+            .iter()
+            .map(|field| (field.to_string(), Value::Bool(false)))
+            .collect();
+        let mut chosen = schema["properties"][name].clone();
+        chosen
+            .as_object_mut()
+            .expect("field schema")
+            .remove("description");
+        properties.insert(name.to_string(), chosen);
+        refine(name, &mut properties);
+        branches.push(json!({"type":"object", "required":[name], "properties":properties}));
+    }
+    schema["oneOf"] = Value::Array(branches);
 }
 
 fn variants(schema: &Value) -> impl Iterator<Item = &Value> {

@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, expectTypeOf, test } from "vitest";
 
+import type { OutputMatch, SendInput } from "../../src/control/index.ts";
 import { type Catalog, VERSION } from "../../src/proto/index.ts";
 import { Connection, hello } from "../../src/client/connection.ts";
 import { vectors } from "../proto/messages.ts";
@@ -63,6 +64,39 @@ function schemaOf(name: string): unknown {
   const type = kind.charAt(0).toUpperCase() + kind.slice(1);
   return Object.hasOwn(catalog.$defs, type) ? { $ref: `#/$defs/${type}` } : undefined;
 }
+
+test("send and output conditions agree on exclusive inputs across types, schemas and server", async () => {
+  const send = validator(schemaOf("params/send"));
+  const output = validator(catalog.$defs.OutputMatch);
+  const session = "s";
+  for (const input of [{ text: "" }, { keys: ["enter"], paste: false }, { data: "YQ==", paste: true }] satisfies SendInput[]) {
+    expect(send({ session, ...input })).toBe(true);
+  }
+  for (const match of [{ text: "ok" }, { regex: "ok" }] satisfies OutputMatch[]) {
+    expect(output(match)).toBe(true);
+  }
+
+  expectTypeOf<{}>().not.toExtend<SendInput>();
+  expectTypeOf<{ text: string; keys: string[] }>().not.toExtend<SendInput>();
+  expectTypeOf<{ keys: string[]; paste: true }>().not.toExtend<SendInput>();
+  expectTypeOf<{ text: string; regex: string }>().not.toExtend<OutputMatch>();
+
+  for (const input of [
+    {},
+    { text: "ok", keys: ["enter"] },
+    { data: "", text: "" },
+    { keys: ["enter"], paste: true },
+    { text: "ok", unknown: true },
+  ]) {
+    const params = { session, ...input };
+    expect(send(params)).toBe(false);
+    await expect(conn.call("send", params)).rejects.toMatchObject({ code: "invalid_request" });
+  }
+  for (const match of [{}, { text: "ok", regex: "ok" }, { text: "ok", unknown: true }]) {
+    expect(output(match)).toBe(false);
+    await expect(conn.call("wait", { session, until: { output: match } })).rejects.toMatchObject({ code: "invalid_request" });
+  }
+});
 
 test("every shared vector passes the schema of its frame, method or type", () => {
   for (const [name, value] of Object.entries(vectors)) {

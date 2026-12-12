@@ -97,7 +97,7 @@ fn snapshot_round_trip() {
     let bytes = snapshot::encode(&term).unwrap();
     assert_eq!(&bytes[..8], b"GHOSTSNP");
 
-    let restored = snapshot::decode(&bytes).unwrap();
+    let restored = snapshot::decode(bytes.as_slice()).unwrap();
     assert_eq!(plain(&restored), plain(&term));
     assert_eq!(restored.title(), "title");
     assert_eq!(
@@ -122,6 +122,10 @@ fn screen_decoding_stops_at_ready_unless_a_line_wraps_out_of_history() {
     let term = filled(10_000);
     let bytes = snapshot::encode(&term).unwrap();
     let ready = snapshot::ready_end(&bytes).unwrap();
+    let mut input = bytes.as_slice();
+    let restored = snapshot::decode_screen(&mut input).unwrap();
+    assert_eq!(screen(&restored), screen(&term));
+    assert!(input.len() > bytes.len() / 2);
     let prefix = &bytes[..ready];
     assert!(snapshot::decode(prefix).is_err());
     assert_eq!(
@@ -136,7 +140,7 @@ fn screen_decoding_stops_at_ready_unless_a_line_wraps_out_of_history() {
     let bytes = snapshot::encode(&term).unwrap();
     let ready = snapshot::ready_end(&bytes).unwrap();
     assert!(snapshot::decode_screen(&bytes[..ready]).is_err());
-    let restored = snapshot::decode_screen(&bytes).unwrap();
+    let restored = snapshot::decode_screen(bytes.as_slice()).unwrap();
     assert_eq!(screen(&restored), screen(&term));
 
     term.vt_write(b"\x1b[?1049hALT");

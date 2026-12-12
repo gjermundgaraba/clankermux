@@ -92,8 +92,9 @@ impl Stream {
         self.latest_seq - later as u64
     }
 
-    pub fn bytes_from(&self, offset: u64) -> impl Iterator<Item = u8> + '_ {
-        self.ring.range(self.index(offset)..).copied()
+    pub fn byte_before(&self, offset: u64) -> Option<u8> {
+        let index = self.index(offset).checked_sub(1)?;
+        self.ring.get(index).copied()
     }
 
     fn index(&self, offset: u64) -> usize {

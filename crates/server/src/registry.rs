@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use crate::commands::Commands;
-use crate::connection::{Writer, reply};
+use crate::connection::Writer;
 use crate::park;
 use crate::pty;
 use crate::records::{self, Records};
@@ -358,7 +358,7 @@ impl Registry {
     pub fn reply_page(&self, writer: &Writer, id: i64, after: Option<&str>) {
         let state = self.state.lock().unwrap();
         let page = self.page_of(&state, after);
-        reply(writer, id, Ok(serde_json::json!(page)));
+        writer.reply(id, page);
     }
 
     pub fn subscribe(
@@ -409,9 +409,14 @@ impl Registry {
                 (Err((ErrorCode::InvalidRequest, message)), None)
             }
         };
-        let ok = result.is_ok();
-        reply(writer, id, result.map(|r| serde_json::json!(r)));
-        if !ok || !first {
+        match result {
+            Ok(subscribed) => writer.reply(id, subscribed),
+            Err(fail) => {
+                writer.reject(id, fail);
+                return false;
+            }
+        }
+        if !first {
             return false;
         }
         if let Some(after) = replay {
@@ -429,6 +434,7 @@ impl Registry {
         let page = proto::cap(self.config.limits.page);
         let budget = proto::cap(self.config.limits.max_frame).saturating_sub(PAGE_MARGIN);
         let mut sessions = Vec::new();
+        let mut encoded = Vec::new();
         let mut bytes = 0;
         let mut more = false;
         for s in state
@@ -439,9 +445,15 @@ impl Registry {
             ))
             .map(|(_, s)| s)
         {
+            if sessions.len() == page {
+                more = true;
+                break;
+            }
             let session = s.lock().unwrap().to_proto(false);
-            bytes += serde_json::to_vec(&session).map_or(0, |v| v.len() + 1);
-            if sessions.len() == page || (!sessions.is_empty() && bytes > budget) {
+            encoded.clear();
+            serde_json::to_writer(&mut encoded, &session).expect("serializable");
+            bytes += encoded.len() + 1;
+            if !sessions.is_empty() && bytes > budget {
                 more = true;
                 break;
             }
