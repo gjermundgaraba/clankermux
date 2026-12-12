@@ -98,14 +98,7 @@ export class Copier {
 
   constructor(private readonly host: CopyHost) {}
 
-  /** Starts the copy of what a release selected, and returns its number
-   * for the worker's answer. Safari writes to the clipboard only within
-   * the user's gesture, which is over before the worker answers: the
-   * write starts here with the text to come, and fails, leaving the
-   * clipboard alone, when nothing was selected. Where the browser has no
-   * `ClipboardItem` the text is written once it arrives. An earlier
-   * release's copy still waiting is dropped, so the clipboard gets the
-   * latest. */
+  // Safari checks for user activation when the clipboard write starts.
   start(): number {
     if (this.pending) this.dropOne(this.pending);
     const id = this.next++;
@@ -125,15 +118,13 @@ export class Copier {
         reject: () => reject(new Error("nothing selected")),
       };
     });
-    // A browser that refuses the write never reads `text`, whose
-    // rejection would then go unhandled.
+    // A browser can refuse a write without observing the text promise.
     text.catch(() => {});
     let item: ClipboardItem;
     try {
       item = this.host.item(text);
     } catch {
-      // One whose `ClipboardItem` takes no text to come: written once
-      // the text arrives.
+      // Some browsers reject a promise-valued ClipboardItem.
       delete pending.text;
       return id;
     }

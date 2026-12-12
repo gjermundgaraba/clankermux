@@ -5,15 +5,14 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 pin="$root/vendor/pin.json"
 base="https://release.files.ghostty.org/libghostty-vt/$version"
 tarball="libghostty-vt-$version.tar.gz"
-# Ghostty's release key, published in upstream's PACKAGING-LIBGHOSTTY.md.
-key=RWQlAjJC23149WL2sEpT/l0QKy7hMIFhYdQOFy0Z7z7PbneUgvlsnYcV
+ghostty_release_key=RWQlAjJC23149WL2sEpT/l0QKy7hMIFhYdQOFy0Z7z7PbneUgvlsnYcV
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 for f in SHA256SUMS SHA256SUMS.minisig "$tarball"; do
     curl -fsSL -o "$tmp/$f" "$base/$f"
 done
-minisign -Vq -P "$key" -m "$tmp/SHA256SUMS"
+minisign -Vq -P "$ghostty_release_key" -m "$tmp/SHA256SUMS"
 sum=$(shasum -a 256 "$tmp/$tarball" | cut -d' ' -f1)
 listed=$(awk -v f="$tarball" '$2 == f { print $1 }' "$tmp/SHA256SUMS")
 if [ "$listed" != "$sum" ]; then

@@ -3,82 +3,17 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { ENGINE } from "../../src/engine/index.ts";
-import { type Frame, FrameType, type Session, encodeFrame, parseFrame } from "../../src/proto/index.ts";
+import { FrameType } from "../../src/proto/index.ts";
 
 import { ClientError, type EventGap, type Link, type SocketClose, connect } from "../../src/client/index.ts";
 import { type ToPage, type ToWorker, type WorkerPort, runWorker } from "../../src/client/worker.ts";
 import { alternateEngine, wasmWithEngine, welcome } from "./bodies.ts";
+import { FakeSocket, socket, stubWebSocket } from "./fake-socket.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const wasm = readFileSync(`${here}../../ghostty-vt.wasm`);
 const ALT_ENGINE = alternateEngine();
 const altWasm = wasmWithEngine(wasm, ALT_ENGINE);
-
-class FakeSocket {
-  static all: FakeSocket[] = [];
-  binaryType = "";
-  onopen: (() => void) | null = null;
-  onmessage: ((e: { data: ArrayBuffer }) => void) | null = null;
-  onerror: (() => void) | null = null;
-  onclose: ((e?: { code: number; reason: string }) => void) | null = null;
-  sent: Frame[] = [];
-  closed = false;
-
-  constructor(readonly url: string) {
-    FakeSocket.all.push(this);
-    queueMicrotask(() => {
-      if (!this.closed) this.onopen?.();
-    });
-  }
-
-  send(bytes: Uint8Array): void {
-    this.sent.push(parseFrame(bytes, 1 << 20));
-  }
-
-  close(code?: number, reason = ""): void {
-    if (this.closed) return;
-    this.closed = true;
-    this.onclose?.(code === undefined ? undefined : { code, reason });
-  }
-
-  push(type: FrameType, channel: number, body: unknown): void {
-    const bytes = encodeFrame(type, channel, new TextEncoder().encode(JSON.stringify(body)));
-    this.onmessage?.({ data: bytes.slice().buffer });
-  }
-
-  bodies(type: FrameType): { channel: number; body: Record<string, unknown> }[] {
-    return this.sent
-      .filter((f) => f.header.type === type)
-      .map((f) => ({ channel: f.header.channel, body: JSON.parse(new TextDecoder().decode(f.payload)) }));
-  }
-
-  async request(method: string, after = 0): Promise<{ id: number; params: Record<string, unknown> }> {
-    let found: { id: number; params: Record<string, unknown> } | undefined;
-    await vi.waitFor(() => {
-      found = this.bodies(FrameType.Request)
-        .map((r) => r.body as { id: number; method: string; params: Record<string, unknown> })
-        .find((r) => r.method === method && r.id > after);
-      expect(found).toBeDefined();
-    });
-    return found!;
-  }
-
-  async serve(
-    sessions: Session[] = [],
-    { incarnation = "i", latest = 0, gap = false, engine }: { incarnation?: string; latest?: number; gap?: boolean; engine?: string } = {},
-  ): Promise<void> {
-    await vi.waitFor(() => expect(this.bodies(FrameType.Hello)).toHaveLength(1));
-    this.push(FrameType.Welcome, 0, welcome(incarnation, engine));
-    const subscribe = await this.request("subscribe");
-    const result =
-      subscribe.params.after === undefined ? { sessions, oldest: 1, latest } : { oldest: 1, latest, gap };
-    this.push(FrameType.Reply, 0, { id: subscribe.id, result });
-    if (subscribe.params.after !== undefined && gap) {
-      const list = await this.request("list", subscribe.id);
-      this.push(FrameType.Reply, 0, { id: list.id, result: { sessions } });
-    }
-  }
-}
 
 function fakeWorker(): Worker {
   let terminated = false;
@@ -109,14 +44,8 @@ function fakeWorker(): Worker {
   return worker as unknown as Worker;
 }
 
-async function socket(index: number): Promise<FakeSocket> {
-  await vi.waitFor(() => expect(FakeSocket.all.length).toBeGreaterThan(index), { timeout: 5000 });
-  return FakeSocket.all[index]!;
-}
-
 beforeEach(() => {
-  FakeSocket.all = [];
-  vi.stubGlobal("WebSocket", FakeSocket);
+  stubWebSocket();
   vi.stubGlobal("fetch", async () => ({ arrayBuffer: async () => wasm }));
   vi.stubGlobal("location", { href: "http://page.test/" });
 });

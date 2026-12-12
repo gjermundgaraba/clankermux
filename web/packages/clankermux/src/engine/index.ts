@@ -48,7 +48,6 @@ export class Engine {
   private memoryView: Uint8Array | undefined;
   private dataView: DataView | undefined;
   readonly result: { SUCCESS: number; OUT_OF_SPACE: number; NO_VALUE: number; INVALID_VALUE: number };
-  /** The engine id reported by this wasm build (`ghostty-vt@<version>`). */
   readonly id: string;
 
   private constructor(
@@ -491,7 +490,7 @@ export class Terminal {
       if (!e.present("ghostty_terminal_get", this.handle, e.enumValue("GhosttyTerminalData", "SELECTION"), selection)) {
         return undefined;
       }
-      return this.format((set) => {
+      return this.formatText((set) => {
         set("SELECTION", selection);
         set("UNWRAP", new Uint8Array([1]));
       });
@@ -536,11 +535,10 @@ export class Terminal {
   }
 
   formatPlain(): string {
-    return this.format((set) => set("TRIM", new Uint8Array([0])));
+    return this.formatText((set) => set("TRIM", new Uint8Array([0])));
   }
 
-  /** Plain text from a formatter, after `configure` sets its options. */
-  private format(configure: (set: (option: string, value: Uint8Array | number) => void) => void): string {
+  private formatText(configure: (set: (option: string, value: Uint8Array | number) => void) => void): string {
     const e = this.engine;
     const formatter = e.construct("ghostty_formatter_terminal_new", this.handle);
     try {

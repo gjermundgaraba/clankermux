@@ -1,7 +1,8 @@
 export { ClientError, Connection, hello } from "../client/connection.ts";
 export type { ErrorKind, SocketClose, Transport } from "../client/connection.ts";
 export { ControlClient, connectControl } from "./client.ts";
-export type { ControlOptions, SendInput, WaitOptions } from "./client.ts";
+export type { ControlOptions } from "./client.ts";
+export type { SendInput, WaitOptions } from "../client/sessions.ts";
 export { UnixSocketTransport, connectSocket } from "./socket.ts";
 export type { ByteSocket, SocketConnectOptions } from "./socket.ts";
 export type {

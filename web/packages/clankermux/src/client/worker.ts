@@ -142,9 +142,9 @@ export type ToWorker =
 
 /** Messages from the worker to the page. */
 export type ToPage =
-  /** The engine loaded: the client is usable. */
+  /** The worker initialized and loaded any fixed WASM URL. */
   | { type: "ready" }
-  /** The engine did not load; nothing else follows. */
+  /** The worker could not load the engine at the fixed WASM URL. */
   | { type: "failed"; message: string }
   /** Asks the page to resolve the WebSocket URL for the next attempt. */
   | { type: "url"; id: number }
@@ -304,6 +304,8 @@ function failureOf(err: unknown): Failure {
 
 class EngineMismatchError extends Error {}
 
+type UrlReply = Extract<ToWorker, { type: "url" | "wasm" }>;
+
 class Hub {
   constructor(readonly post: WorkerPort["postMessage"]) {}
 
@@ -322,11 +324,7 @@ class Hub {
   private connectAbort: AbortController | undefined;
   private pageRequestId = 0;
   private readonly engines = new Map<string, { engine: Engine; keys: KeyEncoder }>();
-  private readonly pendingUrls = new Map<number, { resolve: (url: string) => void; reject: (err: Error) => void }>();
-  private readonly pendingWasms = new Map<
-    number,
-    { resolve: (url: string | undefined) => void; reject: (err: Error) => void }
-  >();
+  private readonly pendingUrls = new Map<number, (reply: UrlReply) => void>();
   private readonly pendingReconnects = new Map<number, (retry: boolean) => void>();
   private readonly backoff = new Backoff();
   private channel = 0;
@@ -367,20 +365,8 @@ class Hub {
     this.keysFor(engine);
   }
 
-  answerUrl(id: number, url: string | undefined, error: string | undefined): void {
-    const waiter = this.pendingUrls.get(id);
-    if (!waiter) return;
-    this.pendingUrls.delete(id);
-    if (error !== undefined || url === undefined) waiter.reject(new Error(error ?? "url resolver returned no url"));
-    else waiter.resolve(url);
-  }
-
-  answerWasm(id: number, wasm: string | undefined, error: string | undefined): void {
-    const waiter = this.pendingWasms.get(id);
-    if (!waiter) return;
-    this.pendingWasms.delete(id);
-    if (error !== undefined) waiter.reject(new EngineMismatchError(error));
-    else waiter.resolve(wasm);
+  answerUrl(reply: UrlReply): void {
+    this.pendingUrls.get(reply.id)?.(reply);
   }
 
   answerReconnect(id: number, retry: boolean): void {
@@ -438,55 +424,32 @@ class Hub {
     }, this.backoff.next());
   }
 
-  private resolveUrl(signal: AbortSignal): Promise<string> {
+  private resolveUrl(signal: AbortSignal, engine?: string): Promise<string> {
     return new Promise((resolve, reject) => {
       if (signal.aborted) {
         reject(ClientError.closed("aborted"));
         return;
       }
       const id = ++this.pageRequestId;
+      const request: ToPage = engine === undefined ? { type: "url", id } : { type: "wasm", id, engine };
       const onAbort = () => {
         this.pendingUrls.delete(id);
         reject(ClientError.closed("aborted"));
       };
       signal.addEventListener("abort", onAbort, { once: true });
-      this.pendingUrls.set(id, {
-        resolve: (url) => {
-          signal.removeEventListener("abort", onAbort);
-          resolve(url);
-        },
-        reject: (err) => {
-          signal.removeEventListener("abort", onAbort);
-          reject(err);
-        },
+      this.pendingUrls.set(id, (reply) => {
+        if (reply.type !== request.type) return;
+        this.pendingUrls.delete(id);
+        signal.removeEventListener("abort", onAbort);
+        if (reply.type === "wasm") {
+          if (reply.error !== undefined || reply.wasm === undefined) {
+            reject(new EngineMismatchError(reply.error ?? `no ghostty-vt.wasm provided for engine ${engine}`));
+          } else resolve(reply.wasm);
+        } else if (reply.error !== undefined || reply.url === undefined) {
+          reject(new Error(reply.error ?? "url resolver returned no url"));
+        } else resolve(reply.url);
       });
-      this.post({ type: "url", id });
-    });
-  }
-
-  private resolveWasm(engine: string, signal: AbortSignal): Promise<string | undefined> {
-    return new Promise((resolve, reject) => {
-      if (signal.aborted) {
-        reject(ClientError.closed("aborted"));
-        return;
-      }
-      const id = ++this.pageRequestId;
-      const onAbort = () => {
-        this.pendingWasms.delete(id);
-        reject(ClientError.closed("aborted"));
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      this.pendingWasms.set(id, {
-        resolve: (wasm) => {
-          signal.removeEventListener("abort", onAbort);
-          resolve(wasm);
-        },
-        reject: (err) => {
-          signal.removeEventListener("abort", onAbort);
-          reject(err);
-        },
-      });
-      this.post({ type: "wasm", id, engine });
+      this.post(request);
     });
   }
 
@@ -499,10 +462,7 @@ class Hub {
   private async loadEngineFor(engine: string, signal: AbortSignal): Promise<Engine> {
     const cached = this.engines.get(engine);
     if (cached) return cached.engine;
-    const wasmUrl = await this.resolveWasm(engine, signal);
-    if (wasmUrl === undefined) {
-      throw new EngineMismatchError(`no ghostty-vt.wasm provided for engine ${engine}`);
-    }
+    const wasmUrl = await this.resolveUrl(signal, engine);
     try {
       return await this.loadWasm(wasmUrl, signal);
     } catch (err) {
@@ -1128,12 +1088,10 @@ class Mount {
   }
 
   private sendInput(bytes: Uint8Array): void {
-    if (!this.typed(bytes)) return;
-    const line = lineOf(this.snapshot);
-    if (line) this.deliver(line.conn, async () => line.conn.send(FrameType.Input, line.channel, bytes));
+    if (this.typed(bytes)) this.sendBytes(bytes);
   }
 
-  private sendMouseBytes(bytes: Uint8Array): void {
+  private sendBytes(bytes: Uint8Array): void {
     const line = lineOf(this.snapshot);
     if (line) this.deliver(line.conn, async () => line.conn.send(FrameType.Input, line.channel, bytes));
   }
@@ -1195,7 +1153,7 @@ class Mount {
     const bytes = this.mouseEncoderFor(term.engine).encode(term, input, this.cellSize());
     if (bytes.length === 0) return;
     if (input.action === "press") this.sendInput(bytes);
-    else this.sendMouseBytes(bytes);
+    else this.sendBytes(bytes);
   }
 
   wheel(message: Extract<ToWorker, { type: "wheel" }>): void {
@@ -1351,10 +1309,8 @@ export function runWorker(port: WorkerPort): void {
         hub.reconnect();
         return;
       case "url":
-        hub.answerUrl(message.id, message.url, message.error);
-        return;
       case "wasm":
-        hub.answerWasm(message.id, message.wasm, message.error);
+        hub.answerUrl(message);
         return;
       case "shouldReconnect":
         hub.answerReconnect(message.id, message.retry);

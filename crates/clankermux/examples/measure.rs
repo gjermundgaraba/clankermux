@@ -1,8 +1,3 @@
-#![expect(
-    clippy::cast_precision_loss,
-    reason = "byte counts as f64 for MiB, far below 2^53"
-)]
-
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -14,6 +9,15 @@ use testkit::connect_ws;
 use tokio_rustls::TlsConnector;
 
 const MIB: u64 = 1024 * 1024;
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "measured byte counts are below 2^53"
+)]
+fn bytes_to_mib(bytes: u64) -> f64 {
+    bytes as f64 / MIB as f64
+}
+
 fn producer(bytes: u64) -> String {
     format!(
         "awk 'BEGIN {{ for (i = 0;; i++) printf \"%08d %s\\n\", i, \"{}\" }}' | head -c {bytes}",
@@ -213,7 +217,7 @@ async fn throughput(lab: &Lab, carrier: &str, bytes: u64) -> Option<f64> {
     let elapsed = started.unwrap().elapsed();
     kill(&conn, &session.id).await;
     assert!(received >= bytes);
-    Some(received as f64 / elapsed.as_secs_f64() / MIB as f64)
+    Some(bytes_to_mib(received) / elapsed.as_secs_f64())
 }
 
 fn stdout(program: &str, args: &[&str]) -> std::io::Result<String> {
@@ -334,7 +338,7 @@ async fn main() {
         };
         println!(
             "| {mib} MiB | {rows} | {:.2} MiB | {:.0} ms |",
-            size as f64 / MIB as f64,
+            bytes_to_mib(size),
             elapsed.as_secs_f64() * 1000.0
         );
         if mib == 10 {
@@ -354,7 +358,7 @@ async fn main() {
     println!(
         "A session with 10 MiB of scrollback parks in {:.0} ms into {:.2} MiB of files.\n",
         elapsed.as_secs_f64() * 1000.0,
-        size as f64 / MIB as f64
+        bytes_to_mib(size)
     );
     drop(shared);
 

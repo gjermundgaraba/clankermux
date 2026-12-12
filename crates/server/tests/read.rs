@@ -375,27 +375,24 @@ async fn exited_and_restored_sessions() {
     );
 }
 
-/// What Ghostty's bash integration writes at a prompt: the prompt start
-/// with redraw options, the primary prompt's own mark, a secondary
-/// prompt for PS1's second line, and the input mark.
-const BASH_PROMPT: &[u8] =
-    b"\x1b]133;A;redraw=last;cl=line\x07\x1b]133;P;k=i\x07line1\r\n\x1b]133;P;k=s\x07$ \x1b]133;B\x07";
-
 #[tokio::test]
 async fn prompt_redraws_and_further_lines_start_no_command() {
     let server = start(fast_limits());
     let mut c = client(&server).await;
     c.ok("subscribe", json!({})).await;
-    let script = r"printf '\033]133;A;redraw=last;cl=line\007\033]133;P;k=i\007line1\n\033]133;P;k=s\007$ \033]133;B\007'; printf '\033]133;A;redraw=last;cl=line\007\033]133;P;k=i\007line1\n\033]133;P;k=s\007$ \033]133;B\007'; printf 'ls\n\033]133;C\007out\n\033]133;D;0\007'; printf '\033]133;A\007$ '; exec cat";
+    let prompt = "\x1b]133;A;redraw=last;cl=line\x07\x1b]133;P;k=i\x07line1\n\x1b]133;P;k=s\x07$ \x1b]133;B\x07";
+    let command = "ls\n\x1b]133;C\x07out\n\x1b]133;D;0\x07";
+    let script = format!("printf '%s' '{prompt}{prompt}{command}\x1b]133;A\x07$ '; exec cat");
     let session = c
         .create(json!({"argv": ["/bin/sh", "-c", script], "cols": 20, "rows": 5}))
         .await;
-    let rest = b"ls\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07";
-    let base = 2 * BASH_PROMPT.len() as u64;
+    let prompt = prompt.replace('\n', "\r\n");
+    let command = command.replace('\n', "\r\n");
+    let base = 2 * prompt.len() as u64;
     let ran = Command {
-        start: past(BASH_PROMPT, b"cl=line\x07"),
-        output: Some(base + past(rest, b"133;C\x07")),
-        end: Some(base + rest.len() as u64),
+        start: past(prompt.as_bytes(), b"cl=line\x07"),
+        output: Some(base + past(command.as_bytes(), b"133;C\x07")),
+        end: Some(base + command.len() as u64),
         exit: Some(0),
     };
     inspect_until(&mut c, &session.id, |s| s.command == Some(ran)).await;
