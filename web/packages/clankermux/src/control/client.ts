@@ -1,3 +1,7 @@
+import type { ClientError, Transport } from "../client/connection.ts";
+import { Connection, hello } from "../client/connection.ts";
+import { Listeners } from "../client/listeners.ts";
+import { SessionClient } from "../client/sessions.ts";
 import type {
   Event,
   Method,
@@ -7,10 +11,6 @@ import type {
   Subscribed,
   Welcome,
 } from "../proto/index.ts";
-
-import { ClientError, Connection, type Transport, hello } from "../client/connection.ts";
-import { Listeners } from "../client/listeners.ts";
-import { SessionClient } from "../client/sessions.ts";
 
 const DEFAULT_CLIENT = "clankermux-control";
 
@@ -24,8 +24,14 @@ export interface ControlOptions {
  * Opens a control-only `Connection` over `transport` (sending `HELLO`
  * without `engine`) and returns a `ControlClient` wrapping it.
  */
-export async function connectControl(transport: Transport, options: ControlOptions = {}): Promise<ControlClient> {
-  const connection = await Connection.connect(transport, hello(options.client ?? DEFAULT_CLIENT));
+export async function connectControl(
+  transport: Transport,
+  options: ControlOptions = {}
+): Promise<ControlClient> {
+  const connection = await Connection.connect(
+    transport,
+    hello(options.client ?? DEFAULT_CLIENT)
+  );
   return new ControlClient(connection);
 }
 
@@ -44,7 +50,9 @@ export class ControlClient extends SessionClient {
     this.connection = connection;
     this.welcome = connection.welcome;
     connection.onEvent = (event) => {
-      for (const listener of this.eventListeners) listener(event);
+      for (const listener of this.eventListeners) {
+        listener(event);
+      }
     };
     connection.onEnd = (error) => {
       this.eventListeners.clear();
@@ -57,13 +65,18 @@ export class ControlClient extends SessionClient {
   call<M extends Method>(
     method: M,
     params: Methods[M]["params"],
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal }
   ): Promise<Methods[M]["result"]> {
-    const { id, reply } = this.connection.request<Methods[M]["result"]>(method, params);
+    const { id, reply } = this.connection.request<Methods[M]["result"]>(
+      method,
+      params
+    );
     const signal = options?.signal;
-    if (!signal) return reply;
+    if (!signal) {
+      return reply;
+    }
     const cancel = () => {
-      this.connection.call("cancel", { id }).catch(() => {});
+      this.connection.call("cancel", { id }).catch(() => undefined);
     };
     if (signal.aborted) {
       cancel();
@@ -84,7 +97,9 @@ export class ControlClient extends SessionClient {
   /** Each server event delivered on this connection after `subscribe`. */
   onEvent(listener: (event: Event) => void): () => void {
     this.eventListeners.add(listener);
-    return () => void this.eventListeners.delete(listener);
+    return () => {
+      this.eventListeners.delete(listener);
+    };
   }
 
   /** Called when the connection ends; a listener added after it ended gets

@@ -1,8 +1,5 @@
 import {
-  type Cell,
   FLAG,
-  type Frame,
-  type FrameRow,
   NO_COLOR,
   PACKED_BG,
   PACKED_FG,
@@ -10,9 +7,9 @@ import {
   PACKED_STRIDE,
   PACKED_STYLE,
   PACKED_UNDERLINE_SHIFT,
-  type PackedCells,
   packedText,
 } from "../engine/render.ts";
+import type { Cell, Frame, FrameRow, PackedCells } from "../engine/render.ts";
 
 type Cells = Cell[] | PackedCells;
 
@@ -44,7 +41,8 @@ export interface Context2D {
 }
 
 const hex = (color: number) => `#${color.toString(16).padStart(6, "0")}`;
-const css = (color: number, fallback: string) => (color === NO_COLOR ? fallback : hex(color));
+const css = (color: number, fallback: string) =>
+  color === NO_COLOR ? fallback : hex(color);
 
 const SCROLLBACK_MARK_WIDTH_PX = 3;
 
@@ -54,18 +52,21 @@ const SCROLLBACK_MARK_WIDTH_PX = 3;
  * leaves can be redrawn.
  */
 export class CanvasRenderer {
-  private rows = new Map<number, FrameRow<Cells>>();
+  private readonly rows = new Map<number, FrameRow<Cells>>();
   private cursorRow: number | undefined;
   private lastScrollbackMark: { top: number; height: number } | undefined;
   private cols = 0;
   private background = "";
   private foreground = "";
 
-  constructor(
-    private readonly ctx: Context2D,
-    private readonly metrics: Metrics,
-    private readonly palette: Palette,
-  ) {}
+  private readonly ctx: Context2D;
+  private readonly metrics: Metrics;
+  private readonly palette: Palette;
+  constructor(ctx: Context2D, metrics: Metrics, palette: Palette) {
+    this.ctx = ctx;
+    this.metrics = metrics;
+    this.palette = palette;
+  }
 
   draw(frame: Frame<Cells>): void {
     this.background = hex(frame.background);
@@ -76,7 +77,12 @@ export class CanvasRenderer {
       this.lastScrollbackMark = undefined;
       this.ctx.globalAlpha = 1;
       this.ctx.fillStyle = this.background;
-      this.ctx.fillRect(0, 0, frame.cols * this.metrics.cellWidth, frame.rows * this.metrics.cellHeight);
+      this.ctx.fillRect(
+        0,
+        0,
+        frame.cols * this.metrics.cellWidth,
+        frame.rows * this.metrics.cellHeight
+      );
     }
     const drawn = new Set<number>();
     for (const row of frame.lines) {
@@ -86,13 +92,15 @@ export class CanvasRenderer {
     }
     const mark = this.markOf(frame);
     this.eraseLastMark(drawn);
-    const cursor = frame.cursor?.visible ? frame.cursor : undefined;
+    const cursor = frame.cursor?.visible === true ? frame.cursor : undefined;
     this.redrawVacatedCursorRow(cursor, drawn);
     this.cursorRow = undefined;
     if (cursor) {
       if (!drawn.has(cursor.y)) {
         const row = this.rows.get(cursor.y);
-        if (row) this.drawRow(row);
+        if (row) {
+          this.drawRow(row);
+        }
       }
       this.drawCursor(cursor);
       this.cursorRow = cursor.y;
@@ -105,7 +113,7 @@ export class CanvasRenderer {
         this.cols * this.metrics.cellWidth - SCROLLBACK_MARK_WIDTH_PX,
         mark.top,
         SCROLLBACK_MARK_WIDTH_PX,
-        mark.height,
+        mark.height
       );
       this.ctx.globalAlpha = 1;
     }
@@ -113,7 +121,9 @@ export class CanvasRenderer {
 
   private eraseLastMark(drawn: Set<number>): void {
     const last = this.lastScrollbackMark;
-    if (!last) return;
+    if (!last) {
+      return;
+    }
     const { cellHeight } = this.metrics;
     const end = Math.ceil((last.top + last.height) / cellHeight);
     for (let y = Math.floor(last.top / cellHeight); y < end; y++) {
@@ -125,19 +135,36 @@ export class CanvasRenderer {
     }
   }
 
-  private redrawVacatedCursorRow(cursor: Frame["cursor"], drawn: Set<number>): void {
+  private redrawVacatedCursorRow(
+    cursor: Frame["cursor"],
+    drawn: Set<number>
+  ): void {
     const vacated = this.cursorRow;
-    if (vacated === undefined || vacated === cursor?.y || drawn.has(vacated)) return;
+    if (vacated === undefined || vacated === cursor?.y || drawn.has(vacated)) {
+      return;
+    }
     const row = this.rows.get(vacated);
-    if (row) this.drawRow(row);
+    if (row) {
+      this.drawRow(row);
+    }
   }
 
-  private markOf(frame: Frame<Cells>): { top: number; height: number } | undefined {
+  private markOf(
+    frame: Frame<Cells>
+  ): { top: number; height: number } | undefined {
     const { total, offset, len } = frame.scrollbar;
-    if (offset + len >= total) return undefined;
+    if (offset + len >= total) {
+      return undefined;
+    }
     const height = frame.rows * this.metrics.cellHeight;
-    const size = Math.max(Math.round((height * len) / total), Math.min(height, this.metrics.cellHeight));
-    return { top: Math.min(Math.round((height * offset) / total), height - size), height: size };
+    const size = Math.max(
+      Math.round((height * len) / total),
+      Math.min(height, this.metrics.cellHeight)
+    );
+    return {
+      top: Math.min(Math.round((height * offset) / total), height - size),
+      height: size,
+    };
   }
 
   private drawRow(row: FrameRow<Cells>): void {
@@ -153,12 +180,24 @@ export class CanvasRenderer {
     let lastBackground = NO_COLOR;
     let fgColor = this.foreground;
     let bgColor = this.background;
-    const cells = row.cells;
-    const count = Array.isArray(cells) ? cells.length : cells.data.length / PACKED_STRIDE;
+    const { cells } = row;
+    const count = Array.isArray(cells)
+      ? cells.length
+      : cells.data.length / PACKED_STRIDE;
     for (let x = 0; x < count; x++) {
-      let text: string, foreground: number, background: number, flags: number, underline: number;
+      let text: string;
+      let foreground: number;
+      let background: number;
+      let flags: number;
+      let underline: number;
       if (Array.isArray(cells)) {
-        ({ text, fg: foreground, bg: background, flags, underline } = cells[x]!);
+        ({
+          text,
+          fg: foreground,
+          bg: background,
+          flags,
+          underline,
+        } = cells[x]!);
       } else {
         const at = x * PACKED_STRIDE;
         text = packedText(cells, x);
@@ -168,7 +207,9 @@ export class CanvasRenderer {
         flags = style & PACKED_FLAGS_MASK;
         underline = style >>> PACKED_UNDERLINE_SHIFT;
       }
-      if (flags & FLAG.SPACER) continue;
+      if (flags & FLAG.SPACER) {
+        continue;
+      }
       const width = flags & FLAG.WIDE ? 2 : 1;
       if (foreground !== lastForeground) {
         fgColor = css(foreground, this.foreground);
@@ -178,28 +219,53 @@ export class CanvasRenderer {
         bgColor = css(background, this.background);
         lastBackground = background;
       }
-      const selected = row.selection !== undefined && x >= row.selection[0] && x <= row.selection[1];
+      const selected =
+        row.selection !== undefined &&
+        x >= row.selection[0] &&
+        x <= row.selection[1];
       const inverted = ((flags & FLAG.INVERSE) !== 0) !== selected;
       const fg = inverted ? bgColor : fgColor;
       const bg = inverted ? fgColor : bgColor;
       if (bg !== this.background) {
-        this.ctx.fillStyle = fill = bg;
+        fill = bg;
+        this.ctx.fillStyle = fill;
         this.ctx.fillRect(x * cellWidth, y, width * cellWidth, cellHeight);
       }
-      if (flags & FLAG.INVISIBLE) continue;
+      if (flags & FLAG.INVISIBLE) {
+        continue;
+      }
       const opacity = flags & FLAG.FAINT ? 0.6 : 1;
-      if (alpha !== opacity) this.ctx.globalAlpha = alpha = opacity;
-      if (fill !== fg) this.ctx.fillStyle = fill = fg;
+      if (alpha !== opacity) {
+        alpha = opacity;
+        this.ctx.globalAlpha = alpha;
+      }
+      if (fill !== fg) {
+        fill = fg;
+        this.ctx.fillStyle = fill;
+      }
       if (text !== "" && text !== " ") {
         const next = this.font(flags);
-        if (font !== next) this.ctx.font = font = next;
+        if (font !== next) {
+          font = next;
+          this.ctx.font = font;
+        }
         this.ctx.fillText(text, x * cellWidth, y + baseline);
       }
       if (underline !== 0) {
-        this.ctx.fillRect(x * cellWidth, y + cellHeight - 2, width * cellWidth, 1);
+        this.ctx.fillRect(
+          x * cellWidth,
+          y + cellHeight - 2,
+          width * cellWidth,
+          1
+        );
       }
       if (flags & FLAG.STRIKETHROUGH) {
-        this.ctx.fillRect(x * cellWidth, y + Math.floor(cellHeight / 2), width * cellWidth, 1);
+        this.ctx.fillRect(
+          x * cellWidth,
+          y + Math.floor(cellHeight / 2),
+          width * cellWidth,
+          1
+        );
       }
     }
     this.ctx.globalAlpha = 1;
@@ -208,9 +274,15 @@ export class CanvasRenderer {
   private font(flags: number): string {
     const bold = (flags & FLAG.BOLD) !== 0;
     const italic = (flags & FLAG.ITALIC) !== 0;
-    if (bold && italic) return this.metrics.boldItalicFont;
-    if (bold) return this.metrics.boldFont;
-    if (italic) return this.metrics.italicFont;
+    if (bold && italic) {
+      return this.metrics.boldItalicFont;
+    }
+    if (bold) {
+      return this.metrics.boldFont;
+    }
+    if (italic) {
+      return this.metrics.italicFont;
+    }
     return this.metrics.font;
   }
 
@@ -222,28 +294,36 @@ export class CanvasRenderer {
     this.ctx.globalAlpha = 1;
     this.ctx.fillStyle = color;
     switch (cursor.style) {
-      case "bar":
+      case "bar": {
         this.ctx.fillRect(x, y, 2, cellHeight);
         return;
-      case "underline":
+      }
+      case "underline": {
         this.ctx.fillRect(x, y + cellHeight - 2, cellWidth, 2);
         return;
-      case "block_hollow":
+      }
+      case "block_hollow": {
         this.ctx.fillRect(x, y, cellWidth, 1);
         this.ctx.fillRect(x, y + cellHeight - 1, cellWidth, 1);
         this.ctx.fillRect(x, y, 1, cellHeight);
         this.ctx.fillRect(x + cellWidth - 1, y, 1, cellHeight);
         return;
+      }
       default: {
         this.ctx.fillRect(x, y, cellWidth, cellHeight);
         const cells = this.rows.get(cursor.y)?.cells;
-        let text = "", flags = 0;
+        let text = "";
+        let flags = 0;
         if (Array.isArray(cells)) {
           const cell = cells[cursor.x];
-          if (cell) ({ text, flags } = cell);
+          if (cell) {
+            ({ text, flags } = cell);
+          }
         } else if (cells && cursor.x < cells.data.length / PACKED_STRIDE) {
           text = packedText(cells, cursor.x);
-          flags = cells.data[cursor.x * PACKED_STRIDE + PACKED_STYLE]! & PACKED_FLAGS_MASK;
+          flags =
+            cells.data[cursor.x * PACKED_STRIDE + PACKED_STYLE]! &
+            PACKED_FLAGS_MASK;
         }
         if (text !== "" && text !== " ") {
           this.ctx.fillStyle = this.background;

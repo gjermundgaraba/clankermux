@@ -1,6 +1,7 @@
 import { expect, vi } from "vitest";
 
-import { type Frame, FrameType, type Session, encodeFrame, parseFrame } from "../../src/proto/index.ts";
+import { FrameType, encodeFrame, parseFrame } from "../../src/proto/index.ts";
+import type { Frame, Session } from "../../src/proto/index.ts";
 import { welcome } from "./bodies.ts";
 
 export class FakeSocket {
@@ -14,11 +15,16 @@ export class FakeSocket {
   sent: Frame[] = [];
   closed = false;
 
-  constructor(readonly url: string) {
+  readonly url: string;
+  constructor(url: string) {
+    this.url = url;
+
     FakeSocket.all.push(this);
     if (!FakeSocket.onCreate || FakeSocket.onCreate(this)) {
       queueMicrotask(() => {
-        if (!this.closed) this.onopen?.();
+        if (!this.closed) {
+          this.onopen?.();
+        }
       });
     }
   }
@@ -28,47 +34,82 @@ export class FakeSocket {
   }
 
   close(code?: number, reason = ""): void {
-    if (this.closed) return;
+    if (this.closed) {
+      return;
+    }
     this.closed = true;
     this.onclose?.(code === undefined ? undefined : { code, reason });
   }
 
   push(type: FrameType, channel: number, body: unknown): void {
-    const bytes = encodeFrame(type, channel, new TextEncoder().encode(JSON.stringify(body)));
+    const bytes = encodeFrame(
+      type,
+      channel,
+      new TextEncoder().encode(JSON.stringify(body))
+    );
     this.pushRaw(bytes);
   }
 
   pushRaw(bytes: Uint8Array): void {
-    this.onmessage?.({ data: bytes.slice().buffer });
+    this.onmessage?.({ data: new Uint8Array(bytes).buffer });
   }
 
-  bodies(type: FrameType): { channel: number; body: Record<string, unknown> }[] {
+  bodies(
+    type: FrameType
+  ): { channel: number; body: Record<string, unknown> }[] {
     return this.sent
       .filter((f) => f.header.type === type)
-      .map((f) => ({ channel: f.header.channel, body: JSON.parse(new TextDecoder().decode(f.payload)) }));
+      .map((f) => ({
+        channel: f.header.channel,
+        body: JSON.parse(new TextDecoder().decode(f.payload)) as Record<
+          string,
+          unknown
+        >,
+      }));
   }
 
   request(method: string, after = 0) {
     return vi.waitUntil(() =>
       this.bodies(FrameType.Request)
-        .map(({ body }) => body as { id: number; method: string; params: Record<string, unknown> })
-        .find((request) => request.method === method && request.id > after),
+        .map(
+          ({ body }) =>
+            body as {
+              id: number;
+              method: string;
+              params: Record<string, unknown>;
+            }
+        )
+        .find((request) => request.method === method && request.id > after)
     );
   }
 
   async welcome(incarnation = "i", engine?: string): Promise<void> {
-    await vi.waitFor(() => expect(this.bodies(FrameType.Hello)).toHaveLength(1));
+    await vi.waitFor(() => {
+      expect(this.bodies(FrameType.Hello)).toHaveLength(1);
+    });
     this.push(FrameType.Welcome, 0, welcome(incarnation, engine));
   }
 
   async serve(
     sessions: Session[] = [],
-    { incarnation = "i", latest = 0, gap = false, engine }: { incarnation?: string; latest?: number; gap?: boolean; engine?: string } = {},
+    {
+      incarnation = "i",
+      latest = 0,
+      gap = false,
+      engine,
+    }: {
+      incarnation?: string;
+      latest?: number;
+      gap?: boolean;
+      engine?: string;
+    } = {}
   ): Promise<void> {
     await this.welcome(incarnation, engine);
     const subscribe = await this.request("subscribe");
     const result =
-      subscribe.params.after === undefined ? { sessions, oldest: 1, latest } : { oldest: 1, latest, gap };
+      subscribe.params.after === undefined
+        ? { sessions, oldest: 1, latest }
+        : { oldest: 1, latest, gap };
     this.push(FrameType.Reply, 0, { id: subscribe.id, result });
     if (subscribe.params.after !== undefined && gap) {
       const list = await this.request("list", subscribe.id);
@@ -78,9 +119,9 @@ export class FakeSocket {
 
   async opened(session: string): Promise<number> {
     const open = await vi.waitUntil(() =>
-      this.bodies(FrameType.Open)
-        .reverse()
-        .find((frame) => frame.body.session === session),
+      this.bodies(FrameType.Open).findLast(
+        (frame) => frame.body.session === session
+      )
     );
     return open.channel;
   }

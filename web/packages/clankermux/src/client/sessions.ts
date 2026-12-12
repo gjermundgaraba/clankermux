@@ -18,7 +18,9 @@ import type {
   Waited,
 } from "../proto/index.ts";
 
-type WithoutSession<T> = T extends { session: string } ? Omit<T, "session"> : never;
+type WithoutSession<T> = T extends { session: string }
+  ? Omit<T, "session">
+  : never;
 
 /** `send`'s input: exactly one of `text`, `keys` and `data`. */
 export type SendInput = WithoutSession<SendParams>;
@@ -35,7 +37,7 @@ export abstract class SessionClient {
   protected abstract call<M extends Method>(
     method: M,
     params: Methods[M]["params"],
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal }
   ): Promise<Methods[M]["result"]>;
 
   /** The server's catalog, or one method of it. */
@@ -54,7 +56,9 @@ export abstract class SessionClient {
     const all: Session[] = [];
     for (let page = await this.list(); ; page = await this.list(page.next)) {
       all.push(...page.sessions);
-      if (page.next === undefined) return all;
+      if (page.next === undefined) {
+        return all;
+      }
     }
   }
 
@@ -87,45 +91,79 @@ export abstract class SessionClient {
   }
 
   /** Sets the size, the size policy, or both. */
-  async resize(session: string, size: WithoutSession<ResizeParams>): Promise<void> {
+  async resize(
+    session: string,
+    size: WithoutSession<ResizeParams>
+  ): Promise<void> {
     await this.call("resize", { session, ...size });
   }
 
   /** Text, keys or bytes to the session's program, with a wait armed
    * before they are written when `input.wait` is given; aborting
    * `options.signal` cancels that wait. */
-  send(session: string, input: SendInput, options: { signal?: AbortSignal } = {}): Promise<Sent> {
+  send(
+    session: string,
+    input: SendInput,
+    options: { signal?: AbortSignal } = {}
+  ): Promise<Sent> {
     return this.call("send", { session, ...input }, options);
   }
 
   /** Waits on the server until one of `until` holds, or the timeout,
    * which is a result. */
-  wait(session: string, until: Until, options: WaitOptions = {}): Promise<Waited> {
+  wait(
+    session: string,
+    until: Until,
+    options: WaitOptions = {}
+  ): Promise<Waited> {
     const { signal, after, timeout_ms } = options;
     return this.call(
       "wait",
-      { session, until, ...(after !== undefined && { after }), ...(timeout_ms !== undefined && { timeout_ms }) },
-      signal !== undefined ? { signal } : undefined,
+      {
+        session,
+        until,
+        ...(after !== undefined && { after }),
+        ...(timeout_ms !== undefined && { timeout_ms }),
+      },
+      signal === undefined ? undefined : { signal }
     );
   }
 
   /** The screen, or the scope and format asked for. */
-  read(session: string, options: WithoutSession<ReadParams> = {}): Promise<Read> {
+  read(
+    session: string,
+    options: WithoutSession<ReadParams> = {}
+  ): Promise<Read> {
     return this.call("read", { session, ...options });
   }
 
   /** The stream as text, from the offset `after`. */
-  tail(session: string, after: number, options: { max_bytes?: number } = {}): Promise<Tail> {
+  tail(
+    session: string,
+    after: number,
+    options: { max_bytes?: number } = {}
+  ): Promise<Tail> {
     return this.call("tail", { session, after, ...options });
   }
 
   /** Marks the session's `done` and `error` records seen: all, or those named. */
   ack(session: string, recordIds?: string[]): Promise<Acked> {
-    return this.call("ack", { session, ...(recordIds !== undefined && { record_ids: recordIds }) });
+    return this.call("ack", {
+      session,
+      ...(recordIds !== undefined && { record_ids: recordIds }),
+    });
   }
 
   /** Ends another attachment, by its `channel` in the session's `attachments`. */
-  async detach(session: string, channel: number, reason?: string): Promise<void> {
-    await this.call("detach", { session, channel, ...(reason !== undefined && { reason }) });
+  async detach(
+    session: string,
+    channel: number,
+    reason?: string
+  ): Promise<void> {
+    await this.call("detach", {
+      session,
+      channel,
+      ...(reason !== undefined && { reason }),
+    });
   }
 }

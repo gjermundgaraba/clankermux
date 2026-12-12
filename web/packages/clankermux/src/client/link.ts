@@ -1,9 +1,16 @@
-import { type FSM, type FSMSnapshot, setup, types } from "xstate/fsm";
+import { setup, types } from "xstate/fsm";
+import type { FSM, FSMSnapshot } from "xstate/fsm";
 
-import type { ClosedReason, ErrorCode, ErrorMessage, Exit, Session } from "../proto/index.ts";
-
+import type {
+  ClosedReason,
+  ErrorCode,
+  ErrorMessage,
+  Exit,
+  Session,
+} from "../proto/index.ts";
 import type { Attachment } from "./attachment.ts";
-import { ClientError, type Connection, type SocketClose } from "./connection.ts";
+import { ClientError } from "./connection.ts";
+import type { Connection, SocketClose } from "./connection.ts";
 
 export type { SocketClose } from "./connection.ts";
 
@@ -49,29 +56,60 @@ export type Link =
       retry: boolean;
     };
 
-const UNRETRYABLE_OPEN_ERRORS = new Set<ErrorMessage["code"]>(["no_such_session", "engine_mismatch", "invalid_request"]);
+const UNRETRYABLE_OPEN_ERRORS = new Set<ErrorMessage["code"]>([
+  "no_such_session",
+  "engine_mismatch",
+  "invalid_request",
+]);
 
 function linkEnd(code: ErrorCode): LinkEnd {
-  return code === "no_such_session" || code === "engine_mismatch" ? code : "error";
+  return code === "no_such_session" || code === "engine_mismatch"
+    ? code
+    : "error";
 }
 
 export function endedWith(err: unknown, retry: boolean): Link {
   const server = err instanceof ClientError ? err.server : undefined;
   return server
-    ? { state: "ended", reason: linkEnd(server.code), code: server.code, message: server.message, retry }
-    : { state: "ended", reason: "error", message: err instanceof Error ? err.message : String(err), retry };
+    ? {
+        state: "ended",
+        reason: linkEnd(server.code),
+        code: server.code,
+        message: server.message,
+        retry,
+      }
+    : {
+        state: "ended",
+        reason: "error",
+        message: err instanceof Error ? err.message : String(err),
+        retry,
+      };
 }
 
-export function closedLink(close: SocketClose | undefined, retry: boolean): Link {
+export function closedLink(
+  close: SocketClose | undefined,
+  retry: boolean
+): Link {
   return { state: "ended", reason: "closed", ...(close && { close }), retry };
 }
 
 export function engineMismatchLink(message: string): Link {
-  return { state: "ended", reason: "engine_mismatch", code: "engine_mismatch", message, retry: false };
+  return {
+    state: "ended",
+    reason: "engine_mismatch",
+    code: "engine_mismatch",
+    message,
+    retry: false,
+  };
 }
 
 function closedWith(reason: ClosedReason, message: string | undefined): Link {
-  return { state: "ended", reason, ...(message !== undefined && { message }), retry: reason === "stopping" };
+  return {
+    state: "ended",
+    reason,
+    ...(message !== undefined && { message }),
+    retry: reason === "stopping",
+  };
 }
 
 export interface Open {
@@ -101,7 +139,8 @@ const CLEARED = {
   ended: undefined,
 };
 
-type Only<T> = T & { [K in Exclude<keyof typeof CLEARED, keyof T>]?: undefined };
+type Only<T> = T &
+  Partial<Record<Exclude<keyof typeof CLEARED, keyof T>, undefined>>;
 
 interface Contexts {
   none: Only<{ gaveUp: Link | undefined; live: boolean }>;
@@ -109,17 +148,19 @@ interface Contexts {
   opening: Only<Line>;
   attached: Only<Line & { described: Session | undefined }>;
   exited: Only<Line & { exit: Exit | undefined }>;
-  closed: Only<Line & { reason: "stopping" | "closed"; message: string | undefined }>;
+  closed: Only<
+    Line & { reason: "stopping" | "closed"; message: string | undefined }
+  >;
   backoff: Only<{ session: string; ended: Link }>;
-  disposed: Only<{}>;
+  disposed: Only<object>;
 }
 
 interface Events {
   "hub.live": { open: Open };
-  "hub.down": {};
+  "hub.down": object;
   "page.attach": { session: string; open: Open | undefined };
   "page.detach": { live: boolean };
-  "page.unmount": {};
+  "page.unmount": object;
   "frame.screen": { session: Session | undefined };
   "frame.resumed": { session: Session | undefined };
   "frame.exited": { exit: Exit | undefined };
@@ -129,42 +170,119 @@ interface Events {
   "reopen.due": { open: Open | undefined };
 }
 
-export type MountSnapshot = { [K in keyof Contexts]: FSMSnapshot<Contexts[K], K> }[keyof Contexts];
-export type MountEvent = { [K in keyof Events]: { type: K } & Events[K] }[keyof Events];
+export type MountSnapshot = {
+  [K in keyof Contexts]: FSMSnapshot<Contexts[K], K>;
+}[keyof Contexts];
+export type MountEvent = {
+  [K in keyof Events]: { type: K } & Events[K];
+}[keyof Events];
 
-const none = (gaveUp: Link | undefined, live: boolean) => ({ ...CLEARED, gaveUp, live });
-const waiting = (session: string, attachment: Attachment | undefined) => ({ ...CLEARED, session, attachment });
-const line = ({ session, attachment, channel, conn }: Line) => ({ ...CLEARED, session, attachment, channel, conn });
-const opening = (session: string, attachment: Attachment, { conn, channel }: Open) =>
-  line({ session, attachment, channel, conn });
-const backoff = (session: string, ended: Link) => ({ ...CLEARED, session, ended });
+const none = (gaveUp: Link | undefined, live: boolean) => ({
+  ...CLEARED,
+  gaveUp,
+  live,
+});
+const waiting = (session: string, attachment: Attachment | undefined) => ({
+  ...CLEARED,
+  session,
+  attachment,
+});
+const line = ({ session, attachment, channel, conn }: Line) => ({
+  ...CLEARED,
+  session,
+  attachment,
+  channel,
+  conn,
+});
+const opening = (
+  session: string,
+  attachment: Attachment,
+  { conn, channel }: Open
+) => line({ session, attachment, channel, conn });
+const backoff = (session: string, ended: Link) => ({
+  ...CLEARED,
+  session,
+  ended,
+});
 
-const attach = ({ event: { session, open } }: { event: Events["page.attach"] }) =>
+const attach = ({
+  event: { session, open },
+}: {
+  event: Events["page.attach"];
+}) =>
   open
-    ? { target: "opening" as const, context: opening(session, open.fresh, open) }
+    ? {
+        target: "opening" as const,
+        context: opening(session, open.fresh, open),
+      }
     : { target: "waiting" as const, context: waiting(session, undefined) };
-const detach = ({ event }: { event: Events["page.detach"] }) => ({ target: "none" as const, context: none(undefined, event.live) });
+const detach = ({ event }: { event: Events["page.detach"] }) => ({
+  target: "none" as const,
+  context: none(undefined, event.live),
+});
 const unmount = { target: "disposed" as const, context: CLEARED };
-const lost = ({ context }: { context: Line }) => ({ target: "waiting" as const, context: waiting(context.session, context.attachment) });
-const screen = ({ context, event }: { context: Line; event: Events["frame.screen"] }) => ({
+const lost = ({ context }: { context: Line }) => ({
+  target: "waiting" as const,
+  context: waiting(context.session, context.attachment),
+});
+const screen = ({
+  context,
+  event,
+}: {
+  context: Line;
+  event: Events["frame.screen"];
+}) => ({
   target: "attached" as const,
   context: { ...line(context), described: event.session },
 });
-const closed = ({ context, event: { reason, message } }: { context: Line; event: Events["frame.closed"] }) =>
+const closed = ({
+  context,
+  event: { reason, message },
+}: {
+  context: Line;
+  event: Events["frame.closed"];
+}) =>
   reason === "removed" || reason === "detached"
-    ? { target: "none" as const, context: none(closedWith(reason, message), true) }
-    : { target: "closed" as const, context: { ...line(context), reason, message } };
-const refused = ({ context, event }: { context: Line; event: Events["frame.error"] }) => {
-  if (!event.endsAttachment) return undefined;
+    ? {
+        target: "none" as const,
+        context: none(closedWith(reason, message), true),
+      }
+    : {
+        target: "closed" as const,
+        context: { ...line(context), reason, message },
+      };
+const refused = ({
+  context,
+  event,
+}: {
+  context: Line;
+  event: Events["frame.error"];
+}) => {
+  if (!event.endsAttachment) {
+    return undefined;
+  }
   const { code, message } = event.error;
   const retry = !UNRETRYABLE_OPEN_ERRORS.has(code);
-  const ended: Link = { state: "ended", reason: linkEnd(code), code, message, retry };
+  const ended: Link = {
+    state: "ended",
+    reason: linkEnd(code),
+    code,
+    message,
+    retry,
+  };
   return retry
     ? { target: "backoff" as const, context: backoff(context.session, ended) }
     : { target: "none" as const, context: none(ended, true) };
 };
-const threw = ({ context, event }: { context: Line; event: Events["attachment.threw"] }) => {
-  const desync = event.error instanceof ClientError && event.error.kind === "desync";
+const threw = ({
+  context,
+  event,
+}: {
+  context: Line;
+  event: Events["attachment.threw"];
+}) => {
+  const desync =
+    event.error instanceof ClientError && event.error.kind === "desync";
   const ended = endedWith(event.error, desync);
   return desync
     ? { target: "backoff" as const, context: backoff(context.session, ended) }
@@ -186,7 +304,13 @@ const openTransitions = {
   "hub.down": lost,
 };
 
-export const mountMachine: FSM<{}, MountEvent, keyof Contexts, MountSnapshot, unknown> = setup({
+export const mountMachine: FSM<
+  object,
+  MountEvent,
+  keyof Contexts,
+  MountSnapshot,
+  unknown
+> = setup({
   schemas: {
     events: {
       "hub.live": types<Events["hub.live"]>(),
@@ -231,8 +355,10 @@ export const mountMachine: FSM<{}, MountEvent, keyof Contexts, MountSnapshot, un
           target: "opening",
           context: opening(
             context.session,
-            context.attachment?.engine === open.fresh.engine ? context.attachment : open.fresh,
-            open,
+            context.attachment?.engine === open.fresh.engine
+              ? context.attachment
+              : open.fresh,
+            open
           ),
         }),
         ...pageTransitions,
@@ -247,7 +373,10 @@ export const mountMachine: FSM<{}, MountEvent, keyof Contexts, MountSnapshot, un
     attached: {
       on: {
         ...openTransitions,
-        "frame.exited": ({ context, event: { exit } }) => ({ target: "exited", context: { ...line(context), exit } }),
+        "frame.exited": ({ context, event: { exit } }) => ({
+          target: "exited",
+          context: { ...line(context), exit },
+        }),
       },
     },
     exited: { on: openTransitions },
@@ -261,8 +390,14 @@ export const mountMachine: FSM<{}, MountEvent, keyof Contexts, MountSnapshot, un
       on: {
         "reopen.due": ({ context, event: { open } }) =>
           open
-            ? { target: "opening", context: opening(context.session, open.fresh, open) }
-            : { target: "waiting", context: waiting(context.session, undefined) },
+            ? {
+                target: "opening",
+                context: opening(context.session, open.fresh, open),
+              }
+            : {
+                target: "waiting",
+                context: waiting(context.session, undefined),
+              },
         "hub.live": ({ context, event: { open } }) => ({
           target: "opening",
           context: opening(context.session, open.fresh, open),
@@ -279,28 +414,45 @@ export function lineOf(snapshot: MountSnapshot): Line | undefined {
     case "opening":
     case "attached":
     case "exited":
-    case "closed":
+    case "closed": {
       return snapshot.context;
-    default:
+    }
+    default: {
       return undefined;
+    }
   }
 }
 
 export function linkOf(snapshot: MountSnapshot): Link | undefined {
   switch (snapshot.value) {
-    case "none":
-      return snapshot.context.gaveUp ?? (snapshot.context.live ? { state: "connected", session: undefined } : undefined);
-    case "attached":
+    case "none": {
+      return (
+        snapshot.context.gaveUp ??
+        (snapshot.context.live
+          ? { state: "connected", session: undefined }
+          : undefined)
+      );
+    }
+    case "attached": {
       return { state: "connected", session: snapshot.context.described };
+    }
     case "exited": {
       const { exit } = snapshot.context;
-      return { state: "ended", reason: "exited", ...(exit && { exit }), retry: false };
+      return {
+        state: "ended",
+        reason: "exited",
+        ...(exit && { exit }),
+        retry: false,
+      };
     }
-    case "closed":
+    case "closed": {
       return closedWith(snapshot.context.reason, snapshot.context.message);
-    case "backoff":
+    }
+    case "backoff": {
       return snapshot.context.ended;
-    default:
+    }
+    default: {
       return undefined;
+    }
   }
 }

@@ -1,16 +1,23 @@
 import { EventEmitter } from "node:events";
-import { expect, test, vi } from "vitest";
 
-import {
+import type {
   ClientError,
-  Connection,
   ControlClient,
-  type Event,
-  type Transport,
+  Event,
+  Transport,
+} from "@gjermundgaraba/clankermux/control";
+import {
+  Connection,
   UnixSocketTransport,
   connectControl,
 } from "@gjermundgaraba/clankermux/control";
-import { type Frame, FrameType, encodeFrame, parseFrame } from "@gjermundgaraba/clankermux/proto";
+import {
+  FrameType,
+  encodeFrame,
+  parseFrame,
+} from "@gjermundgaraba/clankermux/proto";
+import type { Frame } from "@gjermundgaraba/clankermux/proto";
+import { expect, test, vi } from "vitest";
 
 import { session, welcome } from "../client/bodies.ts";
 
@@ -27,21 +34,39 @@ class FakeTransport implements Transport {
 
   close(): void {
     this.closed = true;
-    if (this.closeSynchronously) this.onClose?.();
+    if (this.closeSynchronously) {
+      this.onClose?.();
+    }
   }
 
   push(type: FrameType, channel: number, body: unknown): void {
-    this.onMessage?.(encodeFrame(type, channel, new TextEncoder().encode(JSON.stringify(body))));
+    this.onMessage?.(
+      encodeFrame(type, channel, new TextEncoder().encode(JSON.stringify(body)))
+    );
   }
 
   json(frame: Frame): Record<string, unknown> {
-    return JSON.parse(new TextDecoder().decode(frame.payload)) as Record<string, unknown>;
+    return JSON.parse(new TextDecoder().decode(frame.payload)) as Record<
+      string,
+      unknown
+    >;
   }
 
-  requests(): { id: number; method: string; params: Record<string, unknown> }[] {
+  requests(): {
+    id: number;
+    method: string;
+    params: Record<string, unknown>;
+  }[] {
     return this.sent
       .filter((f) => f.header.type === FrameType.Request)
-      .map((f) => this.json(f) as { id: number; method: string; params: Record<string, unknown> });
+      .map(
+        (f) =>
+          this.json(f) as {
+            id: number;
+            method: string;
+            params: Record<string, unknown>;
+          }
+      );
   }
 }
 
@@ -55,13 +80,17 @@ class FakeByteSocket extends EventEmitter {
   }
 
   destroy(): void {
-    if (this.destroyed) return;
+    if (this.destroyed) {
+      return;
+    }
     this.destroyed = true;
     this.emit("close");
   }
 }
 
-async function open(options?: { client?: { name: string; version: string } }): Promise<[FakeTransport, ControlClient]> {
+async function open(options?: {
+  client?: { name: string; version: string };
+}): Promise<[FakeTransport, ControlClient]> {
   const fake = new FakeTransport();
   const connecting = connectControl(fake, options);
   expect(fake.sent).toHaveLength(1);
@@ -82,8 +111,13 @@ test("connectControl sends HELLO without engine and exposes welcome", async () =
   expect(client.welcome.incarnation).toBe("inc-1");
   expect(client.connection).toBeInstanceOf(Connection);
 
-  const [customFake] = await open({ client: { name: "bot", version: "1.2.3" } });
-  expect(customFake.json(customFake.sent[0]!).client).toEqual({ name: "bot", version: "1.2.3" });
+  const [customFake] = await open({
+    client: { name: "bot", version: "1.2.3" },
+  });
+  expect(customFake.json(customFake.sent[0]!).client).toEqual({
+    name: "bot",
+    version: "1.2.3",
+  });
   expect("engine" in customFake.json(customFake.sent[0]!)).toBe(false);
 });
 
@@ -96,20 +130,38 @@ test("control methods send the protocol requests and decode results", async () =
   };
 
   const describeAll = client.describe();
-  expect(answer({ protocol: 2, version: "0", methods: [], events: [], frames: [], errors: [], $defs: {} })).toMatchObject({
+  expect(
+    answer({
+      protocol: 2,
+      version: "0",
+      methods: [],
+      events: [],
+      frames: [],
+      errors: [],
+      $defs: {},
+    })
+  ).toMatchObject({
     method: "describe",
     params: {},
   });
   await expect(describeAll).resolves.toMatchObject({ protocol: 2 });
 
   const describeOne = client.describe("wait");
-  expect(answer({ protocol: 2, version: "0", method: { name: "wait" }, $defs: {} })).toMatchObject({
+  expect(
+    answer({ protocol: 2, version: "0", method: { name: "wait" }, $defs: {} })
+  ).toMatchObject({
     method: "describe",
     params: { method: "wait" },
   });
-  await expect(describeOne).resolves.toMatchObject({ method: { name: "wait" } });
+  await expect(describeOne).resolves.toMatchObject({
+    method: { name: "wait" },
+  });
 
-  const created = client.create({ argv: ["/bin/sh"], label: "work", on_exit: "keep" });
+  const created = client.create({
+    argv: ["/bin/sh"],
+    label: "work",
+    on_exit: "keep",
+  });
   expect(answer(session("s1", { label: "work" }))).toMatchObject({
     method: "create",
     params: { argv: ["/bin/sh"], label: "work", on_exit: "keep" },
@@ -117,14 +169,21 @@ test("control methods send the protocol requests and decode results", async () =
   await expect(created).resolves.toMatchObject({ id: "s1", label: "work" });
 
   const paged = client.sessions();
-  await vi.waitFor(() => expect(fake.requests().at(-1)?.method).toBe("list"));
+  await vi.waitFor(() => {
+    expect(fake.requests().at(-1)?.method).toBe("list");
+  });
   expect(answer({ sessions: [session("s1")], next: "s1" }).params).toEqual({});
-  await vi.waitFor(() => expect(fake.requests().at(-1)?.params).toEqual({ after: "s1" }));
+  await vi.waitFor(() => {
+    expect(fake.requests().at(-1)?.params).toEqual({ after: "s1" });
+  });
   answer({ sessions: [session("s2")] });
   await expect(paged).resolves.toEqual([session("s1"), session("s2")]);
 
   const inspected = client.inspect("s1");
-  expect(answer(session("s1"))).toMatchObject({ method: "inspect", params: { session: "s1" } });
+  expect(answer(session("s1"))).toMatchObject({
+    method: "inspect",
+    params: { session: "s1" },
+  });
   await expect(inspected).resolves.toEqual(session("s1"));
 
   const labeled = client.label("s1", "renamed");
@@ -142,14 +201,18 @@ test("control methods send the protocol requests and decode results", async () =
   await expect(resized).resolves.toBeUndefined();
 
   const read = client.read("s1", { scope: "history", format: "vt" });
-  expect(answer({ text: "hi", cols: 10, rows: 3, offset: 2, status: "running" })).toMatchObject({
+  expect(
+    answer({ text: "hi", cols: 10, rows: 3, offset: 2, status: "running" })
+  ).toMatchObject({
     method: "read",
     params: { session: "s1", scope: "history", format: "vt" },
   });
   await expect(read).resolves.toMatchObject({ text: "hi" });
 
   const tailed = client.tail("s1", 4, { max_bytes: 64 });
-  expect(answer({ text: "ok", start_offset: 4, next_offset: 6, complete: true })).toMatchObject({
+  expect(
+    answer({ text: "ok", start_offset: 4, next_offset: 6, complete: true })
+  ).toMatchObject({
     method: "tail",
     params: { session: "s1", after: 4, max_bytes: 64 },
   });
@@ -170,15 +233,24 @@ test("control methods send the protocol requests and decode results", async () =
   await expect(detached).resolves.toBeUndefined();
 
   const signalled = client.signal("s1", "TERM");
-  expect(answer({})).toMatchObject({ method: "signal", params: { session: "s1", signal: "TERM" } });
+  expect(answer({})).toMatchObject({
+    method: "signal",
+    params: { session: "s1", signal: "TERM" },
+  });
   await expect(signalled).resolves.toBeUndefined();
 
   const ended = client.end("s1");
-  expect(answer({})).toMatchObject({ method: "end", params: { session: "s1" } });
+  expect(answer({})).toMatchObject({
+    method: "end",
+    params: { session: "s1" },
+  });
   await expect(ended).resolves.toBeUndefined();
 
   const removed = client.remove("s1");
-  expect(answer({})).toMatchObject({ method: "remove", params: { session: "s1" } });
+  expect(answer({})).toMatchObject({
+    method: "remove",
+    params: { session: "s1" },
+  });
   await expect(removed).resolves.toBeUndefined();
 
   const sub = client.subscribe({ after: 3, incarnation: "inc-1" });
@@ -193,33 +265,85 @@ test("AbortSignal cancels pending wait and send requests and cleans up listeners
   const [fake, client] = await open();
 
   const inFlight = new AbortController();
-  const waiting = client.wait("s1", { exited: true }, { after: { offset: 1, marker: 0 }, timeout_ms: 5000, signal: inFlight.signal });
+  const waiting = client.wait(
+    "s1",
+    { exited: true },
+    {
+      after: { offset: 1, marker: 0 },
+      timeout_ms: 5000,
+      signal: inFlight.signal,
+    }
+  );
   const waitReq = fake.requests().at(-1)!;
   expect(waitReq).toMatchObject({
     method: "wait",
-    params: { session: "s1", until: { exited: true }, after: { offset: 1, marker: 0 }, timeout_ms: 5000 },
+    params: {
+      session: "s1",
+      until: { exited: true },
+      after: { offset: 1, marker: 0 },
+      timeout_ms: 5000,
+    },
   });
   inFlight.abort();
   const cancelReq = fake.requests().at(-1)!;
-  expect(cancelReq).toEqual({ id: waitReq.id + 1, method: "cancel", params: { id: waitReq.id } });
-  fake.push(FrameType.Error, 0, { id: waitReq.id, code: "cancelled", message: "cancelled" });
-  fake.push(FrameType.Reply, 0, { id: cancelReq.id, result: { cancelled: true } });
-  await expect(waiting).rejects.toMatchObject({ kind: "server", code: "cancelled" });
+  expect(cancelReq).toEqual({
+    id: waitReq.id + 1,
+    method: "cancel",
+    params: { id: waitReq.id },
+  });
+  fake.push(FrameType.Error, 0, {
+    id: waitReq.id,
+    code: "cancelled",
+    message: "cancelled",
+  });
+  fake.push(FrameType.Reply, 0, {
+    id: cancelReq.id,
+    result: { cancelled: true },
+  });
+  await expect(waiting).rejects.toMatchObject({
+    kind: "server",
+    code: "cancelled",
+  });
 
   const already = new AbortController();
   already.abort();
-  const sending = client.send("s1", { text: "hi", wait: { until: { exited: true } } }, { signal: already.signal });
+  const sending = client.send(
+    "s1",
+    { text: "hi", wait: { until: { exited: true } } },
+    { signal: already.signal }
+  );
   const [sendReq, sendCancel] = fake.requests().slice(-2);
   expect(sendReq!.method).toBe("send");
-  expect(sendCancel).toEqual({ id: sendReq!.id + 1, method: "cancel", params: { id: sendReq!.id } });
-  fake.push(FrameType.Error, 0, { id: sendReq!.id, code: "cancelled", message: "cancelled" });
-  fake.push(FrameType.Reply, 0, { id: sendCancel!.id, result: { cancelled: true } });
-  await expect(sending).rejects.toMatchObject({ kind: "server", code: "cancelled" });
+  expect(sendCancel).toEqual({
+    id: sendReq!.id + 1,
+    method: "cancel",
+    params: { id: sendReq!.id },
+  });
+  fake.push(FrameType.Error, 0, {
+    id: sendReq!.id,
+    code: "cancelled",
+    message: "cancelled",
+  });
+  fake.push(FrameType.Reply, 0, {
+    id: sendCancel!.id,
+    result: { cancelled: true },
+  });
+  await expect(sending).rejects.toMatchObject({
+    kind: "server",
+    code: "cancelled",
+  });
 
   const unused = new AbortController();
-  const settled = client.wait("s1", { exited: true }, { signal: unused.signal });
+  const settled = client.wait(
+    "s1",
+    { exited: true },
+    { signal: unused.signal }
+  );
   const settledReq = fake.requests().at(-1)!;
-  fake.push(FrameType.Reply, 0, { id: settledReq.id, result: { reason: "exited", at: { offset: 0, marker: 0 } } });
+  fake.push(FrameType.Reply, 0, {
+    id: settledReq.id,
+    result: { reason: "exited", at: { offset: 0, marker: 0 } },
+  });
   await expect(settled).resolves.toMatchObject({ reason: "exited" });
   const beforeAbort = fake.requests().length;
   unused.abort();
@@ -232,8 +356,12 @@ test("onEvent and onEnd dispatch to multiple listeners, unsubscribe, and close r
 
   const first: Event[] = [];
   const second: Event[] = [];
-  const stopFirst = client.onEvent((e) => first.push(e));
-  client.onEvent((e) => second.push(e));
+  const stopFirst = client.onEvent((e) => {
+    first.push(e);
+  });
+  client.onEvent((e) => {
+    second.push(e);
+  });
 
   const e1: Event = { seq: 1, event: "bell", id: "s1" };
   const e2: Event = { seq: 2, event: "session_removed", id: "s1" };
@@ -244,7 +372,9 @@ test("onEvent and onEnd dispatch to multiple listeners, unsubscribe, and close r
   expect(second).toEqual([e1, e2]);
 
   const ended: ClientError[] = [];
-  client.onEnd((err) => ended.push(err));
+  client.onEnd((err) => {
+    ended.push(err);
+  });
   const pending = client.list();
   client.close();
   expect(fake.closed).toBe(true);
@@ -254,7 +384,9 @@ test("onEvent and onEnd dispatch to multiple listeners, unsubscribe, and close r
   expect(ended[0]!.kind).toBe("closed");
 
   const late: ClientError[] = [];
-  client.onEnd((err) => late.push(err));
+  client.onEnd((err) => {
+    late.push(err);
+  });
   expect(late).toEqual(ended);
 
   fake.onClose?.();
@@ -265,8 +397,16 @@ test("UnixSocketTransport frames fragmented chunks, buffers early frames, and ha
   const socket = new FakeByteSocket();
   const transport = new UnixSocketTransport(socket, 1024);
 
-  const f1 = encodeFrame(FrameType.Welcome, 0, new TextEncoder().encode('{"ok":1}'));
-  const f2 = encodeFrame(FrameType.Event, 0, new TextEncoder().encode('{"ok":2}'));
+  const f1 = encodeFrame(
+    FrameType.Welcome,
+    0,
+    new TextEncoder().encode('{"ok":1}')
+  );
+  const f2 = encodeFrame(
+    FrameType.Event,
+    0,
+    new TextEncoder().encode('{"ok":2}')
+  );
   const combined = new Uint8Array(f1.length + f2.length);
   combined.set(f1, 0);
   combined.set(f2, f1.length);
@@ -276,7 +416,9 @@ test("UnixSocketTransport frames fragmented chunks, buffers early frames, and ha
   socket.emit("data", combined.subarray(f1.length + 3));
 
   const received: Uint8Array[] = [];
-  transport.onMessage = (bytes) => received.push(bytes);
+  transport.onMessage = (bytes) => {
+    received.push(bytes);
+  };
   expect(received).toEqual([f1, f2]);
 
   const bad = new Uint8Array(10);
@@ -289,6 +431,8 @@ test("UnixSocketTransport frames fragmented chunks, buffers early frames, and ha
   transport.onClose = () => {
     closedNotified = true;
   };
-  await new Promise<void>((resolve) => queueMicrotask(resolve));
+  await new Promise<void>((resolve) => {
+    queueMicrotask(resolve);
+  });
   expect(closedNotified).toBe(true);
 });

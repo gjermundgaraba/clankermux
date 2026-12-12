@@ -1,8 +1,17 @@
-import type { Engine, Terminal } from "./index.ts";
+import type { Engine, Terminal } from "./terminal.ts";
 
 export type MouseTracking = "none" | "click" | "drag" | "any";
 export type MouseAction = "press" | "release" | "motion";
-export type MouseButton = "left" | "middle" | "right" | "four" | "five" | "six" | "seven" | "eight" | "nine";
+export type MouseButton =
+  | "left"
+  | "middle"
+  | "right"
+  | "four"
+  | "five"
+  | "six"
+  | "seven"
+  | "eight"
+  | "nine";
 
 export interface MouseInput {
   action: MouseAction;
@@ -20,7 +29,7 @@ export interface MouseCellSize {
   height: number;
 }
 
-const MODS = { SHIFT: 1 << 0, CTRL: 1 << 1, ALT: 1 << 2 };
+const MODS = { SHIFT: 1, CTRL: 1 << 1, ALT: 1 << 2 };
 
 export class MouseEncoder {
   private readonly encoder: number;
@@ -28,9 +37,16 @@ export class MouseEncoder {
   private readonly event: number;
   private readonly actions: Record<MouseAction, number>;
   private readonly buttons: Record<MouseButton, number>;
-  private readonly options: { size: number; anyButtonPressed: number; trackLastCell: number };
+  private readonly options: {
+    size: number;
+    anyButtonPressed: number;
+    trackLastCell: number;
+  };
 
-  constructor(readonly engine: Engine) {
+  readonly engine: Engine;
+  constructor(engine: Engine) {
+    this.engine = engine;
+
     this.encoder = engine.construct("ghostty_mouse_encoder_new");
     this.probe = engine.construct("ghostty_mouse_encoder_new");
     this.event = engine.construct("ghostty_mouse_event_new");
@@ -52,20 +68,43 @@ export class MouseEncoder {
     };
     this.options = {
       size: engine.enumValue("GhosttyMouseEncoderOption", "SIZE"),
-      anyButtonPressed: engine.enumValue("GhosttyMouseEncoderOption", "ANY_BUTTON_PRESSED"),
-      trackLastCell: engine.enumValue("GhosttyMouseEncoderOption", "TRACK_LAST_CELL"),
+      anyButtonPressed: engine.enumValue(
+        "GhosttyMouseEncoderOption",
+        "ANY_BUTTON_PRESSED"
+      ),
+      trackLastCell: engine.enumValue(
+        "GhosttyMouseEncoderOption",
+        "TRACK_LAST_CELL"
+      ),
     };
-    engine.withBytes(new Uint8Array([1]), (ptr) =>
-      engine.check("ghostty_mouse_encoder_set", this.encoder, this.options.trackLastCell, ptr),
-    );
+    engine.withBytes(new Uint8Array([1]), (ptr) => {
+      engine.check(
+        "ghostty_mouse_encoder_set",
+        this.encoder,
+        this.options.trackLastCell,
+        ptr
+      );
+    });
   }
 
   tracking(term: Terminal): MouseTracking {
-    if (!term.mouseTracking) return "none";
-    this.engine.check("ghostty_mouse_encoder_set_from_terminal", this.probe, term.handle);
-    if (!this.wouldEncode("press", "left")) return "none";
-    if (this.wouldEncode("motion", undefined)) return "any";
-    if (this.wouldEncode("motion", "left")) return "drag";
+    if (!term.mouseTracking) {
+      return "none";
+    }
+    this.engine.check(
+      "ghostty_mouse_encoder_set_from_terminal",
+      this.probe,
+      term.handle
+    );
+    if (!this.wouldEncode("press", "left")) {
+      return "none";
+    }
+    if (this.wouldEncode("motion", undefined)) {
+      return "any";
+    }
+    if (this.wouldEncode("motion", "left")) {
+      return "drag";
+    }
     return "click";
   }
 
@@ -73,26 +112,51 @@ export class MouseEncoder {
     const e = this.engine;
     const cellWidth = Math.max(1, Math.round(cell.width));
     const cellHeight = Math.max(1, Math.round(cell.height));
-    e.check("ghostty_mouse_encoder_set_from_terminal", this.encoder, term.handle);
+    e.check(
+      "ghostty_mouse_encoder_set_from_terminal",
+      this.encoder,
+      term.handle
+    );
     const size = e.pack("GhosttyMouseEncoderSize", {
       screen_width: term.cols * cellWidth,
       screen_height: term.rows * cellHeight,
       cell_width: cellWidth,
       cell_height: cellHeight,
     });
-    e.withBytes(size, (ptr) => e.check("ghostty_mouse_encoder_set", this.encoder, this.options.size, ptr));
-    e.withBytes(new Uint8Array([input.anyButtonPressed ? 1 : 0]), (ptr) =>
-      e.check("ghostty_mouse_encoder_set", this.encoder, this.options.anyButtonPressed, ptr),
-    );
+    e.withBytes(size, (ptr) => {
+      e.check(
+        "ghostty_mouse_encoder_set",
+        this.encoder,
+        this.options.size,
+        ptr
+      );
+    });
+    e.withBytes(new Uint8Array([input.anyButtonPressed ? 1 : 0]), (ptr) => {
+      e.check(
+        "ghostty_mouse_encoder_set",
+        this.encoder,
+        this.options.anyButtonPressed,
+        ptr
+      );
+    });
     this.fillEvent(
       input.action,
       input.button,
-      (input.shift ? MODS.SHIFT : 0) | (input.ctrl ? MODS.CTRL : 0) | (input.alt ? MODS.ALT : 0),
+      (input.shift ? MODS.SHIFT : 0) |
+        (input.ctrl ? MODS.CTRL : 0) |
+        (input.alt ? MODS.ALT : 0),
       input.x * cellWidth,
-      input.y * cellHeight,
+      input.y * cellHeight
     );
     return e.growing("ghostty_mouse_encoder_encode", 32, (buf, cap, len) =>
-      e.call("ghostty_mouse_encoder_encode", this.encoder, this.event, buf, cap, len),
+      e.call(
+        "ghostty_mouse_encoder_encode",
+        this.encoder,
+        this.event,
+        buf,
+        cap,
+        len
+      )
     );
   }
 
@@ -106,22 +170,47 @@ export class MouseEncoder {
     this.engine.call("ghostty_mouse_encoder_free", this.encoder);
   }
 
-  private fillEvent(action: MouseAction, button: MouseButton | undefined, mods: number, x: number, y: number): void {
+  private fillEvent(
+    action: MouseAction,
+    button: MouseButton | undefined,
+    mods: number,
+    x: number,
+    y: number
+  ): void {
     const e = this.engine;
     e.check("ghostty_mouse_event_set_action", this.event, this.actions[action]);
-    if (button === undefined) e.check("ghostty_mouse_event_clear_button", this.event);
-    else e.check("ghostty_mouse_event_set_button", this.event, this.buttons[button]);
+    if (button === undefined) {
+      e.check("ghostty_mouse_event_clear_button", this.event);
+    } else {
+      e.check(
+        "ghostty_mouse_event_set_button",
+        this.event,
+        this.buttons[button]
+      );
+    }
     e.check("ghostty_mouse_event_set_mods", this.event, mods);
     const position = e.pack("GhosttyMousePosition", { x, y });
     // The position is passed by value, which the wasm ABI passes by address.
-    e.withBytes(position, (ptr) => e.check("ghostty_mouse_event_set_position", this.event, ptr));
+    e.withBytes(position, (ptr) => {
+      e.check("ghostty_mouse_event_set_position", this.event, ptr);
+    });
   }
 
-  private wouldEncode(action: MouseAction, button: MouseButton | undefined): boolean {
+  private wouldEncode(
+    action: MouseAction,
+    button: MouseButton | undefined
+  ): boolean {
     const e = this.engine;
     this.fillEvent(action, button, 0, 0, 0);
     return e.scratch(4, (len) => {
-      const code = e.call("ghostty_mouse_encoder_encode", this.probe, this.event, 0, 0, len);
+      const code = e.call(
+        "ghostty_mouse_encoder_encode",
+        this.probe,
+        this.event,
+        0,
+        0,
+        len
+      );
       return code === e.result.OUT_OF_SPACE && e.view.getUint32(len, true) > 0;
     });
   }

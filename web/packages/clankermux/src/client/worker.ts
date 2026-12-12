@@ -1,40 +1,38 @@
 import {
-  type CellPoint,
   ENGINE,
   Engine,
-  type PackedFrame,
   KeyEncoder,
-  type KeyInput,
-  type MouseButton,
   MouseEncoder,
-  type MouseInput,
-  type MouseTracking,
   RenderState,
   SelectionGesture,
-  type Terminal,
 } from "../engine/index.ts";
-import {
-  type ErrorMessage,
-  type Event,
-  type Exit,
-  FrameType,
-  type Page,
-  type Peer,
-  type Profile,
-  type Session,
-  type Size,
-  type Subscribed,
-  type Welcome,
+import type {
+  CellPoint,
+  PackedFrame,
+  KeyInput,
+  MouseButton,
+  MouseInput,
+  MouseTracking,
+  Terminal,
+} from "../engine/index.ts";
+import { FrameType } from "../proto/index.ts";
+import type {
+  ErrorMessage,
+  Event,
+  Exit,
+  Page,
+  Peer,
+  Profile,
+  Session,
+  Size,
+  Subscribed,
+  Welcome,
 } from "../proto/index.ts";
-
-import { type Action, Attachment } from "./attachment.ts";
-import { ClientError, Connection, type ErrorKind, type SocketClose, type Transport, hello } from "./connection.ts";
+import { Attachment } from "./attachment.ts";
+import type { Action } from "./attachment.ts";
+import { ClientError, Connection, hello } from "./connection.ts";
+import type { ErrorKind, SocketClose, Transport } from "./connection.ts";
 import {
-  type Line,
-  type Link,
-  type MountEvent,
-  type MountSnapshot,
-  type Open,
   closedLink,
   endedWith,
   engineMismatchLink,
@@ -42,6 +40,7 @@ import {
   linkOf,
   mountMachine,
 } from "./link.ts";
+import type { Line, Link, MountEvent, MountSnapshot, Open } from "./link.ts";
 import { Osc52Scanner } from "./osc52.ts";
 
 export type { Link, LinkEnd, SocketClose } from "./link.ts";
@@ -105,8 +104,21 @@ export type ToWorker =
   /** The mouse on the canvas, `at` in cells of the viewport, fractions
    * included; `time` in ms, for double and triple clicks. A release has
    * the page's number for its copy, which the answer carries. */
-  | { type: "select"; mount: number; action: "press" | "drag"; at: CellPoint; time: number }
-  | { type: "select"; mount: number; action: "release"; at: CellPoint; time: number; copy: number }
+  | {
+      type: "select";
+      mount: number;
+      action: "press" | "drag";
+      at: CellPoint;
+      time: number;
+    }
+  | {
+      type: "select";
+      mount: number;
+      action: "release";
+      at: CellPoint;
+      time: number;
+      copy: number;
+    }
   /** A pointer event forwarded to the session while mouse tracking is on. */
   | { type: "mouse"; mount: number; input: MouseInput }
   /** Text as typed, which no key sent: a composition's, the emoji picker's. */
@@ -130,7 +142,13 @@ export type ToWorker =
    * looking at, reports them to the session: under the `latest` policy
    * the server applies the latest report, so the session takes the size
    * of the page in use. */
-  | { type: "viewport"; mount: number; size: Size; profile: Profile; active: boolean }
+  | {
+      type: "viewport";
+      mount: number;
+      size: Size;
+      profile: Profile;
+      active: boolean;
+    }
   /** The terminal has the keyboard, and its window the focus, or not. */
   | { type: "focus"; mount: number; focused: boolean }
   /** Visibility is independent of focus: visible, unfocused pages still paint. */
@@ -169,7 +187,12 @@ export type ToPage =
   /** The selection's text, or undefined once there is none; with `copy`,
    * the answer to the release of that number, so the text (if any) goes
    * to the clipboard. Every release is answered. */
-  | { type: "selection"; mount: number; text: string | undefined; copy?: number }
+  | {
+      type: "selection";
+      mount: number;
+      text: string | undefined;
+      copy?: number;
+    }
   /** The session's active mouse tracking mode, sent whenever it changes. */
   | { type: "mouse"; mount: number; tracking: MouseTracking };
 
@@ -209,30 +232,44 @@ class Backoff {
 }
 
 function closeOf(event: CloseEvent | undefined): SocketClose | undefined {
-  return typeof event?.code === "number" ? { code: event.code, reason: event.reason ?? "" } : undefined;
+  return typeof event?.code === "number"
+    ? { code: event.code, reason: event.reason ?? "" }
+    : undefined;
 }
 
 function isRetryableClose(close: SocketClose | undefined): boolean {
-  return close === undefined || close.code < APPLICATION_CLOSE_MIN || close.code > APPLICATION_CLOSE_MAX;
+  return (
+    close === undefined ||
+    close.code < APPLICATION_CLOSE_MIN ||
+    close.code > APPLICATION_CLOSE_MAX
+  );
 }
 
 function describeClose(close: SocketClose | undefined): string {
-  if (!close) return "closed";
-  return close.reason ? `closed (${close.code}): ${close.reason}` : `closed (${close.code})`;
+  if (!close) {
+    return "closed";
+  }
+  return close.reason
+    ? `closed (${close.code}): ${close.reason}`
+    : `closed (${close.code})`;
 }
 
 class SocketTransport implements Transport {
   onMessage: ((bytes: Uint8Array) => void) | undefined;
   onClose: ((close?: SocketClose) => void) | undefined;
 
-  private constructor(private readonly socket: WebSocket) {
-    socket.onmessage = (e: MessageEvent<ArrayBuffer>) => this.onMessage?.(new Uint8Array(e.data));
+  private readonly socket: WebSocket;
+  private constructor(socket: WebSocket) {
+    this.socket = socket;
+
+    socket.onmessage = (e: MessageEvent<ArrayBuffer>) =>
+      this.onMessage?.(new Uint8Array(e.data));
     socket.onclose = (e: CloseEvent) => this.onClose?.(closeOf(e));
   }
 
   static connect(url: string, signal?: AbortSignal): Promise<SocketTransport> {
     return new Promise((resolve, reject) => {
-      if (signal?.aborted) {
+      if (signal?.aborted === true) {
         reject(ClientError.closed("aborted"));
         return;
       }
@@ -267,7 +304,10 @@ class SocketTransport implements Transport {
 }
 
 function refusedByServer(err: unknown): boolean {
-  return err instanceof ClientError && (err.kind === "server" || err.kind === "protocol");
+  return (
+    err instanceof ClientError &&
+    (err.kind === "server" || err.kind === "protocol")
+  );
 }
 
 function endedTheConnection(err: unknown): boolean {
@@ -275,7 +315,8 @@ function endedTheConnection(err: unknown): boolean {
 }
 
 function pasteChunkSize(limits: Welcome["limits"]): number {
-  const bytesFittingAsBase64 = Math.floor((limits.control_body - SEND_REQUEST_OVERHEAD_BYTES) / 4) * 3;
+  const bytesFittingAsBase64 =
+    Math.floor((limits.control_body - SEND_REQUEST_OVERHEAD_BYTES) / 4) * 3;
   return Math.max(1, Math.min(bytesFittingAsBase64, limits.input_queue));
 }
 
@@ -286,7 +327,10 @@ class InputQueue {
     this.tail = Promise.resolve();
   }
 
-  enqueueUnlessDetached(attached: () => boolean, send: () => Promise<void>): void {
+  enqueueUnlessDetached(
+    attached: () => boolean,
+    send: () => Promise<void>
+  ): void {
     this.tail = this.tail.then(() => (attached() ? send() : undefined));
   }
 }
@@ -299,7 +343,10 @@ function failureOf(err: unknown): Failure {
         ...(err.server && { server: err.server }),
         ...(err.close && { close: err.close }),
       }
-    : { kind: "protocol", message: err instanceof Error ? err.message : String(err) };
+    : {
+        kind: "protocol",
+        message: err instanceof Error ? err.message : String(err),
+      };
 }
 
 class EngineMismatchError extends Error {}
@@ -307,7 +354,10 @@ class EngineMismatchError extends Error {}
 type UrlReply = Extract<ToWorker, { type: "url" | "wasm" }>;
 
 class Hub {
-  constructor(readonly post: WorkerPort["postMessage"]) {}
+  readonly post: WorkerPort["postMessage"];
+  constructor(post: WorkerPort["postMessage"]) {
+    this.post = post;
+  }
 
   engine: Engine | undefined;
   private initialized = false;
@@ -323,27 +373,41 @@ class Hub {
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private connectAbort: AbortController | undefined;
   private pageRequestId = 0;
-  private readonly engines = new Map<string, { engine: Engine; keys: KeyEncoder }>();
+  private readonly engines = new Map<
+    string,
+    { engine: Engine; keys: KeyEncoder }
+  >();
   private readonly pendingUrls = new Map<number, (reply: UrlReply) => void>();
-  private readonly pendingReconnects = new Map<number, (retry: boolean) => void>();
+  private readonly pendingReconnects = new Map<
+    number,
+    (retry: boolean) => void
+  >();
   private readonly backoff = new Backoff();
   private channel = 0;
   readonly mounts = new Map<number, Mount>();
   private readonly sessions = new Map<string, Session>();
   private paging = false;
   private eventCursor: { incarnation: string; seq: number } | undefined;
-  private readonly requests = new Map<number, { conn: Connection; wire: number }>();
+  private readonly requests = new Map<
+    number,
+    { conn: Connection; wire: number }
+  >();
 
   async init(message: Extract<ToWorker, { type: "init" }>): Promise<void> {
     this.staticUrl = message.url;
     this.dynamicWasm = message.wasm === undefined;
     this.customReconnect = message.shouldReconnect ?? false;
-    if (message.client) this.client = message.client;
+    if (message.client) {
+      this.client = message.client;
+    }
     if (message.wasm !== undefined) {
       try {
         this.activateEngine(await this.loadWasm(message.wasm));
-      } catch (err) {
-        this.post({ type: "failed", message: `cannot load the engine: ${err}` });
+      } catch (error) {
+        this.post({
+          type: "failed",
+          message: `cannot load the engine: ${String(error)}`,
+        });
         return;
       }
     }
@@ -354,7 +418,9 @@ class Hub {
 
   keysFor(engine: Engine): KeyEncoder {
     const existing = this.engines.get(engine.id);
-    if (existing && existing.engine === engine) return existing.keys;
+    if (existing && existing.engine === engine) {
+      return existing.keys;
+    }
     const keys = new KeyEncoder(engine);
     this.engines.set(engine.id, { engine, keys });
     return keys;
@@ -371,20 +437,29 @@ class Hub {
 
   answerReconnect(id: number, retry: boolean): void {
     const waiter = this.pendingReconnects.get(id);
-    if (!waiter) return;
+    if (!waiter) {
+      return;
+    }
     this.pendingReconnects.delete(id);
     waiter(retry);
   }
 
   private linkAll(link: Link): void {
-    this.connectionLink = link.state === "ended" && link.retry ? { state: "connecting", attempt: this.attempt + 1 } : link;
+    this.connectionLink =
+      link.state === "ended" && link.retry
+        ? { state: "connecting", attempt: this.attempt + 1 }
+        : link;
     this.post({ type: "connection", link });
-    for (const mount of this.mounts.values()) mount.link(link);
+    for (const mount of this.mounts.values()) {
+      mount.link(link);
+    }
   }
 
   private statusAll(text: string): void {
     this.statusText = text;
-    for (const mount of this.mounts.values()) mount.status(text);
+    for (const mount of this.mounts.values()) {
+      mount.status(text);
+    }
   }
 
   live(): Connection | undefined {
@@ -420,7 +495,9 @@ class Hub {
   private scheduleReconnect(gen: number): void {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined;
-      if (gen === this.generation) void this.connect(gen);
+      if (gen === this.generation) {
+        void this.connect(gen);
+      }
     }, this.backoff.next());
   }
 
@@ -431,23 +508,37 @@ class Hub {
         return;
       }
       const id = ++this.pageRequestId;
-      const request: ToPage = engine === undefined ? { type: "url", id } : { type: "wasm", id, engine };
+      const request: ToPage =
+        engine === undefined
+          ? { type: "url", id }
+          : { type: "wasm", id, engine };
       const onAbort = () => {
         this.pendingUrls.delete(id);
         reject(ClientError.closed("aborted"));
       };
       signal.addEventListener("abort", onAbort, { once: true });
       this.pendingUrls.set(id, (reply) => {
-        if (reply.type !== request.type) return;
+        if (reply.type !== request.type) {
+          return;
+        }
         this.pendingUrls.delete(id);
         signal.removeEventListener("abort", onAbort);
         if (reply.type === "wasm") {
           if (reply.error !== undefined || reply.wasm === undefined) {
-            reject(new EngineMismatchError(reply.error ?? `no ghostty-vt.wasm provided for engine ${engine}`));
-          } else resolve(reply.wasm);
+            reject(
+              new EngineMismatchError(
+                reply.error ??
+                  `no ghostty-vt.wasm provided for engine ${engine}`
+              )
+            );
+          } else {
+            resolve(reply.wasm);
+          }
         } else if (reply.error !== undefined || reply.url === undefined) {
           reject(new Error(reply.error ?? "url resolver returned no url"));
-        } else resolve(reply.url);
+        } else {
+          resolve(reply.url);
+        }
       });
       this.post(request);
     });
@@ -455,19 +546,30 @@ class Hub {
 
   private async loadWasm(url: string, signal?: AbortSignal): Promise<Engine> {
     const response = await fetch(url, signal ? { signal } : undefined);
-    if (response.ok === false) throw new Error(`HTTP ${response.status}`);
-    return Engine.load(await response.arrayBuffer());
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return await Engine.load(await response.arrayBuffer());
   }
 
-  private async loadEngineFor(engine: string, signal: AbortSignal): Promise<Engine> {
+  private async loadEngineFor(
+    engine: string,
+    signal: AbortSignal
+  ): Promise<Engine> {
     const cached = this.engines.get(engine);
-    if (cached) return cached.engine;
+    if (cached) {
+      return cached.engine;
+    }
     const wasmUrl = await this.resolveUrl(signal, engine);
     try {
       return await this.loadWasm(wasmUrl, signal);
-    } catch (err) {
-      if (signal.aborted) throw ClientError.closed("aborted");
-      throw new Error(`cannot load engine ${engine}: ${err}`);
+    } catch (error) {
+      if (signal.aborted) {
+        throw ClientError.closed("aborted");
+      }
+      throw new Error(`cannot load engine ${engine}: ${String(error)}`, {
+        cause: error,
+      });
     }
   }
 
@@ -475,7 +577,7 @@ class Hub {
     gen: number,
     close: SocketClose | undefined,
     attempt: number,
-    apply: (retry: boolean) => void,
+    apply: (retry: boolean) => void
   ): void {
     if (!this.customReconnect) {
       apply(isRetryableClose(close));
@@ -483,25 +585,39 @@ class Hub {
     }
     const id = ++this.pageRequestId;
     this.pendingReconnects.set(id, (retry) => {
-      if (gen === this.generation) apply(retry);
+      if (gen === this.generation) {
+        apply(retry);
+      }
     });
-    this.post({ type: "shouldReconnect", id, close: close ?? { code: 1006, reason: "" }, attempt });
+    this.post({
+      type: "shouldReconnect",
+      id,
+      close: close ?? { code: 1006, reason: "" },
+      attempt,
+    });
   }
 
-  private async connectOnce(signal: AbortSignal, engine: string | undefined): Promise<Connection> {
+  private async connectOnce(
+    signal: AbortSignal,
+    engine: string | undefined
+  ): Promise<Connection> {
     const url = this.staticUrl ?? (await this.resolveUrl(signal));
     const transport = await SocketTransport.connect(url, signal);
     if (signal.aborted) {
       transport.close();
       throw ClientError.closed("aborted");
     }
-    const closeOnAbort = () => transport.close();
+    const closeOnAbort = () => {
+      transport.close();
+    };
     signal.addEventListener("abort", closeOnAbort, { once: true });
     try {
       return await Connection.connect(transport, hello(this.client, engine));
-    } catch (err) {
-      if (!(err instanceof ClientError && err.kind === "closed")) transport.close();
-      throw err;
+    } catch (error) {
+      if (!(error instanceof ClientError && error.kind === "closed")) {
+        transport.close();
+      }
+      throw error;
     } finally {
       signal.removeEventListener("abort", closeOnAbort);
     }
@@ -510,7 +626,9 @@ class Hub {
   private async openConnection(signal: AbortSignal): Promise<Connection> {
     const sentEngine = this.engine?.id ?? ENGINE;
     const conn = await this.connectOnce(signal, sentEngine);
-    if (!this.dynamicWasm) return conn;
+    if (!this.dynamicWasm) {
+      return conn;
+    }
 
     const targetEngine = conn.welcome.engine;
     if (this.engine?.id === targetEngine && sentEngine === targetEngine) {
@@ -520,9 +638,9 @@ class Hub {
     let loaded: Engine;
     try {
       loaded = await this.loadEngineFor(targetEngine, signal);
-    } catch (err) {
+    } catch (error) {
       conn.close();
-      throw err;
+      throw error;
     }
 
     if (signal.aborted) {
@@ -532,13 +650,17 @@ class Hub {
 
     if (loaded.id !== targetEngine) {
       conn.close();
-      throw new EngineMismatchError(`loaded wasm engine ${loaded.id} does not match server engine ${targetEngine}`);
+      throw new EngineMismatchError(
+        `loaded wasm engine ${loaded.id} does not match server engine ${targetEngine}`
+      );
     }
 
     this.activateEngine(loaded);
 
     if (sentEngine === targetEngine) {
-      if (conn.closed) throw conn.closed;
+      if (conn.closed) {
+        throw conn.closed;
+      }
       return conn;
     }
 
@@ -547,7 +669,7 @@ class Hub {
     if (matched.welcome.engine !== loaded.id) {
       matched.close();
       throw new EngineMismatchError(
-        `server engine changed from ${loaded.id} to ${matched.welcome.engine} during handshake`,
+        `server engine changed from ${loaded.id} to ${matched.welcome.engine} during handshake`
       );
     }
     return matched;
@@ -559,27 +681,36 @@ class Hub {
       return;
     }
     this.decideReconnect(gen, err.close, attempt, (retry) => {
-      if (retry) this.scheduleReconnect(gen);
-      else this.endClosed(err.close, false);
+      if (retry) {
+        this.scheduleReconnect(gen);
+      } else {
+        this.endClosed(err.close, false);
+      }
     });
   }
 
   private async connect(gen: number): Promise<void> {
     this.statusAll(this.eventCursor ? "reconnecting" : "connecting");
     this.linkAll({ state: "connecting", attempt: ++this.attempt });
-    const attempt = this.attempt;
+    const { attempt } = this;
     const abort = new AbortController();
     this.connectAbort = abort;
     let conn: Connection;
     try {
       conn = await this.openConnection(abort.signal);
-    } catch (err) {
-      if (this.connectAbort === abort) this.connectAbort = undefined;
-      if (gen !== this.generation) return;
-      this.handleConnectError(gen, attempt, err);
+    } catch (error) {
+      if (this.connectAbort === abort) {
+        this.connectAbort = undefined;
+      }
+      if (gen !== this.generation) {
+        return;
+      }
+      this.handleConnectError(gen, attempt, error);
       return;
     }
-    if (this.connectAbort === abort) this.connectAbort = undefined;
+    if (this.connectAbort === abort) {
+      this.connectAbort = undefined;
+    }
     if (gen !== this.generation) {
       conn.close();
       return;
@@ -588,9 +719,13 @@ class Hub {
     this.backoff.reset();
     this.conn = conn;
     conn.onEnd = (err) => {
-      if (this.conn !== conn) return;
+      if (this.conn !== conn) {
+        return;
+      }
       this.conn = undefined;
-      for (const mount of this.mounts.values()) mount.disconnected();
+      for (const mount of this.mounts.values()) {
+        mount.disconnected();
+      }
       if (refusedByServer(err)) {
         this.refuse(err);
       } else {
@@ -604,49 +739,73 @@ class Hub {
         });
       }
     };
-    conn.onEvent = (event) => this.event(event);
+    conn.onEvent = (event) => {
+      this.event(event);
+    };
     try {
       await this.subscribe(conn);
-    } catch (err) {
-      if (gen !== this.generation || this.conn !== conn || endedTheConnection(err)) return;
+    } catch (error) {
+      if (
+        gen !== this.generation ||
+        this.conn !== conn ||
+        endedTheConnection(error)
+      ) {
+        return;
+      }
       this.conn = undefined;
       conn.close();
-      this.refuse(err);
+      this.refuse(error);
       return;
     }
-    if (gen !== this.generation || this.conn !== conn) return;
+    if (gen !== this.generation || this.conn !== conn) {
+      return;
+    }
     this.connectionLink = { state: "connected", session: undefined };
     this.statusText = "connected";
     this.post({ type: "connection", link: this.connectionLink });
-    for (const mount of this.mounts.values()) mount.connected(conn);
+    for (const mount of this.mounts.values()) {
+      mount.connected(conn);
+    }
   }
 
   private async subscribe(conn: Connection): Promise<void> {
-    const incarnation = conn.welcome.incarnation;
+    const { incarnation } = conn.welcome;
     if (this.eventCursor) {
       const replay = await conn.call<Subscribed>("subscribe", {
         after: this.eventCursor.seq,
         incarnation: this.eventCursor.incarnation,
       });
-      if (!replay.gap) return;
+      if (replay.gap !== true) {
+        return;
+      }
       this.eventCursor = { incarnation, seq: replay.latest };
       await this.page(conn, await conn.call<Page>("list", {}));
       this.post({ type: "gap", incarnation });
-      for (const mount of this.mounts.values()) mount.recheck();
+      for (const mount of this.mounts.values()) {
+        mount.recheck();
+      }
       return;
     }
     const first = await conn.call<Subscribed>("subscribe", {});
     this.eventCursor = { incarnation, seq: first.latest };
-    await this.page(conn, { sessions: first.sessions ?? [], ...(first.next !== undefined && { next: first.next }) });
+    await this.page(conn, {
+      sessions: first.sessions ?? [],
+      ...(first.next !== undefined && { next: first.next }),
+    });
   }
 
-  private async page(conn: Connection, page: Page): Promise<void> {
+  private async page(conn: Connection, first: Page): Promise<void> {
+    let page = first;
     this.sessions.clear();
     this.paging = true;
     try {
       for (;;) {
-        for (const s of page.sessions) this.sessions.set(s.id, s);
-        if (page.next === undefined) break;
+        for (const s of page.sessions) {
+          this.sessions.set(s.id, s);
+        }
+        if (page.next === undefined) {
+          break;
+        }
         page = await conn.call<Page>("list", { after: page.next });
       }
     } finally {
@@ -656,19 +815,28 @@ class Hub {
   }
 
   private event(event: Event): void {
-    if (this.eventCursor) this.eventCursor.seq = event.seq;
+    if (this.eventCursor) {
+      this.eventCursor.seq = event.seq;
+    }
     switch (event.event) {
       case "session_created":
       case "session_changed":
-      case "session_exited":
+      case "session_exited": {
         this.sessions.set(event.session.id, event.session);
         this.postSessions();
-        for (const mount of this.mounts.values()) mount.changed(event.session);
+        for (const mount of this.mounts.values()) {
+          mount.changed(event.session);
+        }
         break;
-      case "session_removed":
+      }
+      case "session_removed": {
         this.sessions.delete(event.id);
         this.postSessions();
         break;
+      }
+      default: {
+        break;
+      }
     }
     this.post({ type: "event", event });
   }
@@ -678,7 +846,9 @@ class Hub {
   }
 
   private postSessions(): void {
-    if (!this.paging) this.post({ type: "sessions", sessions: [...this.sessions.values()] });
+    if (!this.paging) {
+      this.post({ type: "sessions", sessions: [...this.sessions.values()] });
+    }
   }
 
   nextChannel(): number {
@@ -686,17 +856,21 @@ class Hub {
   }
 
   async request(id: number, method: string, params: unknown): Promise<void> {
-    const conn = this.conn;
+    const { conn } = this;
     if (!conn) {
-      this.post({ type: "reply", id, error: { kind: "closed", message: "not connected" } });
+      this.post({
+        type: "reply",
+        id,
+        error: { kind: "closed", message: "not connected" },
+      });
       return;
     }
     const { id: wire, reply } = conn.request(method, params);
     this.requests.set(id, { conn, wire });
     try {
       this.post({ type: "reply", id, result: await reply });
-    } catch (err) {
-      this.post({ type: "reply", id, error: failureOf(err) });
+    } catch (error) {
+      this.post({ type: "reply", id, error: failureOf(error) });
     } finally {
       this.requests.delete(id);
     }
@@ -704,8 +878,10 @@ class Hub {
 
   cancel(id: number): void {
     const pending = this.requests.get(id);
-    if (!pending || pending.conn !== this.conn) return;
-    pending.conn.call("cancel", { id: pending.wire }).catch(() => {});
+    if (!pending || pending.conn !== this.conn) {
+      return;
+    }
+    pending.conn.call("cancel", { id: pending.wire }).catch(() => undefined);
   }
 
   mount(id: number, init: MountInit): void {
@@ -713,8 +889,11 @@ class Hub {
     this.mounts.set(id, mount);
     mount.status(this.statusText);
     const conn = this.live();
-    if (conn) mount.connected(conn);
-    else if (this.connectionLink.state === "connecting") mount.link(this.connectionLink);
+    if (conn) {
+      mount.connected(conn);
+    } else if (this.connectionLink.state === "connecting") {
+      mount.link(this.connectionLink);
+    }
     this.reconnectIfEnded();
   }
 
@@ -724,12 +903,16 @@ class Hub {
   }
 
   reconnect(): void {
-    if (!this.initialized) return;
+    if (!this.initialized) {
+      return;
+    }
     this.cancelConnect();
     const live = this.conn;
     if (live) {
       this.conn = undefined;
-      for (const mount of this.mounts.values()) mount.disconnected();
+      for (const mount of this.mounts.values()) {
+        mount.disconnected();
+      }
       live.close();
     }
     this.attempt = 0;
@@ -738,7 +921,9 @@ class Hub {
   }
 
   reconnectIfEnded(): void {
-    if (this.connectionLink.state !== "ended") return;
+    if (this.connectionLink.state !== "ended") {
+      return;
+    }
     this.reconnect();
   }
 }
@@ -767,18 +952,25 @@ class Mount {
   private fullNext = false;
   private readonly backoff = new Backoff();
 
-  constructor(
-    private readonly hub: Hub,
-    readonly id: number,
-    init: MountInit,
-  ) {
+  private readonly hub: Hub;
+  readonly id: number;
+  constructor(hub: Hub, id: number, init: MountInit) {
+    this.hub = hub;
+    this.id = id;
+
     this.viewport = init.viewport;
     this.profile = init.profile;
     this.active = init.active;
     this.visible = init.visible;
     this.readOnly = init.readOnly;
     this.ackOnFocus = init.ackOnFocus;
-    if (init.session !== undefined) this.step({ type: "page.attach", session: init.session, open: undefined });
+    if (init.session !== undefined) {
+      this.step({
+        type: "page.attach",
+        session: init.session,
+        open: undefined,
+      });
+    }
   }
 
   private renderFor(engine: Engine): RenderState {
@@ -815,7 +1007,9 @@ class Mount {
   }
 
   private post(message: ToPage, options?: StructuredSerializeOptions): void {
-    if (this.snapshot.value !== "disposed") this.hub.post(message, options);
+    if (this.snapshot.value !== "disposed") {
+      this.hub.post(message, options);
+    }
   }
 
   link(link: Link): void {
@@ -835,7 +1029,11 @@ class Mount {
   }
 
   private offer(conn: Connection): Open {
-    return { conn, channel: this.hub.nextChannel(), fresh: new Attachment(this.hub.engine!) };
+    return {
+      conn,
+      channel: this.hub.nextChannel(),
+      fresh: new Attachment(this.hub.engine!),
+    };
   }
 
   private offerIfLive(): Open | undefined {
@@ -846,18 +1044,32 @@ class Mount {
   private step(event: MountEvent): void {
     const prev = this.snapshot;
     const [next] = mountMachine.transition(prev, event);
-    if (next === prev) return;
+    if (next === prev) {
+      return;
+    }
     const { attachment } = prev.context;
-    if (attachment && attachment !== next.context.attachment) this.close(attachment, lineOf(prev));
-    if (prev.value === "backoff") clearTimeout(this.reopenTimer);
+    if (attachment && attachment !== next.context.attachment) {
+      this.close(attachment, lineOf(prev));
+    }
+    if (prev.value === "backoff") {
+      clearTimeout(this.reopenTimer);
+    }
     this.snapshot = next;
-    if (next.value === "opening") this.open(next.context);
+    if (next.value === "opening") {
+      this.open(next.context);
+    }
     if (next.value === "backoff") {
-      this.reopenTimer = setTimeout(() => this.step({ type: "reopen.due", open: this.offerIfLive() }), this.backoff.next());
+      this.reopenTimer = setTimeout(() => {
+        this.step({ type: "reopen.due", open: this.offerIfLive() });
+      }, this.backoff.next());
     }
     const link = linkOf(next);
-    if (!link) return;
-    if (link.state === "connected" && link.session === undefined) this.status("no session");
+    if (!link) {
+      return;
+    }
+    if (link.state === "connected" && link.session === undefined) {
+      this.status("no session");
+    }
     this.link(link);
   }
 
@@ -869,18 +1081,24 @@ class Mount {
       ...(this.active && { viewport: this.viewport, profile: this.profile }),
       ...(resume && { resume }),
     };
-    if (this.active) this.sizeTakenByOtherClient = false;
+    if (this.active) {
+      this.sizeTakenByOtherClient = false;
+    }
     conn.open(channel, open, (frame) => {
-      if (this.attachment !== attachment) return;
+      if (this.attachment !== attachment) {
+        return;
+      }
       let actions: Action[];
       try {
         actions = attachment.handle(frame);
-      } catch (err) {
-        this.status(String(err));
-        this.step({ type: "attachment.threw", error: err });
+      } catch (error) {
+        this.status(String(error));
+        this.step({ type: "attachment.threw", error });
         return;
       }
-      for (const action of actions) this.apply(action);
+      for (const action of actions) {
+        this.apply(action);
+      }
     });
   }
 
@@ -890,7 +1108,9 @@ class Mount {
     this.setMouseTracking("none");
     if (line) {
       line.conn.release(line.channel);
-      if (!attachment.closed()) line.conn.send(FrameType.Close, line.channel, new Uint8Array());
+      if (!attachment.closed()) {
+        line.conn.send(FrameType.Close, line.channel, new Uint8Array());
+      }
     }
     attachment.free();
   }
@@ -914,62 +1134,93 @@ class Mount {
               : "attached";
         this.status(text);
         this.step({ type: "frame.screen", session });
-        if (session?.status === "exited") this.step({ type: "frame.exited", exit: session.exit });
-        if (session) this.changed(session);
+        if (session?.status === "exited") {
+          this.step({ type: "frame.exited", exit: session.exit });
+        }
+        if (session) {
+          this.changed(session);
+        }
         break;
       }
-      case "resumed":
+      case "resumed": {
         this.status("resumed");
         this.step({ type: "frame.resumed", session: this.attachment?.session });
         break;
-      case "output":
-        if (this.selected && !this.attachment?.term()?.selected) this.unselected();
+      }
+      case "output": {
+        if (this.selected && this.attachment?.term()?.selected !== true) {
+          this.unselected();
+        }
         for (const write of this.clipboard.feed(action.bytes)) {
-          if (write.toClipboard) this.post({ type: "clipboard", mount: this.id, text: write.text });
+          if (write.toClipboard) {
+            this.post({ type: "clipboard", mount: this.id, text: write.text });
+          }
         }
         this.syncMouseTracking();
         this.paint();
         break;
-      case "resized":
-        if (this.active && (action.cols !== this.viewport.cols || action.rows !== this.viewport.rows)) {
+      }
+      case "resized": {
+        if (
+          this.active &&
+          (action.cols !== this.viewport.cols ||
+            action.rows !== this.viewport.rows)
+        ) {
           this.sizeTakenByOtherClient = true;
         }
         this.paint();
         break;
-      case "exited":
+      }
+      case "exited": {
         this.syncMouseTracking();
         this.paint();
         this.status(`exited: ${describe(action.exit)}`);
         this.step({ type: "frame.exited", exit: action.exit });
         break;
-      case "gap":
+      }
+      case "gap": {
         this.clipboard.reset();
         this.forgetSelection();
         this.mouseEncoder?.reset();
         this.syncMouseTracking();
         this.status("resynchronising");
         break;
-      case "closed":
+      }
+      case "closed": {
         this.syncMouseTracking();
         this.status(`closed: ${action.reason}`);
-        this.step({ type: "frame.closed", reason: action.reason, message: action.message });
+        this.step({
+          type: "frame.closed",
+          reason: action.reason,
+          message: action.message,
+        });
         break;
-      case "error":
+      }
+      case "error": {
         this.syncMouseTracking();
         this.status(`${action.error.code}: ${action.error.message}`);
-        this.step({ type: "frame.error", error: action.error, endsAttachment: this.attachment?.closed() === true });
+        this.step({
+          type: "frame.error",
+          error: action.error,
+          endsAttachment: this.attachment?.closed() === true,
+        });
         break;
+      }
     }
   }
 
   private applyProfile(term: Terminal | undefined): void {
-    if (!term) return;
+    if (!term) {
+      return;
+    }
     for (const [kind, value] of [
       ["foreground", this.profile.fg],
       ["background", this.profile.bg],
       ["cursor", this.profile.cursor],
     ] as const) {
-      if (value !== undefined) term.setColor(kind, parseInt(value.slice(1), 16));
+      if (value !== undefined) {
+        term.setColor(kind, Number.parseInt(value.slice(1), 16));
+      }
     }
   }
 
@@ -979,26 +1230,41 @@ class Mount {
   }
 
   visibility(visible: boolean): void {
-    if (this.visible === visible) return;
+    if (this.visible === visible) {
+      return;
+    }
     this.visible = visible;
-    if (visible) this.repaint();
+    if (visible) {
+      this.repaint();
+    }
   }
 
   painted(): void {
-    if (!this.frameInFlight) return;
+    if (!this.frameInFlight) {
+      return;
+    }
     this.frameInFlight = false;
-    if (this.paintPending) this.paint();
+    if (this.paintPending) {
+      this.paint();
+    }
   }
 
   private paint(): void {
     this.paintPending = true;
     const term = this.attachment?.term();
-    if (!term || !this.visible || this.frameInFlight) return;
+    if (!term || !this.visible || this.frameInFlight) {
+      return;
+    }
     const frame = this.renderFor(term.engine).takePackedFrame(term);
     this.paintPending = false;
     this.frameInFlight = true;
-    this.post({ type: "frame", mount: this.id, frame }, { transfer: frame.lines.map((row) => row.cells.data.buffer) });
-    if (this.selected && !term.selected) this.unselected();
+    this.post(
+      { type: "frame", mount: this.id, frame },
+      { transfer: frame.lines.map((row) => row.cells.data.buffer) }
+    );
+    if (this.selected && !term.selected) {
+      this.unselected();
+    }
   }
 
   select(message: Extract<ToWorker, { type: "select" }>): void {
@@ -1006,27 +1272,43 @@ class Mount {
     const term = this.attachment?.term();
     if (!term) {
       if (message.action === "release") {
-        this.post({ type: "selection", mount: this.id, text: undefined, copy: message.copy });
+        this.post({
+          type: "selection",
+          mount: this.id,
+          text: undefined,
+          copy: message.copy,
+        });
       }
       return;
     }
     const gesture = this.gestureFor(term.engine);
     switch (message.action) {
-      case "press":
+      case "press": {
         this.claim();
-        if (this.selected) this.unselected();
+        if (this.selected) {
+          this.unselected();
+        }
         term.select(gesture.press(term, at, time));
         break;
+      }
       case "drag": {
         const selection = gesture.drag(term, at);
-        if (selection) term.select(selection);
+        if (selection) {
+          term.select(selection);
+        }
         break;
       }
       case "release": {
         gesture.release(term, at);
-        const text = term.selectionText() || undefined;
+        const selection = term.selectionText();
+        const text = selection === "" ? undefined : selection;
         this.selected = text !== undefined;
-        this.post({ type: "selection", mount: this.id, text, copy: message.copy });
+        this.post({
+          type: "selection",
+          mount: this.id,
+          text,
+          copy: message.copy,
+        });
         break;
       }
     }
@@ -1035,10 +1317,14 @@ class Mount {
 
   private unselect(): void {
     const term = this.attachment?.term();
-    if (!term?.selected) return;
+    if (term?.selected !== true) {
+      return;
+    }
     term.select(undefined);
     this.paint();
-    if (this.selected) this.unselected();
+    if (this.selected) {
+      this.unselected();
+    }
   }
 
   private unselected(): void {
@@ -1050,7 +1336,9 @@ class Mount {
     if (this.gesture && (!term || this.gesture.engine === term.engine)) {
       this.gesture.forget(term);
     }
-    if (this.selected) this.unselected();
+    if (this.selected) {
+      this.unselected();
+    }
   }
 
   attach(session: string): void {
@@ -1072,46 +1360,76 @@ class Mount {
   }
 
   private setMouseTracking(tracking: MouseTracking): void {
-    if (tracking === this.mouseTracking) return;
+    if (tracking === this.mouseTracking) {
+      return;
+    }
     this.mouseTracking = tracking;
     this.post({ type: "mouse", mount: this.id, tracking });
   }
 
   private syncMouseTracking(): void {
     const { attachment } = this;
-    const term = !this.readOnly && attachment && !attachment.ended() ? attachment.term() : undefined;
-    this.setMouseTracking(term ? this.mouseEncoderFor(term.engine).tracking(term) : "none");
+    const term =
+      !this.readOnly && attachment && !attachment.ended()
+        ? attachment.term()
+        : undefined;
+    this.setMouseTracking(
+      term ? this.mouseEncoderFor(term.engine).tracking(term) : "none"
+    );
   }
 
   private cellSize(): { width: number; height: number } {
-    return { width: this.viewport.cell_width ?? 1, height: this.viewport.cell_height ?? 1 };
+    return {
+      width: this.viewport.cell_width ?? 1,
+      height: this.viewport.cell_height ?? 1,
+    };
   }
 
   private sendInput(bytes: Uint8Array): void {
-    if (this.typed(bytes)) this.sendBytes(bytes);
+    if (this.typed(bytes)) {
+      this.sendBytes(bytes);
+    }
   }
 
   private sendBytes(bytes: Uint8Array): void {
     const line = lineOf(this.snapshot);
-    if (line) this.deliver(line.conn, async () => line.conn.send(FrameType.Input, line.channel, bytes));
+    if (line) {
+      this.deliver(line.conn, async () => {
+        line.conn.send(FrameType.Input, line.channel, bytes);
+      });
+    }
   }
 
   private sendPaste(bytes: Uint8Array): void {
-    if (!this.typed(bytes)) return;
+    if (!this.typed(bytes)) {
+      return;
+    }
     const { conn } = this.hub;
     const { session } = this;
-    if (!conn || session === undefined) return;
+    if (!conn || session === undefined) {
+      return;
+    }
     this.deliver(conn, async () => {
       const chunk = pasteChunkSize(conn.welcome.limits);
       for (let at = 0; at < bytes.length; at += chunk) {
-        await conn.call("send", { session, data: base64(bytes.subarray(at, at + chunk)) });
+        await conn.call("send", {
+          session,
+          data: base64(bytes.subarray(at, at + chunk)),
+        });
       }
     });
   }
 
   private typed(bytes: Uint8Array): boolean {
     const { attachment } = this;
-    if (bytes.length === 0 || this.readOnly || !attachment || attachment.ended()) return false;
+    if (
+      bytes.length === 0 ||
+      this.readOnly ||
+      !attachment ||
+      attachment.ended()
+    ) {
+      return false;
+    }
     this.claim();
     this.backToLive();
     this.unselect();
@@ -1125,19 +1443,32 @@ class Mount {
       async () => {
         try {
           await send();
-        } catch (err) {
-          if (conn === this.hub.conn) this.status(String(err));
+        } catch (error) {
+          if (conn === this.hub.conn) {
+            this.status(String(error));
+          }
         }
-      },
+      }
     );
   }
 
   key(input: KeyInput): void {
     const term = this.attachment?.term();
-    if (!term) return;
+    if (!term) {
+      return;
+    }
     const scroll = SCROLL_KEYS[input.code];
-    if (scroll && input.shift && !input.ctrl && !input.alt && !input.meta && !term.alternate) {
-      if (input.action === "release") return;
+    if (
+      scroll !== undefined &&
+      input.shift &&
+      !input.ctrl &&
+      !input.alt &&
+      !input.meta &&
+      !term.alternate
+    ) {
+      if (input.action === "release") {
+        return;
+      }
       term.scroll(typeof scroll === "number" ? scroll * term.rows : scroll);
       this.paint();
       return;
@@ -1147,26 +1478,47 @@ class Mount {
 
   mouse(input: MouseInput): void {
     const { attachment } = this;
-    if (this.readOnly || !attachment || attachment.ended()) return;
+    if (this.readOnly || !attachment || attachment.ended()) {
+      return;
+    }
     const term = attachment.term();
-    if (!term) return;
-    const bytes = this.mouseEncoderFor(term.engine).encode(term, input, this.cellSize());
-    if (bytes.length === 0) return;
-    if (input.action === "press") this.sendInput(bytes);
-    else this.sendBytes(bytes);
+    if (!term) {
+      return;
+    }
+    const bytes = this.mouseEncoderFor(term.engine).encode(
+      term,
+      input,
+      this.cellSize()
+    );
+    if (bytes.length === 0) {
+      return;
+    }
+    if (input.action === "press") {
+      this.sendInput(bytes);
+    } else {
+      this.sendBytes(bytes);
+    }
   }
 
   wheel(message: Extract<ToWorker, { type: "wheel" }>): void {
     const term = this.attachment?.term();
     const { rows, cols = 0 } = message;
-    if (!term || (rows === 0 && cols === 0)) return;
+    if (!term || (rows === 0 && cols === 0)) {
+      return;
+    }
     const tracking = this.mouseTracking !== "none";
-    if (tracking && !message.shift) {
+    if (tracking && message.shift !== true) {
       const mouse = this.mouseEncoderFor(term.engine);
       const at = message.at ?? { x: 0, y: 0 };
       const chunks: Uint8Array[] = [];
-      const pushSteps = (count: number, negative: MouseButton, positive: MouseButton) => {
-        if (count === 0) return;
+      const pushSteps = (
+        count: number,
+        negative: MouseButton,
+        positive: MouseButton
+      ) => {
+        if (count === 0) {
+          return;
+        }
         const one = mouse.encode(
           term,
           {
@@ -1179,24 +1531,34 @@ class Mount {
             alt: message.alt ?? false,
             anyButtonPressed: false,
           },
-          this.cellSize(),
+          this.cellSize()
         );
-        if (one.length === 0) return;
-        for (let i = 0; i < Math.abs(count); i++) chunks.push(one);
+        if (one.length === 0) {
+          return;
+        }
+        for (let i = 0; i < Math.abs(count); i++) {
+          chunks.push(one);
+        }
       };
       pushSteps(rows, "four", "five");
       pushSteps(cols, "six", "seven");
-      if (chunks.length > 0) this.sendInput(concatBytes(chunks));
+      if (chunks.length > 0) {
+        this.sendInput(concatBytes(chunks));
+      }
       return;
     }
-    if (rows === 0) return;
+    if (rows === 0) {
+      return;
+    }
     this.claim();
     if (!term.alternate) {
       term.scroll(rows);
       this.paint();
       return;
     }
-    if (tracking || !term.mode(ALTERNATE_SCROLL_MODE)) return;
+    if (tracking || !term.mode(ALTERNATE_SCROLL_MODE)) {
+      return;
+    }
     const code = rows < 0 ? "ArrowUp" : "ArrowDown";
     const arrow = this.hub.keysFor(term.engine).encode(term, {
       code,
@@ -1208,15 +1570,20 @@ class Mount {
       meta: false,
     });
     const bytes = new Uint8Array(arrow.length * Math.abs(rows));
-    for (let i = 0; i < Math.abs(rows); i++) bytes.set(arrow, i * arrow.length);
+    for (let i = 0; i < Math.abs(rows); i++) {
+      bytes.set(arrow, i * arrow.length);
+    }
     this.sendInput(bytes);
   }
 
   view(rows: number | "live"): void {
     const term = this.attachment?.term();
-    if (!term || term.alternate) return;
-    if (rows === "live") this.backToLive();
-    else if (rows !== 0) {
+    if (!term || term.alternate) {
+      return;
+    }
+    if (rows === "live") {
+      this.backToLive();
+    } else if (rows !== 0) {
       term.scroll(rows);
       this.paint();
     }
@@ -1224,21 +1591,29 @@ class Mount {
 
   private backToLive(): void {
     const term = this.attachment?.term();
-    if (!term) return;
+    if (!term) {
+      return;
+    }
     const { total, offset, len } = term.scrollbar;
-    if (offset + len >= total) return;
+    if (offset + len >= total) {
+      return;
+    }
     term.scroll("bottom");
     this.paint();
   }
 
   text(text: string): void {
-    if (!this.attachment?.term()) return;
+    if (!this.attachment?.term()) {
+      return;
+    }
     this.sendInput(new TextEncoder().encode(text));
   }
 
   paste(text: string): void {
     const term = this.attachment?.term();
-    if (!term) return;
+    if (!term) {
+      return;
+    }
     this.sendPaste(term.engine.encodePaste(text, term.mode(2004)));
   }
 
@@ -1247,22 +1622,38 @@ class Mount {
     this.profile = profile;
     this.active = active;
     const { attachment } = this;
-    if (!attachment || attachment.ended()) return;
+    if (!attachment || attachment.ended()) {
+      return;
+    }
     this.applyProfile(attachment.term());
     this.paint();
-    if (active) this.report();
+    if (active) {
+      this.report();
+    }
   }
 
   private report(): void {
     const line = lineOf(this.snapshot);
-    if (!line) return;
+    if (!line) {
+      return;
+    }
     this.sizeTakenByOtherClient = false;
-    line.conn.sendJson(FrameType.Viewport, line.channel, { ...this.viewport, profile: this.profile });
+    line.conn.sendJson(FrameType.Viewport, line.channel, {
+      ...this.viewport,
+      profile: this.profile,
+    });
   }
 
   private claim(): void {
     const { attachment } = this;
-    if (this.sizeTakenByOtherClient && this.active && attachment && !attachment.ended()) this.report();
+    if (
+      this.sizeTakenByOtherClient &&
+      this.active &&
+      attachment &&
+      !attachment.ended()
+    ) {
+      this.report();
+    }
   }
 
   focus(focused: boolean): void {
@@ -1271,23 +1662,45 @@ class Mount {
   }
 
   recheck(): void {
-    const session = this.session === undefined ? undefined : this.hub.session(this.session);
-    if (session) this.changed(session);
+    const session =
+      this.session === undefined ? undefined : this.hub.session(this.session);
+    if (session) {
+      this.changed(session);
+    }
   }
 
   changed(session: Session): void {
-    if (!this.ackOnFocus || !this.focused || this.acking || session.id !== this.session) return;
-    if (!this.attachment?.term() || !ACKABLE_ATTENTION_STATES.has(session.attention?.state ?? "")) return;
+    if (
+      !this.ackOnFocus ||
+      !this.focused ||
+      this.acking ||
+      session.id !== this.session
+    ) {
+      return;
+    }
+    if (
+      !this.attachment?.term() ||
+      !ACKABLE_ATTENTION_STATES.has(session.attention?.state ?? "")
+    ) {
+      return;
+    }
     const conn = this.hub.live();
-    if (!conn) return;
+    if (!conn) {
+      return;
+    }
+    void this.ack(conn, session.id);
+  }
+
+  private async ack(conn: Connection, session: string): Promise<void> {
     this.acking = true;
-    conn.call("ack", { session: session.id }).then(
-      () => {
-        this.acking = false;
-        this.recheck();
-      },
-      () => (this.acking = false),
-    );
+    try {
+      await conn.call("ack", { session });
+    } catch {
+      return;
+    } finally {
+      this.acking = false;
+    }
+    this.recheck();
   }
 }
 
@@ -1298,90 +1711,120 @@ function describe(exit: Exit): string {
 /** Serves a page's `connect` on `port`: the worker module the page starts
  * calls `runWorker(self)`. */
 export function runWorker(port: WorkerPort): void {
-  const hub = new Hub((message, options) => port.postMessage(message, options));
+  const hub = new Hub((message, options) => {
+    port.postMessage(message, options);
+  });
   port.onmessage = (e) => {
     const message = e.data;
     switch (message.type) {
-      case "init":
+      case "init": {
         void hub.init(message);
         return;
-      case "reconnect":
+      }
+      case "reconnect": {
         hub.reconnect();
         return;
+      }
       case "url":
-      case "wasm":
+      case "wasm": {
         hub.answerUrl(message);
         return;
-      case "shouldReconnect":
+      }
+      case "shouldReconnect": {
         hub.answerReconnect(message.id, message.retry);
         return;
-      case "request":
+      }
+      case "request": {
         void hub.request(message.id, message.method, message.params);
         return;
-      case "cancel":
+      }
+      case "cancel": {
         hub.cancel(message.id);
         return;
+      }
       case "mount": {
         const { type: _, mount, ...init } = message;
         hub.mount(mount, init);
         return;
       }
-      case "unmount":
+      case "unmount": {
         hub.unmount(message.mount);
         return;
+      }
+      default: {
+        break;
+      }
     }
     const mount = hub.mounts.get(message.mount);
-    if (!mount) return;
+    if (!mount) {
+      return;
+    }
     switch (message.type) {
-      case "attach":
+      case "attach": {
         mount.attach(message.session);
         break;
-      case "detach":
+      }
+      case "detach": {
         mount.detach();
         break;
-      case "key":
+      }
+      case "key": {
         mount.key(message.input);
         break;
-      case "paste":
+      }
+      case "paste": {
         mount.paste(message.text);
         break;
-      case "text":
+      }
+      case "text": {
         mount.text(message.text);
         break;
-      case "select":
+      }
+      case "select": {
         mount.select(message);
         break;
-      case "mouse":
+      }
+      case "mouse": {
         mount.mouse(message.input);
         break;
-      case "wheel":
+      }
+      case "wheel": {
         mount.wheel(message);
         break;
-      case "view":
+      }
+      case "view": {
         mount.view(message.rows);
         break;
-      case "viewport":
+      }
+      case "viewport": {
         mount.setViewport(message.size, message.profile, message.active);
         break;
-      case "focus":
+      }
+      case "focus": {
         mount.focus(message.focused);
         break;
-      case "visibility":
+      }
+      case "visibility": {
         mount.visibility(message.visible);
         break;
-      case "painted":
+      }
+      case "painted": {
         mount.painted();
         break;
-      case "repaint":
+      }
+      case "repaint": {
         mount.repaint();
         break;
+      }
     }
   };
 }
 
 function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
   let total = 0;
-  for (const chunk of chunks) total += chunk.length;
+  for (const chunk of chunks) {
+    total += chunk.length;
+  }
   const out = new Uint8Array(total);
   let at = 0;
   for (const chunk of chunks) {
@@ -1393,8 +1836,8 @@ function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
 
 function base64(bytes: Uint8Array): string {
   let binary = "";
-  for (let at = 0; at < bytes.length; at += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  for (let at = 0; at < bytes.length; at += 0x80_00) {
+    binary += String.fromCodePoint(...bytes.subarray(at, at + 0x80_00));
   }
   return btoa(binary);
 }

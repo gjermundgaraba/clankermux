@@ -2,10 +2,17 @@
   "name": "clankermux-web",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "check": "vp check --continue-on-error --deny-warnings",
+    "format": "vp fmt",
+    "prepare": "node scripts/install-hooks.ts"
+  },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "typescript": "^7.0.2",
+    "ultracite": "8.3.2",
+    "vite-plus": "1.10.0",
     "vitest": "^5.1.2"
-  }
+  },
+  "packageManager": "pnpm@12.29.0"
 }

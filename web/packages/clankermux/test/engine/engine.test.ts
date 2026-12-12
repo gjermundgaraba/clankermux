@@ -1,9 +1,20 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+
 import { beforeAll, expect, test } from "vitest";
 
-import { Decoder, ENGINE, Engine, KeyEncoder, type KeyInput, MouseEncoder, RenderState, SelectionGesture, keyName } from "../../src/engine/index.ts";
 import { readyEnd, stepEnd } from "../../src/engine/decoder.ts";
+import {
+  Decoder,
+  ENGINE,
+  Engine,
+  KeyEncoder,
+  MouseEncoder,
+  RenderState,
+  SelectionGesture,
+  keyName,
+} from "../../src/engine/index.ts";
+import type { KeyInput } from "../../src/engine/index.ts";
 import { FLAG, NO_COLOR } from "../../src/engine/render.ts";
 import { alternateEngine, wasmWithEngine } from "../client/bodies.ts";
 
@@ -19,26 +30,30 @@ const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 test("engine reports the ghostty-vt version embedded in the loaded wasm", async () => {
   expect(engine.id).toBe(ENGINE);
   const alt = alternateEngine();
-  const patched = await Engine.load(wasmWithEngine(readFileSync(`${here}../../ghostty-vt.wasm`), alt));
+  const patched = await Engine.load(
+    wasmWithEngine(readFileSync(`${here}../../ghostty-vt.wasm`), alt)
+  );
   expect(patched.id).toBe(alt);
 });
 
 test("memory views are reused and refreshed after an allocation forces wasm growth", async () => {
   const e = await Engine.load(readFileSync(`${here}../../ghostty-vt.wasm`));
   const term = e.terminalNew(6, 2);
-  term.write(utf8("\x1b[1;31mhi 漢"));
+  term.write(utf8("\x1B[1;31mhi 漢"));
   const before = new RenderState(e);
   const expected = before.update(term);
-  const memory = e.memory;
-  const view = e.view;
+  const { memory } = e;
+  const { view } = e;
   expect(e.memory).toBe(memory);
   expect(e.view).toBe(view);
-  e.scratch(memory.byteLength + 65536, (ptr) => {
+  e.scratch(memory.byteLength + 65_536, (ptr) => {
     expect(e.memory.buffer).not.toBe(memory.buffer);
     expect(e.view === view).toBe(false);
     expect(e.view.buffer).toBe(e.memory.buffer);
-    e.view.setUint32(ptr, 0x12345678, true);
-    expect(Array.from(e.memory.subarray(ptr, ptr + 4))).toEqual([0x78, 0x56, 0x34, 0x12]);
+    e.view.setUint32(ptr, 0x12_34_56_78, true);
+    expect([...e.memory.subarray(ptr, ptr + 4)]).toEqual([
+      0x78, 0x56, 0x34, 0x12,
+    ]);
     const grownMemory = e.memory;
     const grownView = e.view;
     expect(e.memory).toBe(grownMemory);
@@ -73,37 +88,50 @@ test("the decoder steps through a snapshot as its bytes arrive", () => {
   expect(decoder.nextPage()).toBe(true);
   expect(term.scrollbackRows).toBeGreaterThan(before);
   decoder.push(bytes.subarray(nextHeader));
-  while (decoder.stepAvailable() && decoder.nextPage()) {}
+  while (decoder.stepAvailable()) {
+    if (!decoder.nextPage()) {
+      break;
+    }
+  }
   expect(decoder.finished()).toBe(true);
   expect(decoder.stepAvailable()).toBe(false);
   const released = decoder.release()!;
-  expect(released.formatPlain()).toBe(readFileSync(`${here}fixtures/history.txt`, "utf8"));
+  expect(released.formatPlain()).toBe(
+    readFileSync(`${here}fixtures/history.txt`, "utf-8")
+  );
   released.free();
 });
 
 test("the decoder refuses more bytes than declared", () => {
   const decoder = new Decoder(engine, 4);
-  expect(() => decoder.push(new Uint8Array(5))).toThrow(/declared/);
+  expect(() => {
+    decoder.push(new Uint8Array(5));
+  }).toThrow(/declared/u);
   decoder.free();
 });
 
 test("render state reports changed rows, styles, wide cells and the cursor", () => {
   const term = engine.terminalNew(6, 2);
   const state = new RenderState(engine);
-  term.write(utf8("\x1b[1;38;2;255;0;0mhi\x1b[0m 漢"));
+  term.write(utf8("\x1B[1;38;2;255;0;0mhi\x1B[0m 漢"));
   let frame = state.update(term);
   expect([frame.cols, frame.rows, frame.full]).toEqual([6, 2, true]);
   expect(frame.lines.map((r) => r.y)).toEqual([0, 1]);
   const row = frame.lines[0]!.cells;
   expect(row.map((c) => c.text)).toEqual(["h", "i", " ", "漢", "", ""]);
-  expect(row[0]).toMatchObject({ fg: 0xff0000, bg: NO_COLOR, flags: FLAG.BOLD, underline: 0 });
+  expect(row[0]).toMatchObject({
+    fg: 0xff_00_00,
+    bg: NO_COLOR,
+    flags: FLAG.BOLD,
+    underline: 0,
+  });
   expect(row[2]).toMatchObject({ fg: NO_COLOR, flags: 0 });
   expect(row[3]!.flags & FLAG.WIDE).toBe(FLAG.WIDE);
   expect(row[4]!.flags & FLAG.SPACER).toBe(FLAG.SPACER);
   expect(frame.cursor).toMatchObject({ x: 5, y: 0, visible: true });
   state.clean();
 
-  term.write(utf8("\r\n\x1b[4mu"));
+  term.write(utf8("\r\n\x1B[4mu"));
   frame = state.update(term);
   expect(frame.full).toBe(false);
   expect(frame.lines.map((r) => r.y)).toEqual([0, 1]);
@@ -126,7 +154,15 @@ test("key names follow KeyboardEvent.code", () => {
   expect(keyName("F12")).toBe("F12");
   expect(keyName("IntlBackslash")).toBe("INTL_BACKSLASH");
   expect(keyName("MediaTrackNext")).toBe("MEDIA_TRACK_NEXT");
-  for (const code of ["KeyA", "Digit0", "ArrowUp", "Backquote", "Enter", "ShiftLeft", "NumpadAdd"]) {
+  for (const code of [
+    "KeyA",
+    "Digit0",
+    "ArrowUp",
+    "Backquote",
+    "Enter",
+    "ShiftLeft",
+    "NumpadAdd",
+  ]) {
     expect(engine.hasEnumValue("GhosttyKey", keyName(code))).toBe(true);
   }
 });
@@ -134,27 +170,64 @@ test("key names follow KeyboardEvent.code", () => {
 test("keys encode with the terminal's modes", () => {
   const term = engine.terminalNew(10, 2);
   const keys = new KeyEncoder(engine);
-  const press = (code: string, key: string, mods: Partial<KeyInput> = {}): string =>
-    text(keys.encode(term, { code, key, action: "press", shift: false, ctrl: false, alt: false, meta: false, ...mods }));
+  const press = (
+    code: string,
+    key: string,
+    mods: Partial<KeyInput> = {}
+  ): string =>
+    text(
+      keys.encode(term, {
+        code,
+        key,
+        action: "press",
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+        ...mods,
+      })
+    );
   expect(press("KeyA", "a")).toBe("a");
   expect(press("KeyA", "A", { shift: true })).toBe("A");
   expect(press("KeyC", "c", { ctrl: true })).toBe("\x03");
-  expect(press("KeyX", "x", { alt: true })).toBe("\x1bx");
-  expect(press("Digit8", "[", { alt: true, altComposed: true, unshifted: "8" })).toBe("[");
-  expect(press("Digit8", "{", { alt: true, shift: true, altComposed: true, unshifted: "8" })).toBe("{");
-  expect(press("Digit2", "@", { ctrl: true, alt: true, altComposed: true, unshifted: "2" })).toBe("@");
-  expect(press("KeyB", "∫", { alt: true, altComposed: true, unshifted: "b" })).toBe("∫");
+  expect(press("KeyX", "x", { alt: true })).toBe("\x1Bx");
+  expect(
+    press("Digit8", "[", { alt: true, altComposed: true, unshifted: "8" })
+  ).toBe("[");
+  expect(
+    press("Digit8", "{", {
+      alt: true,
+      shift: true,
+      altComposed: true,
+      unshifted: "8",
+    })
+  ).toBe("{");
+  expect(
+    press("Digit2", "@", {
+      ctrl: true,
+      alt: true,
+      altComposed: true,
+      unshifted: "2",
+    })
+  ).toBe("@");
+  expect(
+    press("KeyB", "∫", { alt: true, altComposed: true, unshifted: "b" })
+  ).toBe("∫");
   expect(press("Enter", "Enter")).toBe("\r");
-  expect(press("Backspace", "Backspace")).toBe("\x7f");
-  expect(press("ArrowUp", "ArrowUp")).toBe("\x1b[A");
+  expect(press("Backspace", "Backspace")).toBe("\x7F");
+  expect(press("ArrowUp", "ArrowUp")).toBe("\x1B[A");
   expect(press("ShiftLeft", "Shift")).toBe("");
   expect(press("KeyA", "a", { composing: true })).toBe("");
-  term.write(utf8("\x1b[?1h"));
-  expect(press("ArrowUp", "ArrowUp")).toBe("\x1bOA");
-  term.write(utf8("\x1b[>11u"));
-  expect(press("Digit1", "!", { shift: true, unshifted: "1" })).toBe("\x1b[49;2u");
-  expect(press("Digit1", "!", { shift: true, ctrl: true, unshifted: "1" })).toBe("\x1b[49;6u");
-  expect(press("KeyA", "A", { shift: true })).toBe("\x1b[97;2u");
+  term.write(utf8("\x1B[?1h"));
+  expect(press("ArrowUp", "ArrowUp")).toBe("\x1BOA");
+  term.write(utf8("\x1B[>11u"));
+  expect(press("Digit1", "!", { shift: true, unshifted: "1" })).toBe(
+    "\x1B[49;2u"
+  );
+  expect(
+    press("Digit1", "!", { shift: true, ctrl: true, unshifted: "1" })
+  ).toBe("\x1B[49;6u");
+  expect(press("KeyA", "A", { shift: true })).toBe("\x1B[97;2u");
   keys.free();
   term.free();
 });
@@ -162,45 +235,79 @@ test("keys encode with the terminal's modes", () => {
 test("under the kitty protocol's disambiguation, text that shift made goes as text", () => {
   const term = engine.terminalNew(10, 2);
   const keys = new KeyEncoder(engine);
-  const press = (code: string, key: string, mods: Partial<KeyInput> = {}): string =>
-    text(keys.encode(term, { code, key, action: "press", shift: false, ctrl: false, alt: false, meta: false, ...mods }));
+  const press = (
+    code: string,
+    key: string,
+    mods: Partial<KeyInput> = {}
+  ): string =>
+    text(
+      keys.encode(term, {
+        code,
+        key,
+        action: "press",
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+        ...mods,
+      })
+    );
   for (const flags of ["1", "3"]) {
-    term.write(utf8(`\x1b[>${flags}u`));
-    expect(press("Escape", "Escape")).toBe("\x1b[27u");
-    expect(press("KeyC", "c", { ctrl: true, unshifted: "c" })).toBe("\x1b[99;5u");
+    term.write(utf8(`\x1B[>${flags}u`));
+    expect(press("Escape", "Escape")).toBe("\x1B[27u");
+    expect(press("KeyC", "c", { ctrl: true, unshifted: "c" })).toBe(
+      "\x1B[99;5u"
+    );
     expect(press("KeyA", "A", { shift: true, unshifted: "a" })).toBe("A");
     expect(press("Semicolon", ":", { shift: true, unshifted: ";" })).toBe(":");
     expect(press("Period", ":", { shift: true, unshifted: "." })).toBe(":");
-    expect(press("Quote", '"', { shift: true, unshifted: "\u00e6" })).toBe('"');
+    expect(press("Quote", '"', { shift: true, unshifted: "\u00E6" })).toBe('"');
     expect(press("Backslash", "|", { shift: true, unshifted: "@" })).toBe("|");
     expect(press("Equal", "`", { shift: true, unshifted: "\\" })).toBe("`");
-    expect(press("Digit8", "{", { alt: true, shift: true, altComposed: true, unshifted: "8" })).toBe("{");
+    expect(
+      press("Digit8", "{", {
+        alt: true,
+        shift: true,
+        altComposed: true,
+        unshifted: "8",
+      })
+    ).toBe("{");
     expect(press("KeyA", "A", { shift: true })).toBe("A");
     expect(press("Digit1", "!", { shift: true })).toBe("!");
-    expect(press("Tab", "Tab", { shift: true })).toBe("\x1b[9;2u");
-    expect(press("Space", " ", { shift: true })).toBe("\x1b[32;2u");
-    expect(press("KeyA", "A", { shift: true, ctrl: true, unshifted: "a" })).toBe("\x1b[97;6u");
-    term.write(utf8("\x1b[<u"));
+    expect(press("Tab", "Tab", { shift: true })).toBe("\x1B[9;2u");
+    expect(press("Space", " ", { shift: true })).toBe("\x1B[32;2u");
+    expect(
+      press("KeyA", "A", { shift: true, ctrl: true, unshifted: "a" })
+    ).toBe("\x1B[97;6u");
+    term.write(utf8("\x1B[<u"));
   }
-  expect(press("Escape", "Escape")).toBe("\x1b");
-  term.write(utf8("\x1b[>11u"));
-  expect(press("Quote", '"', { shift: true, unshifted: "\u00e6" })).toBe("\x1b[230;2u");
-  term.write(utf8("\x1b[=15u"));
-  expect(press("Quote", '"', { shift: true, unshifted: "\u00e6" })).toBe("\x1b[230:34:39;2u");
-  term.write(utf8("\x1b[=31u"));
-  expect(press("Quote", '"', { shift: true, unshifted: "\u00e6" })).toBe("\x1b[230:34:39;2;34u");
-  expect(press("Digit8", "[", { alt: true, altComposed: true, unshifted: "8" })).toBe("\x1b[56;;91u");
-  term.write(utf8("\x1b[<u"));
+  expect(press("Escape", "Escape")).toBe("\x1B");
+  term.write(utf8("\x1B[>11u"));
+  expect(press("Quote", '"', { shift: true, unshifted: "\u00E6" })).toBe(
+    "\x1B[230;2u"
+  );
+  term.write(utf8("\x1B[=15u"));
+  expect(press("Quote", '"', { shift: true, unshifted: "\u00E6" })).toBe(
+    "\x1B[230:34:39;2u"
+  );
+  term.write(utf8("\x1B[=31u"));
+  expect(press("Quote", '"', { shift: true, unshifted: "\u00E6" })).toBe(
+    "\x1B[230:34:39;2;34u"
+  );
+  expect(
+    press("Digit8", "[", { alt: true, altComposed: true, unshifted: "8" })
+  ).toBe("\x1B[56;;91u");
+  term.write(utf8("\x1B[<u"));
   keys.free();
   term.free();
 });
 
 test("paste is encoded for the PTY and modes are queried", () => {
   expect(text(engine.encodePaste("a\nb", false))).toBe("a\rb");
-  expect(text(engine.encodePaste("a\nb", true))).toBe("\x1b[200~a\nb\x1b[201~");
+  expect(text(engine.encodePaste("a\nb", true))).toBe("\x1B[200~a\nb\x1B[201~");
   const term = engine.terminalNew(10, 2);
   expect(term.mode(2004)).toBe(false);
-  term.write(utf8("\x1b[?2004h"));
+  term.write(utf8("\x1B[?2004h"));
   expect(term.mode(2004)).toBe(true);
   term.resize(20, 4);
   expect([term.cols, term.rows]).toEqual([20, 4]);
@@ -212,8 +319,17 @@ test("the viewport scrolls through the history and stays there while output arri
   term.write(utf8("l1\r\nl2\r\nl3\r\nl4\r\nl5\r\nl6"));
   const render = new RenderState(engine);
   const rows = (frame: ReturnType<RenderState["update"]>) =>
-    frame.lines.map((l) => l.cells.map((c) => c.text || " ").join("").trimEnd());
-  expect(render.update(term).scrollbar).toEqual({ total: 6, offset: 3, len: 3 });
+    frame.lines.map((l) =>
+      l.cells
+        .map((c) => c.text || " ")
+        .join("")
+        .trimEnd()
+    );
+  expect(render.update(term).scrollbar).toEqual({
+    total: 6,
+    offset: 3,
+    len: 3,
+  });
   render.clean();
 
   term.scroll(-2);
@@ -239,7 +355,7 @@ test("the viewport scrolls through the history and stays there while output arri
   expect(frame.scrollbar).toEqual({ total: 8, offset: 5, len: 3 });
 
   expect(term.alternate).toBe(false);
-  term.write(utf8("\x1b[?1049h"));
+  term.write(utf8("\x1B[?1049h"));
   expect(term.alternate).toBe(true);
   expect(term.scrollbar).toEqual({ total: 3, offset: 0, len: 3 });
   term.scroll(-2);
@@ -274,7 +390,11 @@ test("a selection drags by cells, words and lines, copies wrapped lines whole, a
 
   term.write(utf8("\r\nsix"));
   expect(term.selectionText()).toBe("one two\nthree four fi");
-  expect(render.update(term).lines.map((l) => l.selection)).toEqual([[0, 9], [0, 2], undefined]);
+  expect(render.update(term).lines.map((l) => l.selection)).toEqual([
+    [0, 9],
+    [0, 2],
+    undefined,
+  ]);
   render.clean();
 
   const at = { x: 1.5, y: 0.5 };
@@ -290,7 +410,9 @@ test("a selection drags by cells, words and lines, copies wrapped lines whole, a
   term.select(undefined);
   expect(term.selected).toBe(false);
   expect(term.selectionText()).toBeUndefined();
-  expect(render.update(term).lines.every((l) => l.selection === undefined)).toBe(true);
+  expect(
+    render.update(term).lines.every((l) => l.selection === undefined)
+  ).toBe(true);
   gesture.free();
   render.free();
   term.free();
@@ -307,11 +429,15 @@ test("scrollback budget lifts for cross-target page growth and stays bounded aft
   expect(fresh.scrollbackMaxBytes).toBe(1_234_567);
   fresh.free();
 
-  const basic = engine.decodeSnapshot(readFileSync(`${here}fixtures/basic.ghostsnp`));
+  const basic = engine.decodeSnapshot(
+    readFileSync(`${here}fixtures/basic.ghostsnp`)
+  );
   expect(basic.scrollbackMaxBytes).toBe(10_000);
   basic.free();
 
-  const history = engine.decodeSnapshot(readFileSync(`${here}fixtures/history.ghostsnp`));
+  const history = engine.decodeSnapshot(
+    readFileSync(`${here}fixtures/history.ghostsnp`)
+  );
   expect(history.scrollbackMaxBytes).toBe(10 * 1024 * 1024);
   history.free();
 
@@ -329,14 +455,18 @@ test("scrollback budget lifts for cross-target page growth and stays bounded aft
   const term = streaming.ready();
   expect(term.scrollbackMaxBytes).toBeUndefined();
   term.write(utf8("live output\r\n".repeat(4000)));
-  while (streaming.stepAvailable() && streaming.nextPage()) {}
+  while (streaming.stepAvailable()) {
+    if (!streaming.nextPage()) {
+      break;
+    }
+  }
   const restored = streaming.release()!;
   expect(restored.scrollbackMaxBytes).toBe(oneShotBudget);
   expect(restored.primaryResidentBytes).toBeLessThanOrEqual(oneShotBudget);
   restored.free();
 
   const partial = new Decoder(engine, bytes.length);
-  partial.push(bytes.subarray(0, readyEnd(bytes)!));
+  partial.push(bytes.subarray(0, readyEnd(bytes)));
   partial.ready();
   const abandoned = partial.release()!;
   expect(abandoned.scrollbackMaxBytes).toBe(3 * 409_600);
@@ -357,10 +487,10 @@ test("mouse encoder classifies tracking modes and encodes SGR events", () => {
       ctrl?: boolean;
       alt?: boolean;
       anyButtonPressed?: boolean;
-    } = {},
+    } = {}
   ) => ({
     action,
-    ...(extra.button !== undefined ? { button: extra.button } : {}),
+    ...(extra.button === undefined ? {} : { button: extra.button }),
     x,
     y,
     shift: extra.shift ?? false,
@@ -371,58 +501,135 @@ test("mouse encoder classifies tracking modes and encodes SGR events", () => {
 
   expect(term.mouseTracking).toBe(false);
   expect(mouse.tracking(term)).toBe("none");
-  expect(text(mouse.encode(term, input("press", 3.2, 2.4, { button: "left" }), cell))).toBe("");
+  expect(
+    text(mouse.encode(term, input("press", 3.2, 2.4, { button: "left" }), cell))
+  ).toBe("");
 
-  term.write(utf8("\x1b[?1006h"));
+  term.write(utf8("\x1B[?1006h"));
   expect(term.mouseTracking).toBe(false);
   expect(mouse.tracking(term)).toBe("none");
 
-  term.write(utf8("\x1b[?1000h"));
+  term.write(utf8("\x1B[?1000h"));
   expect(term.mouseTracking).toBe(true);
   expect(mouse.tracking(term)).toBe("click");
-  expect(text(mouse.encode(term, input("press", 3.2, 2.4, { button: "left" }), cell))).toBe("\x1b[<0;4;3M");
-  expect(text(mouse.encode(term, input("release", 3.2, 2.4, { button: "left" }), cell))).toBe("\x1b[<0;4;3m");
-  expect(text(mouse.encode(term, input("press", 0.5, 0.5, { button: "middle" }), cell))).toBe("\x1b[<1;1;1M");
-  expect(text(mouse.encode(term, input("press", 0.5, 0.5, { button: "right" }), cell))).toBe("\x1b[<2;1;1M");
   expect(
-    text(mouse.encode(term, input("press", 0.5, 0.5, { button: "left", shift: true, alt: true, ctrl: true }), cell)),
-  ).toBe("\x1b[<28;1;1M");
-  expect(text(mouse.encode(term, input("motion", 4.5, 2.5, { button: "left", anyButtonPressed: true }), cell))).toBe("");
-  expect(text(mouse.encode(term, input("press", 3.2, 2.4, { button: "four" }), cell))).toBe("\x1b[<64;4;3M");
-  expect(text(mouse.encode(term, input("press", 3.2, 2.4, { button: "five" }), cell))).toBe("\x1b[<65;4;3M");
-  expect(text(mouse.encode(term, input("press", 3.2, 2.4, { button: "six" }), cell))).toBe("\x1b[<66;4;3M");
-  expect(text(mouse.encode(term, input("press", 3.2, 2.4, { button: "seven" }), cell))).toBe("\x1b[<67;4;3M");
+    text(mouse.encode(term, input("press", 3.2, 2.4, { button: "left" }), cell))
+  ).toBe("\x1B[<0;4;3M");
+  expect(
+    text(
+      mouse.encode(term, input("release", 3.2, 2.4, { button: "left" }), cell)
+    )
+  ).toBe("\x1B[<0;4;3m");
+  expect(
+    text(
+      mouse.encode(term, input("press", 0.5, 0.5, { button: "middle" }), cell)
+    )
+  ).toBe("\x1B[<1;1;1M");
+  expect(
+    text(
+      mouse.encode(term, input("press", 0.5, 0.5, { button: "right" }), cell)
+    )
+  ).toBe("\x1B[<2;1;1M");
+  expect(
+    text(
+      mouse.encode(
+        term,
+        input("press", 0.5, 0.5, {
+          button: "left",
+          shift: true,
+          alt: true,
+          ctrl: true,
+        }),
+        cell
+      )
+    )
+  ).toBe("\x1B[<28;1;1M");
+  expect(
+    text(
+      mouse.encode(
+        term,
+        input("motion", 4.5, 2.5, { button: "left", anyButtonPressed: true }),
+        cell
+      )
+    )
+  ).toBe("");
+  expect(
+    text(mouse.encode(term, input("press", 3.2, 2.4, { button: "four" }), cell))
+  ).toBe("\x1B[<64;4;3M");
+  expect(
+    text(mouse.encode(term, input("press", 3.2, 2.4, { button: "five" }), cell))
+  ).toBe("\x1B[<65;4;3M");
+  expect(
+    text(mouse.encode(term, input("press", 3.2, 2.4, { button: "six" }), cell))
+  ).toBe("\x1B[<66;4;3M");
+  expect(
+    text(
+      mouse.encode(term, input("press", 3.2, 2.4, { button: "seven" }), cell)
+    )
+  ).toBe("\x1B[<67;4;3M");
 
-  term.write(utf8("\x1b[?1002h"));
+  term.write(utf8("\x1B[?1002h"));
   expect(mouse.tracking(term)).toBe("drag");
   expect(text(mouse.encode(term, input("motion", 4.2, 2.4), cell))).toBe("");
-  expect(text(mouse.encode(term, input("motion", 4.2, 2.4, { button: "left", anyButtonPressed: true }), cell))).toBe(
-    "\x1b[<32;5;3M",
-  );
-  expect(text(mouse.encode(term, input("motion", 4.9, 2.9, { button: "left", anyButtonPressed: true }), cell))).toBe("");
-  expect(text(mouse.encode(term, input("motion", 5.1, 2.4, { button: "left", anyButtonPressed: true }), cell))).toBe(
-    "\x1b[<32;6;3M",
-  );
+  expect(
+    text(
+      mouse.encode(
+        term,
+        input("motion", 4.2, 2.4, { button: "left", anyButtonPressed: true }),
+        cell
+      )
+    )
+  ).toBe("\x1B[<32;5;3M");
+  expect(
+    text(
+      mouse.encode(
+        term,
+        input("motion", 4.9, 2.9, { button: "left", anyButtonPressed: true }),
+        cell
+      )
+    )
+  ).toBe("");
+  expect(
+    text(
+      mouse.encode(
+        term,
+        input("motion", 5.1, 2.4, { button: "left", anyButtonPressed: true }),
+        cell
+      )
+    )
+  ).toBe("\x1B[<32;6;3M");
   mouse.reset();
-  expect(text(mouse.encode(term, input("motion", 5.1, 2.4, { button: "left", anyButtonPressed: true }), cell))).toBe(
-    "\x1b[<32;6;3M",
-  );
+  expect(
+    text(
+      mouse.encode(
+        term,
+        input("motion", 5.1, 2.4, { button: "left", anyButtonPressed: true }),
+        cell
+      )
+    )
+  ).toBe("\x1B[<32;6;3M");
 
-  term.write(utf8("\x1b[?1003h"));
+  term.write(utf8("\x1B[?1003h"));
   expect(mouse.tracking(term)).toBe("any");
   mouse.reset();
-  expect(text(mouse.encode(term, input("motion", 6.2, 1.2), cell))).toBe("\x1b[<35;7;2M");
+  expect(text(mouse.encode(term, input("motion", 6.2, 1.2), cell))).toBe(
+    "\x1B[<35;7;2M"
+  );
   expect(text(mouse.encode(term, input("motion", 6.8, 1.8), cell))).toBe("");
-  expect(text(mouse.encode(term, input("motion", 7.1, 1.2), cell))).toBe("\x1b[<35;8;2M");
+  expect(text(mouse.encode(term, input("motion", 7.1, 1.2), cell))).toBe(
+    "\x1B[<35;8;2M"
+  );
 
-  term.write(utf8("\x1b[?1000h"));
+  term.write(utf8("\x1B[?1000h"));
   expect(mouse.tracking(term)).toBe("click");
 
-  term.write(utf8("\x1b[?1002h\x1b[?1002l"));
+  term.write(utf8("\x1B[?1002h\x1B[?1002l"));
   expect(mouse.tracking(term)).toBe("none");
-  expect(text(mouse.encode(term, input("press", 1.2, 1.2, { button: "left" }), cell))).toBe("");
+  expect(
+    text(mouse.encode(term, input("press", 1.2, 1.2, { button: "left" }), cell))
+  ).toBe("");
 
-  term.write(utf8("\x1b[?1000l\x1b[?1003l"));
+  term.write(utf8("\x1B[?1000l\x1B[?1003l"));
   expect(term.mouseTracking).toBe(false);
   expect(mouse.tracking(term)).toBe("none");
 
@@ -434,13 +641,29 @@ test("row styles preserve wide flags, graphemes and independent blank background
   const term = engine.terminalNew(12, 2);
   const state = new RenderState(engine);
   try {
-    term.write(utf8("\x1b[1;38;2;10;20;30ma漢e\u0301b\x1b[0m\x1b[48;2;1;2;3m\x1b[2X\x1b[2C\x1b[48;2;4;5;6m\x1b[2X\x1b[0m\x1b[2Cz"));
+    term.write(
+      utf8(
+        "\x1B[1;38;2;10;20;30ma漢e\u0301b\x1B[0m\x1B[48;2;1;2;3m\x1B[2X\x1B[2C\x1B[48;2;4;5;6m\x1B[2X\x1B[0m\x1B[2Cz"
+      )
+    );
     const row = state.update(term).lines[0]!.cells;
-    expect(row.slice(0, 5).map((c) => c.text)).toEqual(["a", "漢", "", "e\u0301", "b"]);
+    expect(row.slice(0, 5).map((c) => c.text)).toEqual([
+      "a",
+      "漢",
+      "",
+      "e\u0301",
+      "b",
+    ]);
     expect(row[1]!.flags).toBe(FLAG.BOLD | FLAG.WIDE);
     expect(row[2]!.flags & FLAG.SPACER).toBe(FLAG.SPACER);
-    expect(row[3]).toMatchObject({ flags: FLAG.BOLD, fg: 0x0a141e });
-    expect(row.slice(5, 10).map((c) => c.bg)).toEqual([0x010203, 0x010203, 0x040506, 0x040506, NO_COLOR]);
+    expect(row[3]).toMatchObject({ flags: FLAG.BOLD, fg: 0x0a_14_1e });
+    expect(row.slice(5, 10).map((c) => c.bg)).toEqual([
+      0x01_02_03,
+      0x01_02_03,
+      0x04_05_06,
+      0x04_05_06,
+      NO_COLOR,
+    ]);
   } finally {
     state.free();
     term.free();

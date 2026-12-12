@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+
 import { beforeAll, expect, test } from "vitest";
 
-import { Engine, readyEnd } from "../../src/engine/index.ts";
-import { type Attached, type ErrorMessage, type Frame, FrameType } from "../../src/proto/index.ts";
-
 import { Attachment } from "../../src/client/attachment.ts";
+import { Engine, readyEnd } from "../../src/engine/index.ts";
+import { FrameType } from "../../src/proto/index.ts";
+import type { Attached, ErrorMessage, Frame } from "../../src/proto/index.ts";
 import { output, session, welcome } from "./bodies.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -22,7 +23,8 @@ function json(type: FrameType, body: unknown): Frame {
   return frame(type, new TextEncoder().encode(JSON.stringify(body)));
 }
 
-const outputFrame = (offset: number, text: string) => frame(FrameType.Output, output(offset, text));
+const outputFrame = (offset: number, text: string) =>
+  frame(FrameType.Output, output(offset, text));
 
 function attached(offset: number, marker: number, bytes: Uint8Array): Frame {
   const body: Attached = {
@@ -50,14 +52,28 @@ test("bootstraps, holds after a resize, and resumes", () => {
   const a = new Attachment(engine);
   a.open(welcome("inc"));
   expect(a.handle(attached(100, 2, bytes))).toEqual([]);
-  expect(a.handle(frame(FrameType.Snapshot, bytes.subarray(0, ready - 1)))).toEqual([]);
-  expect(a.handle(frame(FrameType.Snapshot, bytes.subarray(ready - 1, ready)))).toEqual([{ type: "screen" }]);
-  expect(a.handle(frame(FrameType.SnapshotReady, new Uint8Array()))).toEqual([]);
+  expect(
+    a.handle(frame(FrameType.Snapshot, bytes.subarray(0, ready - 1)))
+  ).toEqual([]);
+  expect(
+    a.handle(frame(FrameType.Snapshot, bytes.subarray(ready - 1, ready)))
+  ).toEqual([{ type: "screen" }]);
+  expect(a.handle(frame(FrameType.SnapshotReady, new Uint8Array()))).toEqual(
+    []
+  );
   expect(a.term()!.formatPlain().trimEnd()).toBe("one\ntwo");
-  expect(a.handle(outputFrame(100, "x"))).toEqual([{ type: "output", bytes: new TextEncoder().encode("x") }]);
-  expect(a.handle(json(FrameType.Resized, { seq: 3, offset: 101, cols: 20, rows: 5 }))).toEqual([]);
+  expect(a.handle(outputFrame(100, "x"))).toEqual([
+    { type: "output", bytes: new TextEncoder().encode("x") },
+  ]);
+  expect(
+    a.handle(
+      json(FrameType.Resized, { seq: 3, offset: 101, cols: 20, rows: 5 })
+    )
+  ).toEqual([]);
   expect(a.handle(outputFrame(101, "y"))).toEqual([]);
-  expect(a.handle(frame(FrameType.Snapshot, bytes.subarray(ready)))).toEqual([]);
+  expect(a.handle(frame(FrameType.Snapshot, bytes.subarray(ready)))).toEqual(
+    []
+  );
   expect(a.handle(frame(FrameType.SnapshotEnd, new Uint8Array()))).toEqual([
     { type: "resized", cols: 20, rows: 5 },
     { type: "output", bytes: new TextEncoder().encode("y") },
@@ -65,20 +81,35 @@ test("bootstraps, holds after a resize, and resumes", () => {
   expect(a.term()!.formatPlain().trimEnd()).toBe("one\ntwo\nxy");
   expect(a.term()!.cols).toBe(20);
   expect(a.resume()).toEqual({ incarnation: "inc", offset: 102, marker: 3 });
-  const resumed: Attached = { offset: 102, marker: 3, cols: 20, rows: 5, session: session("s") };
-  expect(a.handle(json(FrameType.Attached, resumed))).toEqual([{ type: "resumed" }]);
-  expect(() => a.handle(outputFrame(5, "z"))).toThrow(expect.objectContaining({ kind: "desync", message: expect.stringMatching(/OUTPUT at 5/) }));
-  expect(() => a.handle(json(FrameType.Resized, { seq: 9, offset: 102, cols: 1, rows: 1 }))).toThrow(
-    expect.objectContaining({ kind: "desync" }),
-  );
-  expect(a.handle(json(FrameType.Exited, { seq: 4, offset: 102, exit: { code: 0 } }))).toEqual([
-    { type: "exited", exit: { code: 0 } },
+  const resumed: Attached = {
+    offset: 102,
+    marker: 3,
+    cols: 20,
+    rows: 5,
+    session: session("s"),
+  };
+  expect(a.handle(json(FrameType.Attached, resumed))).toEqual([
+    { type: "resumed" },
   ]);
+  expect(() => a.handle(outputFrame(5, "z"))).toThrow(
+    expect.objectContaining({
+      kind: "desync",
+      message: expect.stringMatching(/OUTPUT at 5/u) as unknown,
+    })
+  );
+  expect(() =>
+    a.handle(json(FrameType.Resized, { seq: 9, offset: 102, cols: 1, rows: 1 }))
+  ).toThrow(expect.objectContaining({ kind: "desync" }));
+  expect(
+    a.handle(json(FrameType.Exited, { seq: 4, offset: 102, exit: { code: 0 } }))
+  ).toEqual([{ type: "exited", exit: { code: 0 } }]);
   expect(a.ended()).toBe(true);
   expect(a.closed()).toBe(false);
   expect(a.resume()).toBeUndefined();
   expect(a.term()!.formatPlain().trimEnd()).toBe("one\ntwo\nxy");
-  expect(() => a.handle(outputFrame(102, "late"))).toThrow(/outside the stream/);
+  expect(() => a.handle(outputFrame(102, "late"))).toThrow(
+    /outside the stream/u
+  );
   expect(a.term()!.formatPlain().trimEnd()).toBe("one\ntwo\nxy");
   a.free();
 });
@@ -86,8 +117,16 @@ test("bootstraps, holds after a resize, and resumes", () => {
 test("a resume needs a terminal", () => {
   const a = new Attachment(engine);
   a.open(welcome("inc"));
-  const resumed: Attached = { offset: 0, marker: 0, cols: 10, rows: 3, session: session("s") };
-  expect(() => a.handle(json(FrameType.Attached, resumed))).toThrow(/resume without a terminal/);
+  const resumed: Attached = {
+    offset: 0,
+    marker: 0,
+    cols: 10,
+    rows: 3,
+    session: session("s"),
+  };
+  expect(() => a.handle(json(FrameType.Attached, resumed))).toThrow(
+    /resume without a terminal/u
+  );
   a.free();
 });
 
@@ -97,14 +136,22 @@ test("an EXITED during a bootstrap waits for SNAPSHOT_END", () => {
   const a = new Attachment(engine);
   a.open(welcome("inc"));
   a.handle(attached(100, 0, bytes));
-  expect(a.handle(frame(FrameType.Snapshot, bytes.subarray(0, ready)))).toEqual([{ type: "screen" }]);
+  expect(a.handle(frame(FrameType.Snapshot, bytes.subarray(0, ready)))).toEqual(
+    [{ type: "screen" }]
+  );
   a.handle(frame(FrameType.SnapshotReady, new Uint8Array()));
-  expect(a.handle(json(FrameType.Exited, { seq: 1, offset: 100, exit: { code: 3 } }))).toEqual([]);
+  expect(
+    a.handle(json(FrameType.Exited, { seq: 1, offset: 100, exit: { code: 3 } }))
+  ).toEqual([]);
   expect(a.ended()).toBe(false);
   a.handle(frame(FrameType.Snapshot, bytes.subarray(ready)));
-  expect(a.handle(frame(FrameType.SnapshotEnd, new Uint8Array()))).toEqual([{ type: "exited", exit: { code: 3 } }]);
+  expect(a.handle(frame(FrameType.SnapshotEnd, new Uint8Array()))).toEqual([
+    { type: "exited", exit: { code: 3 } },
+  ]);
   expect(a.ended()).toBe(true);
-  expect(() => a.handle(frame(FrameType.SnapshotEnd, new Uint8Array()))).toThrow(/outside a bootstrap/);
+  expect(() =>
+    a.handle(frame(FrameType.SnapshotEnd, new Uint8Array()))
+  ).toThrow(/outside a bootstrap/u);
   expect(a.ended()).toBe(true);
   a.free();
 });
@@ -117,9 +164,14 @@ test("a snapshot cut before FINISH is a protocol error", () => {
   a.handle(attached(0, 0, bytes));
   a.handle(frame(FrameType.Snapshot, bytes.subarray(0, ready)));
   a.handle(frame(FrameType.SnapshotReady, new Uint8Array()));
-  a.handle(frame(FrameType.Snapshot, bytes.subarray(ready, bytes.length - 1)));
-  expect(() => a.handle(frame(FrameType.SnapshotEnd, new Uint8Array()))).toThrow(
-    expect.objectContaining({ kind: "protocol", message: expect.stringMatching(/FINISH/) }),
+  a.handle(frame(FrameType.Snapshot, bytes.subarray(ready, -1)));
+  expect(() =>
+    a.handle(frame(FrameType.SnapshotEnd, new Uint8Array()))
+  ).toThrow(
+    expect.objectContaining({
+      kind: "protocol",
+      message: expect.stringMatching(/FINISH/u) as unknown,
+    })
   );
   a.free();
 });
@@ -144,17 +196,25 @@ test("the cursor keeps the incarnation it was obtained under", () => {
 
 test("a gap discards and errors classify", () => {
   const a = new Attachment(engine);
-  expect(a.handle(json(FrameType.Gap, { from: 1, to: 9 }))).toEqual([{ type: "gap" }]);
+  expect(a.handle(json(FrameType.Gap, { from: 1, to: 9 }))).toEqual([
+    { type: "gap" },
+  ]);
   expect(a.ended()).toBe(false);
-  expect(() => a.handle(frame(FrameType.Gap, new TextEncoder().encode("{")))).toThrow(/malformed/);
+  expect(() =>
+    a.handle(frame(FrameType.Gap, new TextEncoder().encode("{")))
+  ).toThrow(/malformed/u);
   const soft: ErrorMessage = { code: "read_only", message: "" };
-  expect(a.handle(json(FrameType.Error, soft))).toEqual([{ type: "error", error: soft }]);
+  expect(a.handle(json(FrameType.Error, soft))).toEqual([
+    { type: "error", error: soft },
+  ]);
   expect(a.ended()).toBe(false);
   const hard: ErrorMessage = { code: "too_slow", message: "" };
   a.handle(json(FrameType.Error, hard));
   expect(a.ended()).toBe(true);
   expect(a.closed()).toBe(true);
-  expect(() => a.handle(json(FrameType.Welcome, {}))).toThrow(/on an attachment/);
+  expect(() => a.handle(json(FrameType.Welcome, {}))).toThrow(
+    /on an attachment/u
+  );
 });
 
 test("held bootstrap overflow ends without a resume and allows a fresh open", () => {
@@ -166,8 +226,12 @@ test("held bootstrap overflow ends without a resume and allows a fresh open", ()
   a.handle(frame(FrameType.Snapshot, bytes.subarray(0, ready)));
   a.handle(json(FrameType.Resized, { seq: 1, offset: 100, cols: 20, rows: 5 }));
   const chunk = "x".repeat(64 * 1024);
-  for (let i = 0; i < 63; i++) expect(a.handle(outputFrame(100 + i * chunk.length, chunk))).toEqual([]);
-  expect(() => a.handle(outputFrame(100 + 63 * chunk.length, chunk))).toThrow(expect.objectContaining({ kind: "desync" }));
+  for (let i = 0; i < 63; i++) {
+    expect(a.handle(outputFrame(100 + i * chunk.length, chunk))).toEqual([]);
+  }
+  expect(() => a.handle(outputFrame(100 + 63 * chunk.length, chunk))).toThrow(
+    expect.objectContaining({ kind: "desync" })
+  );
   expect(a.ended()).toBe(true);
   expect(a.closed()).toBe(false);
   expect(a.resume()).toBeUndefined();

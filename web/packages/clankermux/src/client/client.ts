@@ -1,8 +1,9 @@
 import type { Event, Method, Methods, Peer, Session } from "../proto/index.ts";
-
-import { ClientError, type SocketClose } from "./connection.ts";
+import { ClientError } from "./connection.ts";
+import type { SocketClose } from "./connection.ts";
 import { Listeners } from "./listeners.ts";
-import { type MountHost, type MountOptions, type Terminal, mountOn } from "./mount.ts";
+import { mountOn } from "./mount.ts";
+import type { MountHost, MountOptions, Terminal } from "./mount.ts";
 import { SessionClient } from "./sessions.ts";
 import type { Failure, Link, ToPage, ToWorker } from "./worker.ts";
 
@@ -16,7 +17,9 @@ export interface ConnectOptions {
   /** ghostty-vt.wasm, resolved against the page, or a function that
    * resolves the WASM URL (or `undefined` when unsupported) for the
    * server's `WELCOME.engine`. */
-  wasm: string | ((engine: string) => string | undefined | Promise<string | undefined>);
+  wasm:
+    | string
+    | ((engine: string) => string | undefined | Promise<string | undefined>);
   /** The name and version the client gives in `HELLO`, which the
    * session's `attachments` list; `clankermux-web` and this package's
    * version by default. */
@@ -25,13 +28,21 @@ export interface ConnectOptions {
    * an established connection closed, or the failed attempt count from
    * `1`). By default, `4xxx` close codes (`4000`–`4999`) are not retried
    * and all others are. */
-  shouldReconnect?: (close: SocketClose, attempt: number) => boolean | Promise<boolean>;
+  shouldReconnect?: (
+    close: SocketClose,
+    attempt: number
+  ) => boolean | Promise<boolean>;
 }
 
 interface ClientHooks {
   resolveUrl?: () => string | Promise<string>;
-  resolveWasm?: (engine: string) => string | undefined | Promise<string | undefined>;
-  shouldReconnect?: (close: SocketClose, attempt: number) => boolean | Promise<boolean>;
+  resolveWasm?: (
+    engine: string
+  ) => string | undefined | Promise<string | undefined>;
+  shouldReconnect?: (
+    close: SocketClose,
+    attempt: number
+  ) => boolean | Promise<boolean>;
 }
 
 /** Events were lost: the server restarted (a new `incarnation`), or more
@@ -49,24 +60,34 @@ export interface EventGap {
  * loading WASM. Follow connection and engine failures via `onLink`.
  */
 export function connect(options: ConnectOptions): Promise<Client> {
-  const resolveUrl = typeof options.url === "function" ? options.url : undefined;
-  const resolveWasm = typeof options.wasm === "function" ? options.wasm : undefined;
+  const resolveUrl =
+    typeof options.url === "function" ? options.url : undefined;
+  const resolveWasm =
+    typeof options.wasm === "function" ? options.wasm : undefined;
   return new Promise((resolve, reject) => {
     const client = new Client(
       options.worker,
       (error) => {
-        if (error === undefined) resolve(client);
-        else reject(error);
+        if (error === undefined) {
+          resolve(client);
+        } else {
+          reject(error);
+        }
       },
       {
         ...(resolveUrl && { resolveUrl }),
         ...(resolveWasm && { resolveWasm }),
-        ...(options.shouldReconnect && { shouldReconnect: options.shouldReconnect }),
-      },
+        ...(options.shouldReconnect && {
+          shouldReconnect: options.shouldReconnect,
+        }),
+      }
     );
     client.post({
       type: "init",
-      wasm: typeof options.wasm === "string" ? new URL(options.wasm, location.href).toString() : undefined,
+      wasm:
+        typeof options.wasm === "string"
+          ? new URL(options.wasm, location.href).toString()
+          : undefined,
       url: typeof options.url === "string" ? options.url : undefined,
       client: options.client,
       ...(options.shouldReconnect && { shouldReconnect: true }),
@@ -83,87 +104,130 @@ export class Client extends SessionClient {
   private nextId = 1;
   private readonly pending = new Map<
     number,
-    { resolve: (result: unknown) => void; reject: (err: Error) => void; done: () => void }
+    {
+      resolve: (result: unknown) => void;
+      reject: (err: Error) => void;
+      done: () => void;
+    }
   >();
-  private readonly mounts = new Map<number, { terminal: Terminal; receive: (message: ToPage) => void }>();
+  private readonly mounts = new Map<
+    number,
+    { terminal: Terminal; receive: (message: ToPage) => void }
+  >();
   private readonly sessionListeners = new Listeners<Session[]>();
   private readonly linkListeners = new Listeners<Link>();
-  private readonly eventListeners = new Set<(event: Event | EventGap) => void>();
+  private readonly eventListeners = new Set<
+    (event: Event | EventGap) => void
+  >();
   private started = false;
   private closed = false;
 
-  /** @internal Use `connect`. */
+  private readonly worker: Worker;
+  private readonly hooks: ClientHooks;
+  /** @internal */
   constructor(
-    private readonly worker: Worker,
+    worker: Worker,
     started: (error?: Error) => void,
-    private readonly hooks: ClientHooks = {},
+    hooks: ClientHooks = {}
   ) {
     super();
+    this.worker = worker;
+    this.hooks = hooks;
+
     const failStartIfWorkerDidNotLoad = (e: ErrorEvent) => {
-      if (this.started) return;
+      if (this.started) {
+        return;
+      }
       e.preventDefault();
-      started(new Error(`the worker failed: ${e.message || "it did not load"}`));
+      started(
+        new Error(`the worker failed: ${e.message || "it did not load"}`)
+      );
       this.close();
     };
     worker.onerror = failStartIfWorkerDidNotLoad;
     worker.onmessage = (e: MessageEvent<ToPage>) => {
       const message = e.data;
       switch (message.type) {
-        case "ready":
+        case "ready": {
           this.started = true;
           started();
           break;
-        case "failed":
+        }
+        case "failed": {
           started(new Error(message.message));
           this.close();
           break;
-        case "url":
+        }
+        case "url": {
           void this.resolveUrl(message.id);
           break;
-        case "wasm":
+        }
+        case "wasm": {
           void this.resolveWasm(message.id, message.engine);
           break;
-        case "shouldReconnect":
+        }
+        case "shouldReconnect": {
           void this.decideReconnect(message.id, message.close, message.attempt);
           break;
+        }
         case "reply": {
           const waiter = this.pending.get(message.id);
           this.pending.delete(message.id);
           waiter?.done();
-          if (message.error) waiter?.reject(errorOf(message.error));
-          else waiter?.resolve(message.result);
+          if (message.error) {
+            waiter?.reject(errorOf(message.error));
+          } else {
+            waiter?.resolve(message.result);
+          }
           break;
         }
-        case "connection":
+        case "connection": {
           this.linkListeners.emit(message.link);
           break;
-        case "sessions":
+        }
+        case "sessions": {
           this.sessionListeners.emit(message.sessions);
           break;
-        case "event":
-          for (const listener of this.eventListeners) listener(message.event);
+        }
+        case "event": {
+          for (const listener of this.eventListeners) {
+            listener(message.event);
+          }
           break;
-        case "gap":
-          for (const listener of this.eventListeners) listener({ event: "gap", incarnation: message.incarnation });
+        }
+        case "gap": {
+          for (const listener of this.eventListeners) {
+            listener({ event: "gap", incarnation: message.incarnation });
+          }
           break;
-        default:
+        }
+        default: {
           this.mounts.get(message.mount)?.receive(message);
+        }
       }
     };
   }
 
   /** @internal */
   post(message: ToWorker): void {
-    if (!this.closed) this.worker.postMessage(message);
+    if (!this.closed) {
+      this.worker.postMessage(message);
+    }
   }
 
   private async resolveUrl(id: number): Promise<void> {
     try {
       const url = await this.hooks.resolveUrl?.();
-      if (typeof url !== "string") throw new Error("url resolver did not return a string");
+      if (typeof url !== "string") {
+        throw new TypeError("url resolver did not return a string");
+      }
       this.post({ type: "url", id, url });
-    } catch (err) {
-      this.post({ type: "url", id, error: err instanceof Error ? err.message : String(err) });
+    } catch (error) {
+      this.post({
+        type: "url",
+        id,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -173,14 +237,26 @@ export class Client extends SessionClient {
       if (wasm === undefined || wasm === "") {
         this.post({ type: "wasm", id });
       } else {
-        this.post({ type: "wasm", id, wasm: new URL(wasm, location.href).toString() });
+        this.post({
+          type: "wasm",
+          id,
+          wasm: new URL(wasm, location.href).toString(),
+        });
       }
-    } catch (err) {
-      this.post({ type: "wasm", id, error: err instanceof Error ? err.message : String(err) });
+    } catch (error) {
+      this.post({
+        type: "wasm",
+        id,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
-  private async decideReconnect(id: number, close: SocketClose, attempt: number): Promise<void> {
+  private async decideReconnect(
+    id: number,
+    close: SocketClose,
+    attempt: number
+  ): Promise<void> {
     let retry: boolean;
     try {
       retry = Boolean(await this.hooks.shouldReconnect?.(close, attempt));
@@ -193,18 +269,29 @@ export class Client extends SessionClient {
   protected call<M extends Method>(
     method: M,
     params: Methods[M]["params"],
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal }
   ): Promise<Methods[M]["result"]> {
-    if (this.closed) return Promise.reject(new ClientError("closed", "closed"));
+    if (this.closed) {
+      return Promise.reject(new ClientError("closed", "closed"));
+    }
     const signal = options?.signal;
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      const cancelOnServer = () => this.post({ type: "cancel", id });
+      const cancelOnServer = () => {
+        this.post({ type: "cancel", id });
+      };
       const done = () => signal?.removeEventListener("abort", cancelOnServer);
-      this.pending.set(id, { resolve: resolve as (result: unknown) => void, reject, done });
+      this.pending.set(id, {
+        resolve: resolve as (result: unknown) => void,
+        reject,
+        done,
+      });
       this.post({ type: "request", id, method, params });
-      if (signal?.aborted) cancelOnServer();
-      else signal?.addEventListener("abort", cancelOnServer, { once: true });
+      if (signal?.aborted === true) {
+        cancelOnServer();
+      } else {
+        signal?.addEventListener("abort", cancelOnServer, { once: true });
+      }
     });
   }
 
@@ -227,17 +314,25 @@ export class Client extends SessionClient {
    * `EventGap` says they cannot be. */
   onEvent(listener: (event: Event | EventGap) => void): () => void {
     this.eventListeners.add(listener);
-    return () => void this.eventListeners.delete(listener);
+    return () => {
+      this.eventListeners.delete(listener);
+    };
   }
 
   /** Mounts a terminal on `options.canvas`, attached to `options.session`
    * if given, on this client's connection. */
   mount(options: MountOptions): Terminal {
-    if (this.closed) throw new ClientError("closed", "closed");
+    if (this.closed) {
+      throw new ClientError("closed", "closed");
+    }
     const id = this.nextId++;
     const host: MountHost = {
-      send: (message) => this.post(message),
-      disposed: () => void this.mounts.delete(id),
+      send: (message) => {
+        this.post(message);
+      },
+      disposed: () => {
+        this.mounts.delete(id);
+      },
     };
     const mounted = mountOn(host, id, options);
     this.mounts.set(id, mounted);
@@ -254,8 +349,12 @@ export class Client extends SessionClient {
   /** Disposes the terminals and terminates the worker, which ends the
    * connection; requests in flight reject with `closed`. */
   close(): void {
-    if (this.closed) return;
-    for (const { terminal } of [...this.mounts.values()]) terminal.dispose();
+    if (this.closed) {
+      return;
+    }
+    for (const { terminal } of this.mounts.values()) {
+      terminal.dispose();
+    }
     this.closed = true;
     this.worker.onmessage = null;
     this.worker.terminate();
@@ -271,5 +370,10 @@ export class Client extends SessionClient {
 }
 
 function errorOf(failure: Failure): ClientError {
-  return new ClientError(failure.kind, failure.message, failure.server, failure.close);
+  return new ClientError(
+    failure.kind,
+    failure.message,
+    failure.server,
+    failure.close
+  );
 }

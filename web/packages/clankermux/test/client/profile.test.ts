@@ -12,7 +12,9 @@ test("computed colours normalise to #rrggbb", () => {
 });
 
 test("the profile carries only the colours that parsed", () => {
-  expect(profileFrom({ fg: "rgb(1, 2, 3)", bg: "nope", cursor: "#fff" }, "dark")).toEqual({
+  expect(
+    profileFrom({ fg: "rgb(1, 2, 3)", bg: "nope", cursor: "#fff" }, "dark")
+  ).toEqual({
     scheme: "dark",
     fg: "#010203",
     cursor: "#ffffff",
