@@ -585,10 +585,7 @@ async fn seen_survives_park_and_restore() {
         ("e", StatusReason::Ack)
     );
     assert_eq!(attention_changed(&mut c).await, None);
-    let generation = wait_parked(&state, &id, "session.json", |json| {
-        !json.contains("\"seen\":false")
-    })
-    .await;
+    let generation = wait_parked(&state, &id, |json| !json.contains("\"seen\":false")).await;
     let json = std::fs::read_to_string(generation.join("session.json")).unwrap();
     assert!(json.contains("\"attachments\":[]"), "{json}");
     drop(c);
@@ -616,15 +613,9 @@ async fn an_ack_after_the_exit_of_a_kept_session_parks_it_again() {
             "printf '\\033]7501;state=done:id=d\\033\\\\'; exit 0"]}))
         .await;
     c.wait_exit(&session.id).await;
-    wait_parked(&state, &session.id, "session.json", |json| {
-        json.contains("\"seen\":false")
-    })
-    .await;
+    wait_parked(&state, &session.id, |json| json.contains("\"seen\":false")).await;
     c.ok("ack", json!({"session": session.id})).await;
-    wait_parked(&state, &session.id, "session.json", |json| {
-        json.contains("\"seen\":true")
-    })
-    .await;
+    wait_parked(&state, &session.id, |json| json.contains("\"seen\":true")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -672,15 +663,9 @@ async fn an_ack_of_a_running_session_reaches_its_next_park() {
     let mut c = client(&a).await;
     let session = c.create(json!({"argv": ["/bin/cat"]})).await;
     c.ok("send", report(&session.id, "state=done:id=d")).await;
-    wait_parked(&state, &session.id, "session.json", |json| {
-        json.contains("\"seen\":false")
-    })
-    .await;
+    wait_parked(&state, &session.id, |json| json.contains("\"seen\":false")).await;
     c.ok("ack", json!({"session": session.id})).await;
-    wait_parked(&state, &session.id, "session.json", |json| {
-        json.contains("\"seen\":true")
-    })
-    .await;
+    wait_parked(&state, &session.id, |json| json.contains("\"seen\":true")).await;
     c.ok("signal", json!({"session": session.id, "signal": "KILL"}))
         .await;
 }

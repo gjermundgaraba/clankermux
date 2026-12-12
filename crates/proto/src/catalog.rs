@@ -229,7 +229,7 @@ methods! {
         examples [("params/resize", "empty/basic"), ("params/resize-policy", "empty/basic")],
         "Sets the session's size, its size policy, or both.";
     Read "read" Read (ReadParams) -> Read,
-        errors [InvalidRequest, NoSuchSession, ScopeUnavailable, EngineMismatch, Internal],
+        errors [InvalidRequest, NoSuchSession, ScopeUnavailable, Internal],
         examples [("params/read", "read/running"), ("params/read-scoped", "read/truncated")],
         "The session's screen, history or last command, as text, VT or HTML.";
     Tail "tail" Read (TailParams) -> Tail,

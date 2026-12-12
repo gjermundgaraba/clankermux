@@ -47,26 +47,54 @@ fn unavailable(message: &str) -> Fail {
     (ErrorCode::ScopeUnavailable, message.into())
 }
 
-fn text_lines(text: &str) -> String {
-    let mut out = text.lines().collect::<Vec<_>>().join("\n");
+fn text_lines(text: &str, skip: usize) -> String {
+    let mut out = text.lines().skip(skip).collect::<Vec<_>>().join("\n");
     if !out.is_empty() {
         out.push('\n');
     }
     out
 }
 
-#[derive(Default)]
 struct Text {
     text: String,
     truncated: bool,
 }
 
-fn format_rows(
-    term: &Term,
-    format: ReadFormat,
-    from: ScrollbackRow,
-    budget: usize,
-) -> Result<Text, Fail> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rows {
+    Screen(usize),
+    History,
+    Alternate,
+    LastCommand,
+}
+
+impl Rows {
+    fn of(p: &ReadParams) -> Result<Rows, Fail> {
+        Ok(match (p.scope.unwrap_or_default(), p.scrollback) {
+            (ReadScope::Screen, history) => Rows::Screen(history.unwrap_or(0) as usize),
+            (_, Some(_)) => {
+                return Err((
+                    ErrorCode::InvalidRequest,
+                    "scrollback is for scope screen only".into(),
+                ));
+            }
+            (ReadScope::History, None) => Rows::History,
+            (ReadScope::Alternate, None) => Rows::Alternate,
+            (ReadScope::LastCommand, None) => Rows::LastCommand,
+        })
+    }
+}
+
+fn from_terminal(term: &Term, rows: Rows, format: ReadFormat, budget: usize) -> Result<Text, Fail> {
+    let from = match rows {
+        Rows::Screen(lines) => term.history_start(lines).map_err(internal)?,
+        Rows::History => ScrollbackRow(0),
+        Rows::Alternate if term.alternate_screen() => term.screen_top().map_err(internal)?,
+        Rows::Alternate => {
+            return Err(unavailable("the session is not on the alternate screen"));
+        }
+        Rows::LastCommand => unreachable!("read from the stream"),
+    };
     let run = |row: ScrollbackRow| {
         formatter::format(
             term,
@@ -88,7 +116,16 @@ fn format_rows(
         .map_err(internal)
     };
     if format == ReadFormat::Text {
-        let mut text = text_lines(&run(from)?);
+        let mut text = if let Rows::Screen(lines) = rows
+            && lines > 0
+            && from.0 > 0
+            && run(term.history_start(0).map_err(internal)?)?.is_empty()
+        {
+            let history = run(ScrollbackRow(0))?;
+            text_lines(&history, history.lines().count().saturating_sub(lines))
+        } else {
+            text_lines(&run(from)?, 0)
+        };
         let truncated = fit_json(&mut text, budget);
         return Ok(Text { text, truncated });
     }
@@ -123,47 +160,6 @@ fn format_rows(
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Rows {
-    Screen { history: Option<usize> },
-    Alternate,
-    LastCommand,
-}
-
-impl Rows {
-    fn of(p: &ReadParams) -> Result<Rows, Fail> {
-        Ok(match (p.scope.unwrap_or_default(), p.scrollback) {
-            (ReadScope::Screen, history) => Rows::Screen {
-                history: Some(history.unwrap_or(0) as usize),
-            },
-            (_, Some(_)) => {
-                return Err((
-                    ErrorCode::InvalidRequest,
-                    "scrollback is for scope screen only".into(),
-                ));
-            }
-            (ReadScope::History, None) => Rows::Screen { history: None },
-            (ReadScope::Alternate, None) => Rows::Alternate,
-            (ReadScope::LastCommand, None) => Rows::LastCommand,
-        })
-    }
-}
-
-fn from_terminal(term: &Term, rows: Rows, format: ReadFormat, budget: usize) -> Result<Text, Fail> {
-    let from = match rows {
-        Rows::Screen {
-            history: Some(history),
-        } => term.history_start(history).map_err(internal)?,
-        Rows::Screen { history: None } => ScrollbackRow(0),
-        Rows::Alternate if term.alternate_screen() => term.screen_top().map_err(internal)?,
-        Rows::Alternate => {
-            return Err(unavailable("the session is not on the alternate screen"));
-        }
-        Rows::LastCommand => unreachable!("read from the stream"),
-    };
-    format_rows(term, format, from, budget)
-}
-
 fn last_command_bytes(s: &Session) -> Result<(Vec<u8>, bool), Fail> {
     let command = s
         .commands
@@ -190,7 +186,7 @@ fn replay(
     term.set_scrollback_max_bytes(scrollback_limit)
         .map_err(internal)?;
     term.vt_write(bytes);
-    format_rows(&term, format, ScrollbackRow(0), budget)
+    from_terminal(&term, Rows::History, format, budget)
 }
 
 pub fn read(registry: &Registry, p: &ReadParams) -> Result<proto::Read, Fail> {
@@ -200,72 +196,45 @@ pub fn read(registry: &Registry, p: &ReadParams) -> Result<proto::Read, Fail> {
     let budget = proto::cap(limits.max_frame).saturating_sub(REPLY_MARGIN);
     let session = registry.get(&p.session)?;
     let s = session.lock().unwrap();
-    let info = s.to_proto(false);
-    let reply = |Text { text, truncated }: Text| proto::Read {
-        text,
-        cols: info.cols,
-        rows: info.rows,
-        cursor: s.live().map(|live| {
-            let at = live.term.cursor();
-            proto::Cursor {
-                x: at.col,
-                y: at.row,
-            }
-        }),
-        offset: info.offset,
-        status: info.status,
-        truncated,
-    };
-    if rows == Rows::LastCommand {
-        let (bytes, gone) = last_command_bytes(&s)?;
-        let size = s.size();
-        let reply = reply(Text::default());
-        drop(s);
-        let Text { text, truncated } =
-            blocking(|| replay(&bytes, size, format, proto::cap(limits.scrollback), budget))?;
-        return Ok(proto::Read {
-            text,
-            truncated: truncated || gone,
-            ..reply
-        });
-    }
-    match (&s.body, rows) {
-        (_, Rows::Screen { history }) if format == ReadFormat::Text => {
-            let mut text = s.read_text(history).map_err(internal)?;
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            let truncated = fit_json(&mut text, budget);
-            Ok(reply(Text { text, truncated }))
+    let size = s.size();
+    let status = s.status();
+    let offset = s.cursor().offset;
+    let cursor = s.live().map(|live| {
+        let at = live.term.cursor();
+        proto::Cursor {
+            x: at.col,
+            y: at.row,
         }
-        (Body::Live(live), _) => {
-            blocking(|| from_terminal(&live.term, rows, format, budget)).map(reply)
-        }
-        (Body::Parked(parked), _) => {
-            if parked.engine != ghostty_vt::ENGINE {
-                return Err((
-                    ErrorCode::EngineMismatch,
-                    format!(
-                        "parked by {}; only text from the screen and history is served",
-                        parked.engine
-                    ),
-                ));
-            }
-            let path = parked.snapshot_path.clone();
-            let reply = reply(Text::default());
+    });
+    let Text { text, truncated } = match (rows, &s.body) {
+        (Rows::LastCommand, _) => {
+            let (bytes, gone) = last_command_bytes(&s)?;
             drop(s);
-            let read = blocking(|| {
-                let bytes = std::fs::read(&path).map_err(internal)?;
+            let mut read =
+                blocking(|| replay(&bytes, size, format, proto::cap(limits.scrollback), budget))?;
+            read.truncated |= gone;
+            read
+        }
+        (_, Body::Live(live)) => blocking(|| from_terminal(&live.term, rows, format, budget))?,
+        (_, Body::Parked(parked)) => {
+            let path = parked.snapshot_path.clone();
+            drop(s);
+            blocking(|| {
+                let bytes = std::fs::read(path).map_err(internal)?;
                 let term = ghostty_vt::snapshot::decode(&bytes).map_err(internal)?;
                 from_terminal(&term, rows, format, budget)
-            })?;
-            Ok(proto::Read {
-                text: read.text,
-                truncated: read.truncated,
-                ..reply
-            })
+            })?
         }
-    }
+    };
+    Ok(proto::Read {
+        text,
+        cols: size.cols,
+        rows: size.rows,
+        cursor,
+        offset,
+        status,
+        truncated,
+    })
 }
 
 pub fn tail(registry: &Registry, p: &TailParams) -> Result<proto::Tail, Fail> {
