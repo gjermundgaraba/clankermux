@@ -468,8 +468,12 @@ test("hiding releases a pending acknowledgement and skips drawing until the full
   await eventually("a full refresh without focus", async () => await page.evaluate(() => harness().frames().length === 2 ? true : undefined));
   expect(await page.evaluate(() => harness().frames().at(-1)!.frame.full)).toBe(true);
   expect(await draws()).toBeGreaterThan(initial);
-  await page.evaluate(() => harness().paint());
-  expect(await page.evaluate(() => harness().pendingPaints())).toBe(0);
+  const acknowledgements = await page.evaluate(() => {
+    const before = harness().pendingPaints();
+    harness().paint();
+    return [before, harness().pendingPaints()];
+  });
+  expect(acknowledgements).toEqual([1, 0]);
 });
 
 test("mouse tracking forwards SGR events while Shift+drag keeps local selection", async () => {
