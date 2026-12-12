@@ -1,4 +1,4 @@
 [tools]
 zig = "0.17.1"
 just = "1.59.0"
-minisign = "0.12"
+minisign = "2.0.1"

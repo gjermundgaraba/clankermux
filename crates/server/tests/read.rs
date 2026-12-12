@@ -494,12 +494,30 @@ async fn scrollback_counts_a_line_across_the_screen_top_as_the_screen() {
 
 #[tokio::test]
 async fn text_regions_keep_wrapped_lines_trailing_blanks_and_alternate_screen() {
-    use server::session::{Body, Effects, Parked};
+    async fn check(c: &mut Client, id: &str, expected: &[&str; 3], status: Status) {
+        for (params, expected) in [
+            json!({"session": id}),
+            json!({"session": id, "scrollback": 1}),
+            json!({"session": id, "scope": "history"}),
+        ]
+        .into_iter()
+        .zip(expected)
+        {
+            let read = read_with(c, params).await;
+            assert_eq!(read.status, status);
+            let text = if expected.is_empty() {
+                String::new()
+            } else {
+                format!("{expected}\n")
+            };
+            assert_eq!(read.text, text);
+        }
+    }
 
-    let server = start(fast_limits());
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let server = start_with(fast_limits(), state.clone());
     let mut c = client(&server).await;
-    let session = c.create(json!({"argv": ["/bin/sleep", "60"]})).await;
-    let shared = server.registry.get(&session.id).unwrap();
     let cases: &[(&[u8], [&str; 3])] = &[
         (b"", ["", "", ""]),
         (
@@ -523,38 +541,27 @@ async fn text_regions_keep_wrapped_lines_trailing_blanks_and_alternate_screen() 
             ["alt", "alt", "alt"],
         ),
     ];
+    let mut sessions = Vec::new();
     for (input, expected) in cases {
-        let (live_text, parked_text) = {
-            let mut s = shared.lock().unwrap();
-            let mut term = ghostty_vt::Terminal::with_handler(10, 3, Effects::default()).unwrap();
-            term.vt_write(input);
-            s.live_mut().unwrap().term = term;
-            let scrollback = [Some(0), Some(1), None];
-            let live_text = scrollback.map(|n| s.read_text(n).unwrap());
-            let server::session::ScreenText {
-                all: screen,
-                history_lines,
-            } = s.live().unwrap().text().unwrap();
-            let live = std::mem::replace(
-                &mut s.body,
-                Body::Parked(Parked {
-                    engine: ghostty_vt::ENGINE.into(),
-                    cols: 10,
-                    rows: 3,
-                    title: String::new(),
-                    pwd: String::new(),
-                    offset: 0,
-                    marker: 0,
-                    screen,
-                    history_lines,
-                    snapshot_path: std::path::PathBuf::new(),
-                }),
-            );
-            let parked_text = scrollback.map(|n| s.read_text(n).unwrap());
-            s.body = live;
-            (live_text, parked_text)
-        };
-        assert_eq!(live_text, *expected, "live: {input:?}");
-        assert_eq!(parked_text, *expected, "parked: {input:?}");
+        let session = c
+            .create(json!({"argv": ["/bin/sleep", "60"], "cols": 10, "rows": 3}))
+            .await;
+        let shared = server.registry.get(&session.id).unwrap();
+        shared
+            .lock()
+            .unwrap()
+            .live_mut()
+            .unwrap()
+            .term
+            .vt_write(input);
+        check(&mut c, &session.id, expected, Status::Running).await;
+        sessions.push((session.id, expected));
+    }
+    server.registry.stop().await;
+    drop(server);
+    let restored = start_with(fast_limits(), state);
+    let mut c = client(&restored).await;
+    for (id, expected) in sessions {
+        check(&mut c, &id, expected, Status::Restored).await;
     }
 }

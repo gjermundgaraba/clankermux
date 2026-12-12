@@ -480,27 +480,12 @@ async fn a_killed_server_restores_what_was_parked_after_a_change() {
     )
     .await
     .unwrap();
-    let parks = dir
-        .path()
-        .join("state/clankermux/sessions")
-        .join(&session.id);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        let parked = std::fs::read_dir(&parks)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-            .any(|e| {
-                std::fs::read_to_string(e.path().join("screen.txt"))
-                    .is_ok_and(|t| t.contains("before-the-kill"))
-            });
-        if parked {
-            break;
-        }
-        assert!(tokio::time::Instant::now() < deadline, "never parked");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    testkit::wait_parked_text(
+        &dir.path().join("state/clankermux"),
+        &session.id,
+        "before-the-kill",
+    )
+    .await;
     drop(conn);
     first.kill().await.unwrap();
 

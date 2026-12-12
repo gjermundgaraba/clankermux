@@ -18,7 +18,7 @@ server = { path = "crates/server" }
 testkit = { path = "crates/testkit" }
 proptest = "1"
 regex = "1"
-rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 tempfile = "3"
 base64 = "0.23"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
@@ -29,7 +29,7 @@ schemars = { version = "1", features = ["preserve_order"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["fs", "rt-multi-thread", "net", "io-util", "io-std", "sync", "time", "macros", "signal", "process"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+tokio-rustls = "0.26"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tracing = "0.1"

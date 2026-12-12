@@ -1214,9 +1214,9 @@ class Mount {
     const term = this.attachment?.term();
     const { rows, cols = 0 } = message;
     if (!term || (rows === 0 && cols === 0)) return;
-    const mouse = this.mouseEncoderFor(term.engine);
-    const tracking = !this.readOnly && !this.attachment?.ended() && mouse.tracking(term) !== "none";
+    const tracking = this.mouseTracking !== "none";
     if (tracking && !message.shift) {
+      const mouse = this.mouseEncoderFor(term.engine);
       const at = message.at ?? { x: 0, y: 0 };
       const chunks: Uint8Array[] = [];
       const pushSteps = (count: number, negative: MouseButton, positive: MouseButton) => {

@@ -438,7 +438,7 @@ impl Task {
             (bytes, s.cursor(), s.to_proto(false))
         } else {
             let taken = tokio::select! {
-                taken = snapshot_with_retry(&self.session, SNAPSHOT_RETRY, |s, _, bytes| {
+                taken = snapshot_with_retry(&self.session, SNAPSHOT_RETRY, |s, bytes| {
                     (bytes, s.cursor(), s.to_proto(false))
                 }) => taken,
                 ending = self.close.recv() => return Err(End::received(ending)),

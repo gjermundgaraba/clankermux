@@ -217,22 +217,18 @@ impl Registry {
     fn restore(&self, loaded: park::Loaded) {
         let park::Loaded {
             file,
-            screen,
             snapshot_path,
         } = loaded;
         let info = file.session;
         let records::Loaded { records, dropped } =
             Records::load(info.program_status.unwrap_or_default());
         let body = Body::Parked(Parked {
-            engine: file.engine,
             cols: info.cols,
             rows: info.rows,
             title: info.title,
             pwd: info.pwd,
             offset: info.offset,
             marker: info.marker,
-            screen,
-            history_lines: file.history_lines,
             snapshot_path,
         });
         let mut session = Session {
@@ -284,14 +280,11 @@ impl Registry {
             s.id.clone()
         };
         let at = jiff::Timestamp::now();
-        let taken = snapshot_with_retry(session, SNAPSHOT_RETRY, |s, live, bytes| {
-            s.park_file(live, at)
-                .map(|(file, screen)| (bytes, file, screen))
-        })
-        .await;
+        let taken =
+            snapshot_with_retry(session, SNAPSHOT_RETRY, |s, bytes| (bytes, s.park_file(at))).await;
         let result = match taken {
             Ok(None) => return,
-            Ok(Some(Ok((bytes, file, screen)))) => {
+            Ok(Some((bytes, file))) => {
                 let generation = {
                     let mut s = session.lock().unwrap();
                     s.last_generation = u64::try_from(at.as_millisecond())
@@ -299,10 +292,10 @@ impl Registry {
                         .max(s.last_generation + 1);
                     s.last_generation
                 };
-                blocking(|| park::write(&self.sessions_dir(), &file, generation, &bytes, &screen))
+                blocking(|| park::write(&self.sessions_dir(), &file, generation, &bytes))
                     .map_err(|e| e.to_string())
             }
-            Ok(Some(Err(err))) | Err(err) => Err(err.to_string()),
+            Err(err) => Err(err.to_string()),
         };
         if session.lock().unwrap().gone() {
             park::remove(&self.sessions_dir(), &id);

@@ -21,7 +21,7 @@ terminal. The server is the only writer to a PTY.
   are integer milliseconds.
 - The engine id is an opaque string naming the libghostty-vt build, compared
   for exact equality: `ghostty-vt@` and the vendored libghostty-vt release
-  version, such as `ghostty-vt@1.0.2`.
+  version, such as `ghostty-vt@1.1.0`.
 - The tables between `generated` marks are rendered from the protocol's
   types in `crates/proto` (`cargo xtask protocol`), the same catalog that
   `describe` answers; the prose around them is written by hand.
@@ -130,7 +130,7 @@ processed and answered.
 | `remove`    | mutation | `session`                                                         | `{}`                   | `invalid_request`, `no_such_session`, `running`, `internal` |
 | `label`     | mutation | `session, label`                                                  | Session                | `invalid_request`, `no_such_session`, `limit_exceeded` |
 | `resize`    | mutation | `session, cols?, rows?, policy?`                                  | `{}`                   | `invalid_request`, `no_such_session`, `not_running` |
-| `read`      | read     | `session, scrollback?, format?, scope?`                           | Read                   | `invalid_request`, `no_such_session`, `scope_unavailable`, `engine_mismatch`, `internal` |
+| `read`      | read     | `session, scrollback?, format?, scope?`                           | Read                   | `invalid_request`, `no_such_session`, `scope_unavailable`, `internal` |
 | `tail`      | read     | `session, after, max_bytes?`                                      | Tail                   | `invalid_request`, `no_such_session`, `internal` |
 | `send`      | mutation | `session, text?, keys?, data?, paste?, wait?`                     | Sent                   | `invalid_request`, `no_such_session`, `not_running`, `input_overflow`, `cancelled`, `internal` |
 | `wait`      | read     | `session, until, after?, timeout_ms?`                             | Waited                 | `invalid_request`, `no_such_session`, `not_running`, `cancelled` |
@@ -201,10 +201,9 @@ processed and answered.
   defines. The oldest lines are dropped to keep the reply under
   `limits.max_frame`, and `truncated` is set: for `text` whole lines
   (the newest characters of a single line too long to fit), for `vt` and
-  `html` the formatting starts at a later row. Works for every status;
-  for a session loaded from a park file, `text` of `screen` and `history`
-  comes from `screen.txt`, anything else from its snapshot, which fails
-  with `engine_mismatch` when another engine wrote it.
+  `html` the formatting starts at a later row. All statuses support these
+  formats. For restored sessions, the formatter reads the terminal from
+  the saved snapshot.
 - `tail`: the stream as plain text from the offset `after`, from the
   bytes the server retains (see Stream, offsets and markers). When they
   no longer reach back to `after`, the text starts at the oldest byte
@@ -656,9 +655,8 @@ Checks, in order, each failing with `ERROR` on the channel:
 
 1. the channel is not in use, else `channel_in_use`;
 2. the session exists, else `no_such_session`;
-3. the client sent an `engine` in `HELLO` equal to the server's, and, for
-   a session loaded from a park file, the engine recorded there equals the
-   server's, else `engine_mismatch`;
+3. the client sent an `engine` in `HELLO` equal to the server's, else
+   `engine_mismatch`;
 4. the session has fewer than `limits.attachments` open attachments, else
    `limit_exceeded`.
 
@@ -901,12 +899,13 @@ takes more memory there ([#4](https://github.com/gjermundgaraba/clankermux/issue
 The state directory is `$XDG_STATE_HOME/clankermux`, or
 `~/.local/state/clankermux` when unset. One server runs per state
 directory: it holds an exclusive lock on `lock` in it for its lifetime and
-exits if it cannot. Each session is parked in a directory under `sessions/<id>/`, mode
-0700, files 0600: its snapshot (`snapshot.ghostsnp`), the `read` text of
-its screen with all retained history (`screen.txt`), and `session.json`,
-which holds the session with its size policy, program status records with
-`seen`, the commands kept and the engine id. A park replaces the previous
-one atomically, so a crash leaves the previous park or the new one.
+exits if it cannot. Each generation under `sessions/<id>/` has mode
+0700 and contains two files with mode 0600. `snapshot.ghostsnp` holds
+the terminal and its retained history. `session.json` holds the park
+format version (3), engine id, time of the save, session with its size
+policy, program status records with `seen`, and the commands kept.
+A park replaces the previous one atomically, so a crash leaves the
+previous park or the new one.
 
 A running session is parked:
 
@@ -928,13 +927,13 @@ the server stops, `create`, `remove` and `OPEN` fail with `internal`. An
 `ack` is parked with the session, whatever its status. Removing a session
 deletes `sessions/<id>/`.
 
-On start, each parked session becomes a session: `status` is `exited` if
-it had exited, `restored` otherwise, with the size policy it recorded.
-`read` serves `screen.txt` for `text` of `screen` and `history`, and
-decodes the snapshot for the rest. Stream bytes are not parked: `tail` and
-`last_command` have none. `OPEN` requires the engine that wrote the
-snapshot to equal the server's as well as the client's; after an engine
-change only `read` and `remove` work. `OPEN` streams the snapshot as a
+On start, the server selects each session's newest complete generation.
+It skips a session if the park version or engine id differs from its own
+and leaves the generation on disk. For sessions it loads, `status` is
+`exited` if the process had exited and `restored` otherwise. The saved
+size policy still applies. `read` decodes the snapshot on demand for
+`screen`, `history` and `alternate`. Stream bytes are not parked, so
+`tail` and `last_command` have none. `OPEN` streams the snapshot as a
 bootstrap with no stream frames after `SNAPSHOT_END`.
 
 ## Carriers

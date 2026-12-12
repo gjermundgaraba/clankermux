@@ -520,20 +520,6 @@ impl Connection {
             );
             return;
         }
-        let parked_engine = session
-            .lock()
-            .unwrap()
-            .parked()
-            .map(|p| p.engine.clone())
-            .filter(|e| e != ghostty_vt::ENGINE);
-        if let Some(parked_engine) = parked_engine {
-            self.error(
-                channel,
-                ErrorCode::EngineMismatch,
-                format!("the session was parked by engine {parked_engine}"),
-            );
-            return;
-        }
         match attach::open(
             &self.registry,
             &self.writer,
