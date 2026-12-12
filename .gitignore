@@ -9,3 +9,4 @@ web/apps/client/dist
 proptest-regressions/
 *.proptest-regressions
 web/packages/clankermux/dist
+/.evidence/verify-clankermux/
