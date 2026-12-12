@@ -186,7 +186,7 @@ fn client_text(text: &str) -> String {
 }
 
 struct PendingSnapshot {
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
     sent: usize,
     live_bytes: usize,
     after_gap: bool,
@@ -435,10 +435,10 @@ impl Task {
             if s.parked().is_none() {
                 return Err(internal("session changed while reading its park".into()));
             }
-            (bytes, s.cursor(), s.to_proto(false))
+            (Arc::new(bytes), s.cursor(), s.to_proto(false))
         } else {
             let taken = tokio::select! {
-                taken = snapshot_with_retry(&self.session, SNAPSHOT_RETRY, |s, bytes| {
+                taken = snapshot_with_retry(&self.registry, &self.session, SNAPSHOT_RETRY, |s, bytes| {
                     (bytes, s.cursor(), s.to_proto(false))
                 }) => taken,
                 ending = self.close.recv() => return Err(End::received(ending)),
@@ -496,7 +496,11 @@ impl Task {
         };
         let total = pending.bytes.len();
         let end = total.min(pending.sent + self.max_frame.min(PULL_BUDGET));
-        let chunk = pending.bytes[pending.sent..end].to_vec();
+        let frame = encode_frame(
+            FrameType::Snapshot,
+            self.channel,
+            &pending.bytes[pending.sent..end],
+        );
         pending.sent = end;
         pending.live_bytes = 0;
         let last = end == total;
@@ -504,7 +508,7 @@ impl Task {
             self.snapshot = None;
             self.note_finished();
         }
-        self.send(FrameType::Snapshot, &chunk);
+        self.writer.send(frame);
         if last {
             self.send(FrameType::SnapshotEnd, &[]);
         }

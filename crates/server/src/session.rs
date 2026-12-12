@@ -355,6 +355,7 @@ pub struct Session {
     pub park_due: Arc<Notify>,
     pub send_chain: Option<tokio::task::JoinHandle<()>>,
     pub last_generation: u64,
+    pub(crate) revision: u64,
     pub body: Body,
 }
 
@@ -388,6 +389,7 @@ impl Session {
             park_due: Arc::new(Notify::new()),
             send_chain: None,
             last_generation: 0,
+            revision: 0,
             body,
         }
     }
@@ -492,6 +494,7 @@ impl Session {
     }
 
     pub fn touch(&mut self) {
+        self.revision += 1;
         let now = Instant::now();
         if let Some(unparked) = &mut self.unparked {
             unparked.latest = now;
@@ -850,6 +853,7 @@ impl Session {
         let Body::Live(live) = &mut self.body else {
             return;
         };
+        self.revision += 1;
         let before = live.term.handler().scheme_answer();
         let effects = live.term.handler_mut();
         effects.scheme = profile.scheme.map(|s| match s {
@@ -889,6 +893,7 @@ impl Session {
         if !live.pty_eof {
             return None;
         }
+        self.revision += 1;
         self.exited_at = Some(now());
         let effects = live.term.handler_mut();
         let held = std::mem::take(&mut effects.held);
@@ -1054,10 +1059,11 @@ pub fn blocking<T>(work: impl FnOnce() -> T) -> T {
     }
 }
 
-pub async fn snapshot_with_retry<T>(
+pub(crate) async fn snapshot_with_retry<T>(
+    registry: &Registry,
     session: &Shared,
     retry: Duration,
-    take: impl FnOnce(&Session, Vec<u8>) -> T,
+    take: impl FnOnce(&Session, Arc<Vec<u8>>) -> T,
 ) -> Result<Option<T>, ghostty_vt::Error> {
     let deadline = tokio::time::Instant::now() + retry;
     let wake = session.lock().unwrap().wake.clone();
@@ -1070,8 +1076,17 @@ pub async fn snapshot_with_retry<T>(
             let Some(live) = s.live() else {
                 return Ok(None);
             };
+            if let Some(bytes) = registry.snapshots.get(&s.id, s.revision) {
+                return Ok(Some(take(&s, bytes)));
+            }
             match blocking(|| snapshot::encode(&live.term)) {
-                Ok(bytes) => return Ok(Some(take(&s, bytes))),
+                Ok(bytes) => {
+                    let size = bytes.capacity();
+                    let bytes = registry
+                        .snapshots
+                        .insert(s.id.clone(), s.revision, bytes, size);
+                    return Ok(Some(take(&s, bytes)));
+                }
                 Err(ghostty_vt::Error::LimitExceeded) if tokio::time::Instant::now() < deadline => {
                 }
                 Err(err) => return Err(err),

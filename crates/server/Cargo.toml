@@ -13,6 +13,7 @@ ghostty-vt = { workspace = true }
 httparse = { workspace = true }
 jiff = { workspace = true }
 libc = { workspace = true }
+memchr = { workspace = true }
 proto = { workspace = true }
 regex = { workspace = true }
 rustix = { workspace = true, features = ["stdio"] }

@@ -1,10 +1,13 @@
+use std::os::unix::fs::MetadataExt;
+use std::sync::Arc;
+
 use ghostty_vt::formatter::{self, Format, Options, Region, VtExtras};
 use ghostty_vt::{ScrollbackRow, Term, Terminal, snapshot};
 use proto::{ErrorCode, ReadFormat, ReadParams, ReadScope, TailParams};
 
 use crate::registry::{Fail, Registry, internal};
 use crate::session::{Body, Session, blocking};
-use crate::vt::{Feed, Vt};
+use crate::vt::{Feed, Vt, prefix_len};
 
 pub const REPLY_MARGIN: usize = 4096;
 
@@ -162,20 +165,37 @@ fn from_terminal(term: &Term, rows: Rows, format: ReadFormat, budget: usize) -> 
     let end = screen_top
         .checked_add(term.rows().into())
         .ok_or_else(|| internal(ghostty_vt::Error::LimitExceeded))?;
-    let (mut low, mut high) = (from.0 + 1, end);
-    while low < high {
-        let mid = low + (high - low) / 2;
-        if fits_json(&run(ScrollbackRow(mid))?, budget) {
-            high = mid;
+    let mut low = from.0;
+    let mut high = end;
+    let mut oversized = json_len(&text);
+    let mut fitting = 0;
+    let mut text = String::new();
+    for probe in 0.. {
+        let span = high - low;
+        if span <= 1 {
+            break;
+        }
+        let skip = if probe < 3 {
+            let fraction =
+                (oversized - budget).saturating_mul(span as usize) / (oversized - fitting);
+            u32::try_from(fraction)
+                .expect("fraction of span")
+                .clamp(1, span - 1)
         } else {
-            low = mid + 1;
+            span / 2
+        };
+        let mid = low + skip;
+        let candidate = run(ScrollbackRow(mid))?;
+        let len = json_len(&candidate);
+        if len <= budget {
+            high = mid;
+            fitting = len;
+            text = candidate;
+        } else {
+            low = mid;
+            oversized = len;
         }
     }
-    let text = if low >= end {
-        String::new()
-    } else {
-        run(ScrollbackRow(low))?
-    };
     Ok(Text {
         text,
         truncated: true,
@@ -211,9 +231,35 @@ fn replay(
     from_terminal(&term, Rows::History, format, budget)
 }
 
-pub fn read(registry: &Registry, p: &ReadParams) -> Result<proto::Read, Fail> {
+#[derive(PartialEq, Eq)]
+pub(crate) struct ReadKey {
+    params: ReadParams,
+    file: Option<FileStamp>,
+}
+
+#[derive(PartialEq, Eq)]
+struct FileStamp {
+    device: u64,
+    inode: u64,
+    changed: (i64, i64),
+    length: u64,
+}
+
+impl FileStamp {
+    fn of(file: &std::fs::File) -> Result<Self, Fail> {
+        let meta = file.metadata().map_err(internal)?;
+        Ok(Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+            length: meta.len(),
+        })
+    }
+}
+
+pub fn read(registry: &Registry, p: ReadParams) -> Result<Arc<proto::Read>, Fail> {
     let format = p.format.unwrap_or_default();
-    let rows = Rows::of(p)?;
+    let rows = Rows::of(&p)?;
     let limits = &registry.config.limits;
     let budget = proto::cap(limits.max_frame).saturating_sub(REPLY_MARGIN);
     let session = registry.get(&p.session)?;
@@ -228,6 +274,16 @@ pub fn read(registry: &Registry, p: &ReadParams) -> Result<proto::Read, Fail> {
             y: at.row,
         }
     });
+    let revision = s.revision;
+    let mut key = ReadKey {
+        params: p,
+        file: None,
+    };
+    if (rows == Rows::LastCommand || s.live().is_some())
+        && let Some(read) = registry.reads.get(&key, revision)
+    {
+        return Ok(read);
+    }
     let Text { text, truncated } = match (rows, &s.body) {
         (Rows::LastCommand, _) => {
             let (bytes, gone) = last_command_bytes(&s)?;
@@ -237,12 +293,23 @@ pub fn read(registry: &Registry, p: &ReadParams) -> Result<proto::Read, Fail> {
             read.truncated |= gone;
             read
         }
-        (_, Body::Live(live)) => blocking(|| from_terminal(&live.term, rows, format, budget))?,
+        (_, Body::Live(live)) => {
+            let result = blocking(|| from_terminal(&live.term, rows, format, budget));
+            drop(s);
+            result?
+        }
         (_, Body::Parked(parked)) => {
             let path = parked.snapshot_path.clone();
             drop(s);
-            blocking(|| {
+            let file = blocking(|| {
                 let file = std::fs::File::open(path).map_err(internal)?;
+                key.file = Some(FileStamp::of(&file)?);
+                Ok::<_, Fail>(file)
+            })?;
+            if let Some(read) = registry.reads.get(&key, revision) {
+                return Ok(read);
+            }
+            blocking(|| {
                 let term = match rows {
                     Rows::Screen(0) | Rows::Alternate => snapshot::decode_screen(file),
                     _ => snapshot::decode(file),
@@ -252,7 +319,8 @@ pub fn read(registry: &Registry, p: &ReadParams) -> Result<proto::Read, Fail> {
             })?
         }
     };
-    Ok(proto::Read {
+    let bytes = text.capacity();
+    let read = proto::Read {
         text,
         cols: size.cols,
         rows: size.rows,
@@ -260,7 +328,8 @@ pub fn read(registry: &Registry, p: &ReadParams) -> Result<proto::Read, Fail> {
         offset,
         status,
         truncated,
-    })
+    };
+    Ok(registry.reads.insert(key, revision, read, bytes))
 }
 
 pub fn tail(registry: &Registry, p: &TailParams) -> Result<proto::Tail, Fail> {
@@ -416,10 +485,9 @@ impl Filter {
     }
 
     fn plain(&mut self, bytes: &[u8]) -> usize {
-        let n = bytes
-            .iter()
-            .position(|&b| !(b' '..=b'~').contains(&b) || matches!(b, b'"' | b'\\'))
-            .unwrap_or(bytes.len());
+        let n = prefix_len(bytes, |b| {
+            (b' '..=b'~').contains(&b) && !matches!(b, b'"' | b'\\')
+        });
         if n > 0 {
             let text = std::str::from_utf8(&bytes[..n]).expect("printable ASCII");
             self.out.push_str(text);

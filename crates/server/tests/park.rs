@@ -726,6 +726,13 @@ async fn a_parked_read_takes_scrollback_from_the_history_only() {
     let mut c = client(&b).await;
     assert_eq!(c.read(&session.id, 0).await.text, live_screen);
     assert_eq!(c.read(&session.id, 2).await.text, live_two);
+    let generation = generations(&state, &session.id).pop().unwrap();
+    std::fs::write(generation.join("snapshot.ghostsnp"), b"broken").unwrap();
+    assert_eq!(
+        c.err("read", json!({"session": session.id, "scrollback": 2}))
+            .await,
+        ErrorCode::Internal
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

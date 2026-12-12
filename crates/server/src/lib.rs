@@ -1,4 +1,5 @@
 mod attach;
+mod cache;
 mod commands;
 mod connection;
 mod control;

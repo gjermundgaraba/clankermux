@@ -1261,6 +1261,7 @@ dependencies = [
  "httparse",
  "jiff",
  "libc",
+ "memchr",
  "proptest",
  "proto",
  "regex",
