@@ -5,6 +5,10 @@ use proto::*;
 use serde_json::json;
 use testkit::*;
 
+fn mode(path: &Path) -> u32 {
+    std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(path).unwrap().permissions()) & 0o777
+}
+
 fn spacing(parked: &[PathBuf]) -> Vec<u64> {
     let ms: Vec<u64> = parked
         .iter()
@@ -63,10 +67,7 @@ async fn a_change_parks_once_quiet_and_while_busy() {
         json!({"session": quiet.id, "data": b64("typed-line\n")}),
     )
     .await;
-    wait_parked(&state, &quiet.id, "screen.txt", |t| {
-        t.contains("typed-line")
-    })
-    .await;
+    wait_parked_text(&state, &quiet.id, "typed-line").await;
 
     let busy = c
         .create(json!({"argv": ["/bin/sh", "-c", "exec cat"]}))
@@ -151,10 +152,7 @@ async fn the_last_detach_parks() {
         }
         assert_eq!(header.frame_type, FrameType::Output);
     }
-    wait_parked(&state, &session.id, "screen.txt", |t| {
-        t.contains("detached-line")
-    })
-    .await;
+    wait_parked_text(&state, &session.id, "detached-line").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -184,12 +182,9 @@ async fn a_graceful_stop_parks_and_a_restart_restores() {
     let generation = generations(&state, &session.id)
         .pop()
         .expect("parked by the stop");
-    let mode = |path: &Path| {
-        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(path).unwrap().permissions())
-            & 0o777
-    };
     assert_eq!(mode(&generation), 0o700);
-    for file in ["session.json", "snapshot.ghostsnp", "screen.txt"] {
+    assert_eq!(std::fs::read_dir(&generation).unwrap().count(), 2);
+    for file in ["session.json", "snapshot.ghostsnp"] {
         assert!(generation.join(file).is_file(), "{file}");
         assert_eq!(mode(&generation.join(file)), 0o600, "{file}");
     }
@@ -282,7 +277,7 @@ async fn keep_parks_at_exit_and_restores_as_exited() {
         .await;
     let exited = c.wait_exit(&session.id).await;
     assert_eq!(exited.exit, Some(Exit::Code { code: 3 }));
-    wait_parked(&state, &session.id, "screen.txt", |_| true).await;
+    wait_parked_text(&state, &session.id, "done-keep").await;
     drop(c);
     a.registry.stop().await;
     drop(a);
@@ -444,6 +439,8 @@ async fn the_lock_refuses_a_second_server() {
     let second = || {
         server::Registry::new(server::Config {
             limits: fast_limits(),
+            log_dir: None,
+            preserve_env: false,
             shell: vec!["/bin/sh".into()],
             home: dir.path().to_path_buf(),
             version: "test".into(),
@@ -468,9 +465,9 @@ async fn loading_keeps_the_newest_complete_generation_only() {
     let id = "11111111-2222-3333-4444-555555555555";
     let session_dir = sessions_dir(&state).join(id);
     let mut file = park_file(id);
-    file.history_lines = 1;
     file.session = Session {
         label: "old".into(),
+        rows: 1,
         argv: vec!["/bin/sh".into()],
         pid: Some(1),
         title: "t".into(),
@@ -483,22 +480,20 @@ async fn loading_keeps_the_newest_complete_generation_only() {
         ]),
         ..file.session
     };
-    let write = |generation: &str, files: &[&str]| {
-        let g = session_dir.join(generation);
-        std::fs::create_dir_all(&g).unwrap();
-        for name in files {
-            let bytes = match *name {
-                "session.json" => serde_json::to_vec(&file).unwrap(),
-                "screen.txt" => format!("line one\nline two {generation}\n").into_bytes(),
-                _ => b"GHOSTSNP".to_vec(),
-            };
-            std::fs::write(g.join(name), bytes).unwrap();
+    for generation in ["50", "100", "200", ".300"] {
+        let dir = session_dir.join(generation);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("session.json"), serde_json::to_vec(&file).unwrap()).unwrap();
+        if generation != "200" {
+            let mut term = ghostty_vt::Terminal::new(20, 1).unwrap();
+            term.vt_write(format!("line one\r\nline two {generation}").as_bytes());
+            std::fs::write(
+                dir.join("snapshot.ghostsnp"),
+                ghostty_vt::snapshot::encode(&term).unwrap(),
+            )
+            .unwrap();
         }
-    };
-    write("100", &["session.json", "snapshot.ghostsnp", "screen.txt"]);
-    write("200", &["session.json", "snapshot.ghostsnp"]);
-    write(".300", &["session.json", "snapshot.ghostsnp", "screen.txt"]);
-    write("50", &["session.json", "snapshot.ghostsnp", "screen.txt"]);
+    }
     std::fs::create_dir_all(sessions_dir(&state).join("empty").join("1")).unwrap();
 
     let server = start_with(fast_limits(), state.clone());
@@ -538,6 +533,11 @@ async fn loading_keeps_the_newest_complete_generation_only() {
     )
     .await;
     assert_eq!(c.expect_error(1).await, ErrorCode::InvalidRequest);
+    std::fs::write(session_dir.join("100/snapshot.ghostsnp"), b"GHOSTSNP").unwrap();
+    assert_eq!(
+        c.err("read", json!({"session": id})).await,
+        ErrorCode::Internal
+    );
     c.open(
         1,
         json!({"session": id, "viewport": {"cols": 80, "rows": 24}}),
@@ -548,10 +548,10 @@ async fn loading_keeps_the_newest_complete_generation_only() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_park_of_another_version_is_deleted() {
+async fn a_park_of_another_version_is_skipped_without_deleting_it() {
     let id = "11111111-2222-3333-4444-555555555555";
     let mut older = serde_json::to_value(park_file(id)).unwrap();
-    older["version"] = 1.into();
+    older["version"] = (server::park::VERSION - 1).into();
     let mut unversioned = serde_json::to_value(park_file(id)).unwrap();
     unversioned.as_object_mut().unwrap().remove("version");
     unversioned["protocol"] = 1.into();
@@ -562,12 +562,11 @@ async fn a_park_of_another_version_is_deleted() {
         std::fs::create_dir_all(&generation).unwrap();
         std::fs::write(generation.join("session.json"), file.to_string()).unwrap();
         std::fs::write(generation.join("snapshot.ghostsnp"), b"GHOSTSNP").unwrap();
-        std::fs::write(generation.join("screen.txt"), b"").unwrap();
 
         let server = start_with(fast_limits(), state.clone());
         let mut c = client(&server).await;
         assert_eq!(c.list().await.sessions.len(), 0, "{file}");
-        assert!(!sessions_dir(&state).join(id).exists(), "{file}");
+        assert!(generation.join("session.json").is_file(), "{file}");
     }
 }
 
@@ -578,7 +577,6 @@ fn park_file(id: &str) -> server::park::ParkFile {
         version: server::park::VERSION,
         engine: ghostty_vt::ENGINE.into(),
         parked_at: "2026-10-18T00:00:00Z".into(),
-        history_lines: 0,
         session: Session {
             id: id.into(),
             label: String::new(),
@@ -621,7 +619,7 @@ fn record(id: &str, state: &str, app: Option<&str>) -> StatusRecord {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_session_parked_by_another_engine_is_only_read_and_removed() {
+async fn a_session_parked_by_another_engine_is_skipped_without_deleting_it() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state");
     let other_dir = sessions_dir(&state).join(OTHER).join("100");
@@ -634,18 +632,15 @@ async fn a_session_parked_by_another_engine_is_only_read_and_removed() {
     )
     .unwrap();
     std::fs::write(other_dir.join("snapshot.ghostsnp"), b"GHOSTSNP").unwrap();
-    std::fs::write(other_dir.join("screen.txt"), "elsewhere\n").unwrap();
-
-    let server = start_with(fast_limits(), state.clone());
+    let server = start_with(fast_limits(), state);
     let mut c = client(&server).await;
-    c.open(
-        1,
-        json!({"session": OTHER, "viewport": {"cols": 80, "rows": 24}}),
-    )
-    .await;
-    assert_eq!(c.expect_error(1).await, ErrorCode::EngineMismatch);
-    assert_eq!(c.read(OTHER, 0).await.text, "elsewhere\n");
-    c.ok("remove", json!({"session": OTHER})).await;
+    assert_eq!(c.list().await.sessions, []);
+    assert_eq!(
+        c.err("read", json!({"session": OTHER})).await,
+        ErrorCode::NoSuchSession
+    );
+    assert!(other_dir.join("session.json").is_file());
+    assert!(other_dir.join("snapshot.ghostsnp").is_file());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -657,7 +652,6 @@ async fn a_park_naming_another_session_is_skipped() {
     let file = park_file(OTHER);
     std::fs::write(dir.join("session.json"), serde_json::to_vec(&file).unwrap()).unwrap();
     std::fs::write(dir.join("snapshot.ghostsnp"), b"GHOSTSNP").unwrap();
-    std::fs::write(dir.join("screen.txt"), "x\n").unwrap();
 
     let server = start_with(fast_limits(), state.clone());
     let mut c = client(&server).await;
@@ -732,6 +726,13 @@ async fn a_parked_read_takes_scrollback_from_the_history_only() {
     let mut c = client(&b).await;
     assert_eq!(c.read(&session.id, 0).await.text, live_screen);
     assert_eq!(c.read(&session.id, 2).await.text, live_two);
+    let generation = generations(&state, &session.id).pop().unwrap();
+    std::fs::write(generation.join("snapshot.ghostsnp"), b"broken").unwrap();
+    assert_eq!(
+        c.err("read", json!({"session": session.id, "scrollback": 2}))
+            .await,
+        ErrorCode::Internal
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

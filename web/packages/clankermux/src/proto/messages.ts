@@ -520,11 +520,11 @@ export interface Open {
 }
 
 /** `until.output`: exactly one of `text` and `regex`. */
-export interface OutputMatch {
+export type OutputMatch = {
   text?: string;
   /** Rust `regex` syntax, on bytes. */
   regex?: string;
-}
+} & ({ text: string; regex?: never } | { text?: never; regex: string });
 
 export interface Page {
   /** Ordered by `id`, at most `limits.page`. */
@@ -621,7 +621,7 @@ export interface Resume {
 export type Scheme = "light" | "dark";
 
 /** `send`: exactly one of `text`, `keys` and `data`. */
-export interface SendParams {
+export type SendParams = {
   /** The session's id. */
   session: string;
   /** UTF-8, written as typed. */
@@ -637,7 +637,7 @@ export interface SendParams {
   paste?: boolean;
   /** A wait armed before the bytes are written. */
   wait?: SendWait;
-}
+} & ({ text: string; keys?: never; data?: never } | { text?: never; keys: string[]; data?: never; paste?: false } | { text?: never; keys?: never; data: string });
 
 /**
  * `send.wait`: a `wait` on the same session, from the cursor before the bytes.

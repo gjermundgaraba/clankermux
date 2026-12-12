@@ -1,8 +1,3 @@
-#![expect(
-    clippy::cast_precision_loss,
-    reason = "byte counts as f64 for MiB, far below 2^53"
-)]
-
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -14,6 +9,15 @@ use testkit::connect_ws;
 use tokio_rustls::TlsConnector;
 
 const MIB: u64 = 1024 * 1024;
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "measured byte counts are below 2^53"
+)]
+fn bytes_to_mib(bytes: u64) -> f64 {
+    bytes as f64 / MIB as f64
+}
+
 fn producer(bytes: u64) -> String {
     format!(
         "awk 'BEGIN {{ for (i = 0;; i++) printf \"%08d %s\\n\", i, \"{}\" }}' | head -c {bytes}",
@@ -28,8 +32,16 @@ struct Lab {
     connector: TlsConnector,
 }
 
-async fn lab() -> Lab {
-    let server = testkit::Server::start(Limits::default());
+fn start(state: &Path) -> testkit::Server {
+    testkit::Server::start_with_park(
+        Limits::default(),
+        state.into(),
+        server::ParkTiming::default(),
+    )
+}
+
+async fn lab(state: &Path) -> Lab {
+    let server = start(state);
     let tcp = server.listen_tcp().await;
     let (wss, connector) = server.listen_wss(vec!["http://measure".into()]).await;
     Lab {
@@ -135,7 +147,31 @@ async fn bootstrap(conn: &Connection, session: &str) -> (Duration, u64) {
     (elapsed, size)
 }
 
-async fn throughput(lab: &Lab, carrier: &str, bytes: u64) -> (f64, usize) {
+async fn read_latency(conn: &Connection, session: &str, status: &str) {
+    for scope in ["screen", "history"] {
+        let mut samples = Vec::new();
+        for i in 0..103 {
+            let started = Instant::now();
+            let read: Read = conn
+                .call("read", json!({"session": session, "scope": scope}))
+                .await
+                .unwrap();
+            let ms = started.elapsed().as_secs_f64() * 1000.0;
+            assert!(read.text.contains("READY-MARK"));
+            if i >= 3 {
+                samples.push(ms);
+            }
+        }
+        samples.sort_by(f64::total_cmp);
+        let median = samples[49].midpoint(samples[50]);
+        println!(
+            "| {status} | {scope} | {median:.2} | {:.2} | {:.2} |",
+            samples[94], samples[98]
+        );
+    }
+}
+
+async fn throughput(lab: &Lab, carrier: &str, bytes: u64) -> Option<f64> {
     let conn = lab.connect(carrier).await;
     let session = create(
         &conn,
@@ -155,7 +191,6 @@ async fn throughput(lab: &Lab, carrier: &str, bytes: u64) -> (f64, usize) {
     conn.send(FrameType::Input, 1, b"go\n").unwrap();
     let mut started = None;
     let mut received = 0u64;
-    let mut gaps = 0;
     let mut tail: Vec<u8> = Vec::new();
     loop {
         let frame = rx.recv().await.expect("a frame");
@@ -171,14 +206,18 @@ async fn throughput(lab: &Lab, carrier: &str, bytes: u64) -> (f64, usize) {
                     break;
                 }
             }
-            FrameType::Gap => gaps += 1,
+            FrameType::Gap => {
+                kill(&conn, &session.id).await;
+                return None;
+            }
             FrameType::Error => panic!("{}", String::from_utf8_lossy(&frame.payload)),
             _ => {}
         }
     }
     let elapsed = started.unwrap().elapsed();
     kill(&conn, &session.id).await;
-    (received as f64 / elapsed.as_secs_f64() / MIB as f64, gaps)
+    assert!(received >= bytes);
+    Some(bytes_to_mib(received) / elapsed.as_secs_f64())
 }
 
 fn stdout(program: &str, args: &[&str]) -> std::io::Result<String> {
@@ -228,25 +267,7 @@ fn dir_size(path: &Path) -> u64 {
     })
 }
 
-fn sysctl(name: &str) -> String {
-    stdout("sysctl", &["-n", name]).unwrap_or_default()
-}
-
-#[tokio::main]
-async fn main() {
-    let lab = lab().await;
-    let commit = stdout("git", &["rev-parse", "--short", "HEAD"]).unwrap_or_default();
-    println!("# Measurements\n");
-    println!(
-        "Commit `{commit}`, {} ({}, {} GiB), {}, `cargo run --release -p clankermux --example measure`.\n",
-        sysctl("machdep.cpu.brand_string"),
-        sysctl("hw.machine"),
-        sysctl("hw.memsize").parse::<u64>().unwrap_or(0) / (1024 * MIB),
-        stdout("date", &["+%Y-%m-%d"]).unwrap_or_default()
-    );
-    println!("Default limits; the server in-process; clients in the same process over loopback.\n");
-
-    let control = lab.connect("unix").await;
+async fn idle_cost(control: &Connection) {
     println!("## Idle cost\n");
     println!("| Idle sessions | RSS | CPU over 10 s |");
     println!("| --- | --- | --- |");
@@ -270,9 +291,26 @@ async fn main() {
         println!("| {target} | {:.1} MiB | {cpu:.1}% |", rss_mib());
     }
     for id in ids {
-        kill(&control, &id).await;
+        kill(control, &id).await;
     }
+}
 
+#[tokio::main]
+async fn main() {
+    let state = tempfile::tempdir().unwrap();
+    let lab = lab(state.path()).await;
+    let commit = stdout("git", &["rev-parse", "--short", "HEAD"]).unwrap_or_default();
+    println!("# Measurements\n");
+    println!(
+        "Commit `{commit}`, {} {}, {}, `cargo run --release -p clankermux --example measure`.\n",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        stdout("date", &["+%Y-%m-%d"]).unwrap_or_default()
+    );
+    println!("Default limits; the server in-process; clients in the same process over loopback.\n");
+
+    let control = lab.connect("unix").await;
+    idle_cost(&control).await;
     println!("\n## Bootstrap\n");
     println!("| Scrollback written | Rows retained | Snapshot bytes | OPEN to SNAPSHOT_END |");
     println!("| --- | --- | --- | --- |");
@@ -300,7 +338,7 @@ async fn main() {
         };
         println!(
             "| {mib} MiB | {rows} | {:.2} MiB | {:.0} ms |",
-            size as f64 / MIB as f64,
+            bytes_to_mib(size),
             elapsed.as_secs_f64() * 1000.0
         );
         if mib == 10 {
@@ -316,20 +354,37 @@ async fn main() {
     let started = Instant::now();
     lab.server.registry.park(&shared).await;
     let elapsed = started.elapsed();
-    let size = dir_size(&lab.server.dir.path().join("state/sessions").join(&big));
+    let size = dir_size(&state.path().join("sessions").join(&big));
     println!(
         "A session with 10 MiB of scrollback parks in {:.0} ms into {:.2} MiB of files.\n",
         elapsed.as_secs_f64() * 1000.0,
-        size as f64 / MIB as f64
+        bytes_to_mib(size)
     );
-    kill(&control, &big).await;
+    drop(shared);
 
     println!("## Stream throughput\n");
     println!("64 MiB of 80-column lines from the PTY to one attached client.\n");
-    println!("| Carrier | MiB/s | Gaps |");
-    println!("| --- | --- | --- |");
+    println!("| Carrier | MiB/s |");
+    println!("| --- | --- |");
     for carrier in ["unix", "tcp", "wss"] {
-        let (rate, gaps) = throughput(&lab, carrier, 64 * MIB).await;
-        println!("| {carrier} | {rate:.0} | {gaps} |");
+        match throughput(&lab, carrier, 64 * MIB).await {
+            Some(rate) => println!("| {carrier} | {rate:.0} |"),
+            None => println!("| {carrier} | GAP |"),
+        }
     }
+
+    println!("\n## Read latency\n");
+    println!("100 reads over a warm Unix connection after three warmups, in milliseconds.\n");
+    println!("| Session | Scope | p50 | p95 | p99 |");
+    println!("| --- | --- | --- | --- | --- |");
+    read_latency(&control, &big, "live").await;
+    lab.server.registry.stop().await;
+    drop(control);
+    drop(lab);
+    let restored = start(state.path());
+    let conn =
+        Connection::connect_unix(&restored.socket, hello("measure", Some(ghostty_vt::ENGINE)))
+            .await
+            .unwrap();
+    read_latency(&conn, &big, "restored").await;
 }

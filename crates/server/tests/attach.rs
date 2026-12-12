@@ -627,7 +627,7 @@ async fn bootstrap_history_gets_a_turn_under_continuous_live_output() {
     }
     assert!(resized && output > 0);
     assert_eq!(bytes.len(), declared);
-    let restored = snapshot::decode(&bytes).unwrap();
+    let restored = snapshot::decode(bytes.as_slice()).unwrap();
     assert_eq!(
         (restored.cols(), restored.rows()),
         (80, 24),

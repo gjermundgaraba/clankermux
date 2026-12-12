@@ -188,23 +188,28 @@ export function mountOn(
   });
   let scrolled: number | undefined;
   const visible = () => document.visibilityState === "visible";
-  let pendingFrame: PackedFrame | undefined;
-  let paintRequest = 0;
-  const paint = () => {
-    paintRequest = 0;
-    const frame = pendingFrame;
-    pendingFrame = undefined;
-    if (!frame || disposed) return;
-    if (visible()) {
-      fitCanvas(frame.cols, frame.rows);
-      if (backingStoreReset && !frame.full) {
-        send({ type: "repaint" });
-      } else {
-        backingStoreReset = false;
-        renderer.draw(frame);
-      }
-    }
+  let ackRequest: number | undefined;
+  const acknowledgeFrame = () => {
+    ackRequest = undefined;
     send({ type: "painted" });
+  };
+  const draw = (frame: PackedFrame) => {
+    if (!visible()) return acknowledgeFrame();
+    if (frame.cursor) cursorAt = { x: frame.cursor.x, y: frame.cursor.y };
+    const { total, offset, len } = frame.scrollbar;
+    if (total - offset - len !== scrolled) {
+      scrolled = total - offset - len;
+      scrolls.emit(scrolled);
+    }
+    if (disposed) return;
+    fitCanvas(frame.cols, frame.rows);
+    if (backingStoreReset && !frame.full) {
+      send({ type: "repaint" });
+      return acknowledgeFrame();
+    }
+    backingStoreReset = false;
+    renderer.draw(frame);
+    ackRequest = requestAnimationFrame(acknowledgeFrame);
   };
   const receive = (message: ToPage) => {
     switch (message.type) {
@@ -215,20 +220,7 @@ export function mountOn(
         links.emit(message.link);
         break;
       case "frame":
-        if (disposed) break;
-        if (!visible()) {
-          send({ type: "painted" });
-        } else {
-          const frame = message.frame;
-          if (frame.cursor) cursorAt = { x: frame.cursor.x, y: frame.cursor.y };
-          const { total, offset, len } = frame.scrollbar;
-          if (total - offset - len !== scrolled) {
-            scrolled = total - offset - len;
-            scrolls.emit(scrolled);
-          }
-          pendingFrame = frame;
-          paintRequest = requestAnimationFrame(paint);
-        }
+        if (!disposed) draw(message.frame);
         break;
       case "clipboard":
         copier.write(message.text, "program");
@@ -620,11 +612,9 @@ export function mountOn(
   resizes.observe(container);
   light.addEventListener("change", report, { signal });
   const releaseFrameWhileHidden = () => {
-    if (visible() || !pendingFrame) return;
-    cancelAnimationFrame(paintRequest);
-    paintRequest = 0;
-    pendingFrame = undefined;
-    send({ type: "painted" });
+    if (visible() || ackRequest === undefined) return;
+    cancelAnimationFrame(ackRequest);
+    acknowledgeFrame();
   };
   document.addEventListener("visibilitychange", () => {
     send({ type: "visibility", visible: visible() });
@@ -680,8 +670,7 @@ export function mountOn(
       if (disposed) return;
       host.send({ type: "unmount", mount: id });
       disposed = true;
-      cancelAnimationFrame(paintRequest);
-      pendingFrame = undefined;
+      if (ackRequest !== undefined) cancelAnimationFrame(ackRequest);
       cancelMotion();
       stopMouseDrag();
       pressedButtons.clear();

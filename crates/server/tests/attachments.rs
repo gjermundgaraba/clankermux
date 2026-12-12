@@ -303,10 +303,10 @@ async fn the_policy_is_parked_and_restored() {
                 .is_ok_and(|file| file["session"]["size"]["policy"] == policy)
         }
     };
-    wait_parked(&state, &session.id, "session.json", parked("latest")).await;
+    wait_parked(&state, &session.id, parked("latest")).await;
     c.ok("resize", json!({"session": session.id, "policy": "fixed"}))
         .await;
-    wait_parked(&state, &session.id, "session.json", parked("fixed")).await;
+    wait_parked(&state, &session.id, parked("fixed")).await;
     a.shutdown();
     drop(c);
     drop(a);

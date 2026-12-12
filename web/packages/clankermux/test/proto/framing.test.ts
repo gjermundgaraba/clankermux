@@ -86,6 +86,22 @@ test("a valid stream decodes the same under every chunking", () => {
   }
 });
 
+test("frames outlive the socket buffer and subsequent reads", () => {
+  const first = encodeFrame(FrameType.Output, 1, new Uint8Array(77).fill(42));
+  const second = encodeFrame(FrameType.SnapshotEnd, 1, new Uint8Array());
+  const stream = concat([first, second]);
+  const socket = new Uint8Array(7);
+  const framer = new StreamFramer(MAX_FRAME);
+  const frames: Uint8Array[] = [];
+  for (let pos = 0; pos < stream.length; pos += socket.length) {
+    const chunk = stream.subarray(pos, pos + socket.length);
+    socket.set(chunk);
+    frames.push(...framer.feed(socket.subarray(0, chunk.length)));
+  }
+  socket.fill(0);
+  expect(frames).toEqual([first, second]);
+});
+
 test("any bytes decode or fail with a FrameError", () => {
   let decoded = 0;
   for (let n = 0; n < CASES; n++) {

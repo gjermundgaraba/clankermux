@@ -1,6 +1,6 @@
 {
-  "version": "1.0.2",
-  "sha256": "1dcafa8a3357f3a6bbf4f2696e61de611400c5469518716793dfffd35f008b3e",
-  "date": "2026-11-28",
-  "engine": "ghostty-vt@1.0.2"
+  "version": "1.1.0",
+  "sha256": "e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570",
+  "date": "2026-12-12",
+  "engine": "ghostty-vt@1.1.0"
 }

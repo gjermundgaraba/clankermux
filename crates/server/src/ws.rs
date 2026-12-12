@@ -10,13 +10,48 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpListener;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
-use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::Registry;
-use crate::connection::serve_connection;
+use crate::connection::{Access, serve_with_access};
 use crate::tls::Tls;
+
+fn proxy_access(request: &Request) -> Result<Access, Option<&'static str>> {
+    match request
+        .headers()
+        .get("x-clankermux-access")
+        .map(HeaderValue::as_bytes)
+    {
+        Some(b"watch") => Ok(Access::Watch),
+        Some(b"interact") => Ok(Access::Interact),
+        Some(b"control") => Ok(Access::Control),
+        _ => Err(None),
+    }
+}
+
+/// A trusted reverse proxy authenticates clients and sets the access header.
+pub async fn serve_proxy(listener: TcpListener, registry: Arc<Registry>) -> io::Result<()> {
+    if !listener.local_addr()?.ip().is_loopback() {
+        return Err(invalid("proxy must listen on loopback"));
+    }
+    let limits = registry.config.limits;
+    let timeout = Duration::from_millis(limits.hello_timeout);
+    let connections = registry.connections.clone();
+    crate::serve_tcp_with(listener, connections, move |stream, accepted| {
+        let registry = registry.clone();
+        async move {
+            let handshake = upgrade(stream, limits.max_frame, proxy_access);
+            if let Ok(Ok((ws, access))) =
+                tokio::time::timeout_at(accepted + timeout, handshake).await
+            {
+                serve_with_access(ws, registry, accepted, access).await;
+            }
+        }
+    })
+    .await
+}
 
 pub async fn serve_ws(
     listener: TcpListener,
@@ -25,45 +60,30 @@ pub async fn serve_ws(
     origins: Vec<String>,
 ) -> io::Result<()> {
     let origins = Arc::new(origins);
-    let max_frame = registry.config.limits.max_frame;
-    let hello_timeout = Duration::from_millis(registry.config.limits.hello_timeout);
+    let limits = registry.config.limits;
+    let timeout = Duration::from_millis(limits.hello_timeout);
     let connections = registry.connections.clone();
     crate::serve_tcp_with(listener, connections, move |stream, accepted| {
         let acceptor = tls.acceptor();
         let registry = registry.clone();
         let origins = origins.clone();
         async move {
-            let upgrade = async {
+            let handshake = async {
                 let stream = acceptor.accept(stream).await?;
-                // The callback's error type is tungstenite's HTTP response.
-                #[allow(clippy::result_large_err)]
-                let check =
-                    |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
-                        let allowed = request
-                            .headers()
-                            .get("origin")
-                            .and_then(|v| v.to_str().ok())
-                            .and_then(|v| origin(v).ok())
-                            .is_some_and(|o| origins.contains(&o));
-                        if allowed {
-                            Ok(response)
-                        } else {
-                            let mut refused = ErrorResponse::new(Some("origin not allowed".into()));
-                            *refused.status_mut() = StatusCode::FORBIDDEN;
-                            Err(refused)
-                        }
-                    };
-                let config = WebSocketConfig::default()
-                    .max_message_size(Some(message_ceiling(max_frame)))
-                    .max_frame_size(Some(message_ceiling(max_frame)));
-                tokio_tungstenite::accept_hdr_async_with_config(stream, check, Some(config))
-                    .await
-                    .map_err(other)
+                upgrade(stream, limits.max_frame, |request| {
+                    request
+                        .headers()
+                        .get("origin")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| origin(v).ok())
+                        .filter(|o| origins.contains(o))
+                        .map(|_| Access::Control)
+                        .ok_or(Some("origin not allowed"))
+                })
+                .await
             };
-            match tokio::time::timeout_at(accepted + hello_timeout, upgrade).await {
-                Ok(Ok(ws)) => {
-                    serve_connection(WsStream::new(ws, max_frame), registry, accepted).await;
-                }
+            match tokio::time::timeout_at(accepted + timeout, handshake).await {
+                Ok(Ok((ws, access))) => serve_with_access(ws, registry, accepted, access).await,
                 Ok(Err(error)) => tracing::debug!(%error, "WebSocket handshake failed"),
                 Err(_) => tracing::debug!("WebSocket handshake timed out"),
             }
@@ -72,8 +92,34 @@ pub async fn serve_ws(
     .await
 }
 
-/// An origin as browsers serialize it: lowercase scheme and host, no
-/// default port, no path; or `null`. Anything else is an error.
+async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    max_frame: u64,
+    authorize: impl FnOnce(&Request) -> Result<Access, Option<&'static str>> + Unpin,
+) -> io::Result<(WsStream<S>, Access)> {
+    let mut granted = None;
+    let check = |request: &Request, response: Response| {
+        let access = authorize(request).map_err(|body| {
+            let mut refused = ErrorResponse::new(body.map(str::to_owned));
+            *refused.status_mut() = StatusCode::FORBIDDEN;
+            refused
+        })?;
+        granted = Some(access);
+        Ok(response)
+    };
+    let ceiling = message_ceiling(max_frame);
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(ceiling))
+        .max_frame_size(Some(ceiling));
+    let ws = tokio_tungstenite::accept_hdr_async_with_config(stream, check, Some(config))
+        .await
+        .map_err(other)?;
+    let access = granted.expect("successful upgrade ran the authorization callback");
+    Ok((WsStream::new(ws, max_frame), access))
+}
+
+/// Normalizes a browser origin to lowercase scheme and host, omitting a
+/// default port and trailing slash. Accepts the opaque origin `null`.
 pub fn origin(text: &str) -> Result<String, String> {
     if text == "null" {
         return Ok(text.into());

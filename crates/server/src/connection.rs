@@ -87,6 +87,22 @@ impl Writer {
         self.send(encode_json_frame(frame_type, channel, body))
     }
 
+    pub fn reply(&self, id: i64, result: impl serde::Serialize) {
+        self.send_json(FrameType::Reply, 0, &proto::Reply { id, result });
+    }
+
+    pub fn reject(&self, id: i64, (code, message): Fail) {
+        self.send_json(
+            FrameType::Error,
+            0,
+            &ErrorMessage {
+                id: Some(id),
+                code,
+                message,
+            },
+        );
+    }
+
     pub fn over_high_water(&self) -> bool {
         self.queued.load(Ordering::Acquire) > HIGH_WATER
     }
@@ -104,10 +120,26 @@ impl Writer {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Access {
+    Watch,
+    Interact,
+    Control,
+}
+
 pub async fn serve_connection<S: AsyncRead + AsyncWrite + Send + 'static>(
     stream: S,
     registry: Arc<Registry>,
     accepted: tokio::time::Instant,
+) {
+    serve_with_access(stream, registry, accepted, Access::Control).await;
+}
+
+pub(crate) async fn serve_with_access<S: AsyncRead + AsyncWrite + Send + 'static>(
+    stream: S,
+    registry: Arc<Registry>,
+    accepted: tokio::time::Instant,
+    access: Access,
 ) {
     let (mut reader, socket) = tokio::io::split(stream);
     let (tx, rx) = mpsc::unbounded_channel::<Outgoing>();
@@ -130,6 +162,7 @@ pub async fn serve_connection<S: AsyncRead + AsyncWrite + Send + 'static>(
         close_rx,
     ));
     let mut state = Connection {
+        access,
         registry,
         writer,
         decoder: FrameDecoder::default(),
@@ -238,22 +271,8 @@ pub fn error_frame(channel: u32, code: ErrorCode, message: String) -> Vec<u8> {
     )
 }
 
-pub fn reply(writer: &Writer, id: i64, outcome: Result<serde_json::Value, Fail>) {
-    match outcome {
-        Ok(result) => writer.send_json(FrameType::Reply, 0, &proto::Reply { id, result }),
-        Err((code, message)) => writer.send_json(
-            FrameType::Error,
-            0,
-            &ErrorMessage {
-                id: Some(id),
-                code,
-                message,
-            },
-        ),
-    };
-}
-
 struct Connection {
+    access: Access,
     registry: Arc<Registry>,
     writer: Writer,
     decoder: FrameDecoder,
@@ -379,21 +398,54 @@ impl Connection {
                     .ok()
                     .and_then(|v| v.get("id")?.as_i64())
                 {
-                    reply(&self.writer, id, Err((ErrorCode::InvalidRequest, message)));
+                    self.writer.reject(id, (ErrorCode::InvalidRequest, message));
                     return ControlFlow::Continue(());
                 }
                 self.fatal(ErrorCode::InvalidRequest, message);
                 return ControlFlow::Break(());
             }
         };
-        control::dispatch(
+        if !self.permits(&request) {
+            self.writer.reject(
+                request.id,
+                (
+                    ErrorCode::ReadOnly,
+                    "operation not allowed on this connection".into(),
+                ),
+            );
+            return ControlFlow::Continue(());
+        }
+        let id = request.id;
+        if let Err(fail) = control::dispatch(
             &self.registry,
             &self.writer,
             &self.pending,
             &mut self.subscribed,
             request,
-        );
+        ) {
+            self.writer.reject(id, fail);
+        }
         ControlFlow::Continue(())
+    }
+
+    fn permits(&self, request: &proto::Request) -> bool {
+        if self.access == Access::Control {
+            return true;
+        }
+        match request.method.as_str() {
+            "list" | "subscribe" | "inspect" | "read" | "tail" | "describe" => true,
+            "send" if self.access == Access::Interact => {
+                let Some(id) = request.params["session"].as_str() else {
+                    return false;
+                };
+                self.channels.values().any(|handle| {
+                    !handle.read_only
+                        && handle.state() == ChannelState::Open
+                        && handle.session().is_some_and(|s| s.lock().unwrap().id == id)
+                })
+            }
+            _ => false,
+        }
     }
 
     fn handle(&self, channel: u32) -> Option<&Handle> {
@@ -434,7 +486,7 @@ impl Connection {
             self.error(channel, ErrorCode::Internal, "server stopping");
             return;
         }
-        let open: Open = match serde_json::from_slice(payload) {
+        let mut open: Open = match serde_json::from_slice(payload) {
             Ok(open) => open,
             Err(err) => {
                 self.error(
@@ -445,6 +497,9 @@ impl Connection {
                 return;
             }
         };
+        if self.access == Access::Watch {
+            open.read_only = true;
+        }
         if let Some(size) = &open.viewport
             && let Err((code, message)) = session::check_size(size)
         {
@@ -465,20 +520,6 @@ impl Connection {
                 channel,
                 ErrorCode::EngineMismatch,
                 format!("client engine {engine:?} is not {}", ghostty_vt::ENGINE),
-            );
-            return;
-        }
-        let parked_engine = session
-            .lock()
-            .unwrap()
-            .parked()
-            .map(|p| p.engine.clone())
-            .filter(|e| e != ghostty_vt::ENGINE);
-        if let Some(parked_engine) = parked_engine {
-            self.error(
-                channel,
-                ErrorCode::EngineMismatch,
-                format!("the session was parked by engine {parked_engine}"),
             );
             return;
         }

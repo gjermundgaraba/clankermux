@@ -185,13 +185,15 @@ impl Connection {
     }
 
     pub fn send(&self, frame_type: FrameType, channel: u32, payload: &[u8]) -> Result<(), Error> {
+        self.send_frame(encode_frame(frame_type, channel, payload))
+    }
+
+    fn send_frame(&self, frame: Vec<u8>) -> Result<(), Error> {
         if let Some(error) = self.ended() {
             return Err(error);
         }
-        match self.tx.send(
-            encode_frame(frame_type, channel, payload),
-            proto::HEADER_LEN + payload.len(),
-        ) {
+        let len = frame.len();
+        match self.tx.send(frame, len) {
             Ok(()) => Ok(()),
             Err(SendError::Full) => {
                 end_routes(
@@ -210,11 +212,7 @@ impl Connection {
         channel: u32,
         body: &T,
     ) -> Result<(), Error> {
-        self.send(
-            frame_type,
-            channel,
-            &serde_json::to_vec(body).expect("serializable"),
-        )
+        self.send_frame(encode_json_frame(frame_type, channel, body))
     }
 
     pub async fn request<T: Serialize>(&self, method: &str, params: T) -> Result<Value, Error> {
@@ -238,7 +236,7 @@ impl Connection {
             &proto::Request {
                 id,
                 method: method.into(),
-                params: serde_json::to_value(params).expect("serializable"),
+                params,
             },
         )?;
         Ok(Reply { id, rx: reply_rx })

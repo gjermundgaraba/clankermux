@@ -1,4 +1,5 @@
 use std::ffi::c_void;
+use std::io::Read;
 use std::ptr;
 
 use ghostty_vt_sys as sys;
@@ -7,10 +8,12 @@ use crate::error::{Error, Result, check};
 use crate::io;
 use crate::terminal::{Handler, Term, Terminal};
 
-/// Bytes before the first record: the 8-byte magic and the u16 version.
-const ENVELOPE_LEN: usize = 10;
-/// Bytes in a record header: tag u16, payload length u32, CRC32C u32.
-const RECORD_HEADER_LEN: usize = 10;
+const MAGIC_LEN: usize = 8;
+const ENVELOPE_LEN: usize = MAGIC_LEN + size_of::<u16>();
+const TAG_LEN: usize = size_of::<u16>();
+const PAYLOAD_LENGTH_LEN: usize = size_of::<u32>();
+const CRC32C_LEN: usize = size_of::<u32>();
+const RECORD_HEADER_LEN: usize = TAG_LEN + PAYLOAD_LENGTH_LEN + CRC32C_LEN;
 
 const TAG_PAGE: u16 = 3;
 const TAG_READY: u16 = 5;
@@ -26,10 +29,8 @@ pub fn encode(term: &Term) -> Result<Vec<u8>> {
     // SAFETY: the writer borrows `out` only for the duration of this call.
     match check(unsafe { sys::ghostty_snapshot_encode(term.raw(), io::writer(&mut out)) }) {
         Ok(()) => Ok(out),
-        // The engine reports an unfinished sequence that outgrew the
-        // continuation limit as an unavailable continuation, with the same
-        // code as a bad argument; a valid terminal and writer leave only
-        // that cause.
+        // Ghostty returns INVALID_VALUE for an unfinished sequence when
+        // continuation tracking is disabled or its byte limit was exceeded.
         Err(Error::InvalidValue) => Err(Error::LimitExceeded),
         Err(err) => Err(err),
     }
@@ -44,7 +45,14 @@ fn record_at(buf: &[u8], pos: usize) -> Option<(u16, usize)> {
 }
 
 pub fn ready_end(buf: &[u8]) -> Option<usize> {
-    end_of_step(buf, ENVELOPE_LEN, |tag| tag == TAG_READY)
+    let mut pos = ENVELOPE_LEN;
+    loop {
+        let (tag, end) = record_at(buf, pos)?;
+        if tag == TAG_READY {
+            return Some(end);
+        }
+        pos = end;
+    }
 }
 
 /// Where the step that one decoder `next_page` call takes ends, from the
@@ -79,21 +87,10 @@ fn after_page(buf: &[u8], mut pos: usize) -> Option<usize> {
     }
 }
 
-fn end_of_step(buf: &[u8], mut pos: usize, last: impl Fn(u16) -> bool) -> Option<usize> {
-    loop {
-        let (tag, end) = record_at(buf, pos)?;
-        if last(tag) {
-            return Some(end);
-        }
-        pos = end;
-    }
-}
-
 struct Source {
     data: Vec<u8>,
     pos: usize,
-    /// The first record the decoder has not returned, at or before `pos`.
-    decoded: usize,
+    next_record: usize,
 }
 
 unsafe extern "C" fn read_source(
@@ -137,9 +134,7 @@ pub enum NoTerminal {
 pub struct Decoder<H: Handler = ()> {
     raw: sys::GhosttySnapshotDecoder,
     source: *mut Source,
-    /// The terminal the library retains between steps, kept alive here
-    /// whatever is done through `terminal`.
-    owner: Option<Terminal<H>>,
+    original_terminal: Option<Terminal<H>>,
     terminal: Option<Terminal<H>>,
     handler: Option<H>,
     finished: bool,
@@ -159,7 +154,7 @@ impl<H: Handler> Decoder<H> {
         let source = Box::into_raw(Box::new(Source {
             data: Vec::new(),
             pos: 0,
-            decoded: 0,
+            next_record: 0,
         }));
         let reader = sys::GhosttyReader {
             read: Some(read_source),
@@ -177,7 +172,7 @@ impl<H: Handler> Decoder<H> {
         Ok(Decoder {
             raw,
             source,
-            owner: None,
+            original_terminal: None,
             terminal: None,
             handler: Some(handler),
             finished: false,
@@ -192,12 +187,12 @@ impl<H: Handler> Decoder<H> {
         // SAFETY: raw is a caller-owned terminal from the decoder.
         let owner = unsafe { Terminal::install(raw, handler) };
         let shared = owner.share();
-        self.owner = Some(owner);
+        self.original_terminal = Some(owner);
         self.terminal.insert(shared)
     }
 
     fn refuse_replaced_terminal(&self) -> Result<()> {
-        match (&self.terminal, &self.owner) {
+        match (&self.terminal, &self.original_terminal) {
             (Some(shared), Some(owner)) if shared.raw() != owner.raw() => Err(Error::InvalidValue),
             _ => Ok(()),
         }
@@ -228,6 +223,12 @@ impl<H: Handler> Decoder<H> {
         })
     }
 
+    fn read_from(&mut self, mut input: impl Read) -> Result<usize> {
+        input
+            .read_to_end(&mut self.source_mut().data)
+            .map_err(|_| Error::Io)
+    }
+
     pub fn push(&mut self, bytes: &[u8]) {
         self.compact();
         self.source_mut().data.extend_from_slice(bytes);
@@ -245,7 +246,7 @@ impl<H: Handler> Decoder<H> {
 
     pub fn step_available(&self) -> bool {
         let source = self.source();
-        !self.finished && step_end(&source.data, source.decoded).is_some()
+        !self.finished && step_end(&source.data, source.next_record).is_some()
     }
 
     pub fn ready(&mut self) -> Result<&mut Terminal<H>> {
@@ -253,7 +254,7 @@ impl<H: Handler> Decoder<H> {
         let result = unsafe { sys::ghostty_snapshot_decoder_ready(self.raw, &raw mut raw) };
         check(result)?;
         let source = self.source_mut();
-        source.decoded = source.pos;
+        source.next_record = source.pos;
         // SAFETY: on success raw is a caller-owned terminal.
         unsafe { self.adopt(raw) };
         self.begin_scrollback_budget()?;
@@ -263,32 +264,25 @@ impl<H: Handler> Decoder<H> {
     pub fn next_page(&mut self) -> Result<Step> {
         self.refuse_replaced_terminal()?;
         let source = self.source();
-        let end = step_end(&source.data, source.decoded).expect("callers check step_available");
-        if !self.step_next()? {
-            self.source_mut().decoded = end;
+        let end = step_end(&source.data, source.next_record).expect("callers check step_available");
+        let has_page = self.step_next()?;
+        self.source_mut().next_record = end;
+        if !has_page {
             self.finished = true;
             self.restore_scrollback_budget()?;
             return Ok(Step::Finished);
         }
-        self.source_mut().decoded = end;
         Ok(Step::Page)
     }
 
-    /// Decodes a complete snapshot in one call; the engine refuses it
-    /// after `ready`.
-    fn decode(&mut self) -> Result<&mut Terminal<H>> {
-        self.ready()?;
+    fn finish(mut self) -> Result<Terminal<H>> {
         while self.step_next()? {}
-        let source = self.source_mut();
-        source.decoded = source.pos;
-        self.compact();
-        self.finished = true;
         self.restore_scrollback_budget()?;
-        Ok(self.terminal.as_mut().expect("ready"))
+        Ok(self.into_terminal().expect("ready"))
     }
 
     fn step_next(&mut self) -> Result<bool> {
-        let before = match (self.declared_scrollback, self.owner.as_ref()) {
+        let before = match (self.declared_scrollback, self.original_terminal.as_ref()) {
             (Some(_), Some(owner)) => owner.primary_resident_bytes()?,
             _ => 0,
         };
@@ -298,7 +292,7 @@ impl<H: Handler> Decoder<H> {
         }
         check(result)?;
         if self.declared_scrollback.is_some()
-            && let Some(owner) = self.owner.as_ref()
+            && let Some(owner) = self.original_terminal.as_ref()
         {
             let after = owner.primary_resident_bytes()?;
             let delta = after.saturating_sub(before);
@@ -323,7 +317,7 @@ impl<H: Handler> Decoder<H> {
     }
 
     fn begin_scrollback_budget(&mut self) -> Result<()> {
-        let Some(owner) = self.owner.as_mut() else {
+        let Some(owner) = self.original_terminal.as_mut() else {
             return Ok(());
         };
         if let Some(declared) = owner.scrollback_max_bytes()?
@@ -340,7 +334,7 @@ impl<H: Handler> Decoder<H> {
         let Some(declared) = self.declared_scrollback.take() else {
             return Ok(());
         };
-        let Some(owner) = self.owner.as_mut() else {
+        let Some(owner) = self.original_terminal.as_mut() else {
             return Ok(());
         };
         let budget = if self.history_pages > 0 {
@@ -353,9 +347,9 @@ impl<H: Handler> Decoder<H> {
 
     fn compact(&mut self) {
         let source = self.source_mut();
-        source.data.drain(..source.decoded);
-        source.pos -= source.decoded;
-        source.decoded = 0;
+        source.data.drain(..source.next_record);
+        source.pos -= source.next_record;
+        source.next_record = 0;
     }
 }
 
@@ -370,11 +364,29 @@ impl<H: Handler> Drop for Decoder<H> {
     }
 }
 
-pub fn decode(bytes: &[u8]) -> Result<Terminal> {
+pub fn decode(input: impl Read) -> Result<Terminal> {
     let mut decoder = Decoder::new()?;
-    decoder.push(bytes);
-    decoder.decode()?;
-    Ok(decoder.into_terminal().expect("decoded"))
+    decoder.read_from(input)?;
+    decoder.ready()?;
+    decoder.finish()
+}
+
+/// Restore the visible logical lines. A line wrapping onto the screen
+/// from above requires decoding the rest of the snapshot.
+pub fn decode_screen(mut input: impl Read) -> Result<Terminal> {
+    let mut decoder = Decoder::new()?;
+    while !decoder.ready_available() {
+        let chunk = decoder.source().data.len().max(16 * 1024);
+        if decoder.read_from(input.by_ref().take(chunk as u64))? == 0 {
+            return Err(Error::InvalidValue);
+        }
+    }
+    let term = decoder.ready()?;
+    if term.row_continues(term.screen_top()?)? {
+        decoder.read_from(input)?;
+        return decoder.finish();
+    }
+    Ok(decoder.into_terminal().expect("ready"))
 }
 
 #[cfg(test)]
@@ -437,17 +449,17 @@ mod tests {
         assert_eq!(decoder.source().data.len(), split);
         let mut pages = 0;
         while decoder.step_available() {
-            let before = decoder.source().decoded;
+            let before = decoder.source().next_record;
             assert_eq!(decoder.next_page().unwrap(), Step::Page);
-            assert!(decoder.source().decoded > before);
+            assert!(decoder.source().next_record > before);
             assert_eq!(decoder.source().data.len(), split);
             pages += 1;
         }
         assert!(pages > 1);
         assert!(!decoder.finished());
-        let tail = decoder.source().data[decoder.source().decoded..].to_vec();
+        let tail = decoder.source().data[decoder.source().next_record..].to_vec();
         decoder.push(&bytes[split..]);
-        assert_eq!(decoder.source().decoded, 0);
+        assert_eq!(decoder.source().next_record, 0);
         assert_eq!(&decoder.source().data[..tail.len()], tail);
         assert_eq!(
             decoder.next_page().unwrap(),
@@ -480,7 +492,7 @@ mod tests {
         disabled.vt_write(b"no history\r\n");
         let disabled_bytes = encode(&disabled).unwrap();
         assert_eq!(
-            decode(&disabled_bytes)
+            decode(disabled_bytes.as_slice())
                 .unwrap()
                 .scrollback_max_bytes()
                 .unwrap(),
@@ -492,7 +504,7 @@ mod tests {
         unlimited.vt_write(&b"line\r\n".repeat(3000));
         let unlimited_bytes = encode(&unlimited).unwrap();
         assert_eq!(
-            decode(&unlimited_bytes)
+            decode(unlimited_bytes.as_slice())
                 .unwrap()
                 .scrollback_max_bytes()
                 .unwrap(),
@@ -504,7 +516,10 @@ mod tests {
         tiny_no_history.vt_write(b"hello");
         let tiny_bytes = encode(&tiny_no_history).unwrap();
         assert_eq!(
-            decode(&tiny_bytes).unwrap().scrollback_max_bytes().unwrap(),
+            decode(tiny_bytes.as_slice())
+                .unwrap()
+                .scrollback_max_bytes()
+                .unwrap(),
             Some(10_000)
         );
 
@@ -514,7 +529,7 @@ mod tests {
         bounded.vt_write(&b"history\r\n".repeat(5000));
         let bounded_bytes = encode(&bounded).unwrap();
         assert_eq!(
-            decode(&bounded_bytes)
+            decode(bounded_bytes.as_slice())
                 .unwrap()
                 .scrollback_max_bytes()
                 .unwrap(),

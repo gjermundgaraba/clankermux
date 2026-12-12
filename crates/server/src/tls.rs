@@ -10,7 +10,6 @@ use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 use crate::tailscale::{Cert, LocalApi};
 
-/// Tailscaled renews a certificate valid for less than this.
 const MIN_VALIDITY: Duration = Duration::from_hours(7 * 24);
 const RENEW_EVERY: Duration = Duration::from_hours(12);
 const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(3600);
@@ -39,7 +38,7 @@ fn config(pem: &[u8]) -> io::Result<Arc<ServerConfig>> {
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("certificate: {e}")))?;
     let key = PrivateKeyDer::from_pem_slice(pem)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("private key: {e}")))?;
-    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
     ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .and_then(|b| b.with_no_client_auth().with_single_cert(certs, key))

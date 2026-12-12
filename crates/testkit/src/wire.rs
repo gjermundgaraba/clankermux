@@ -315,7 +315,7 @@ impl Bootstrap {
     pub fn terminal(&self) -> ghostty_vt::Terminal {
         let mut bytes = self.ready.clone();
         bytes.extend_from_slice(&self.rest);
-        snapshot::decode(&bytes).unwrap()
+        snapshot::decode(bytes.as_slice()).unwrap()
     }
 
     pub fn text(&self) -> String {
@@ -393,7 +393,7 @@ pub fn generations(state: &Path, id: &str) -> Vec<PathBuf> {
                     let generation = entry.file_name().to_string_lossy().parse().ok()?;
                     entry
                         .path()
-                        .join("screen.txt")
+                        .join("snapshot.ghostsnp")
                         .is_file()
                         .then(|| (generation, entry.path()))
                 })
@@ -403,19 +403,41 @@ pub fn generations(state: &Path, id: &str) -> Vec<PathBuf> {
     found.into_iter().map(|(_, path)| path).collect()
 }
 
-pub async fn wait_parked(
-    state: &Path,
-    id: &str,
-    file: &str,
-    pick: impl Fn(&str) -> bool,
-) -> PathBuf {
+pub async fn wait_parked(state: &Path, id: &str, pick: impl Fn(&str) -> bool) -> PathBuf {
+    wait_generation(state, id, |dir| {
+        std::fs::read_to_string(dir.join("session.json")).is_ok_and(|text| pick(&text))
+    })
+    .await
+}
+
+pub async fn wait_parked_text(state: &Path, id: &str, needle: &str) {
+    wait_generation(state, id, |dir| {
+        let Ok(bytes) = std::fs::read(dir.join("snapshot.ghostsnp")) else {
+            return false;
+        };
+        let term = snapshot::decode(bytes.as_slice()).unwrap();
+        let text = formatter::format(
+            &term,
+            formatter::Options {
+                unwrap: true,
+                trim: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        String::from_utf8(text).unwrap().contains(needle)
+    })
+    .await;
+}
+
+async fn wait_generation(state: &Path, id: &str, pick: impl Fn(&Path) -> bool) -> PathBuf {
     for _ in 0..1000 {
         if let Some(path) = generations(state, id).pop()
-            && std::fs::read_to_string(path.join(file)).is_ok_and(|text| pick(&text))
+            && pick(&path)
         {
             return path;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("session {id} was not parked with that {file}");
+    panic!("session {id} did not reach the expected park");
 }

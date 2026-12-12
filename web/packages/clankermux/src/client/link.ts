@@ -171,6 +171,21 @@ const threw = ({ context, event }: { context: Line; event: Events["attachment.th
     : { target: "none" as const, context: none(ended, true) };
 };
 
+const pageTransitions = {
+  "page.attach": attach,
+  "page.detach": detach,
+  "page.unmount": unmount,
+};
+
+const openTransitions = {
+  ...pageTransitions,
+  "frame.screen": screen,
+  "frame.closed": closed,
+  "frame.error": refused,
+  "attachment.threw": threw,
+  "hub.down": lost,
+};
+
 export const mountMachine: FSM<{}, MountEvent, keyof Contexts, MountSnapshot, unknown> = setup({
   schemas: {
     events: {
@@ -220,55 +235,26 @@ export const mountMachine: FSM<{}, MountEvent, keyof Contexts, MountSnapshot, un
             open,
           ),
         }),
-        "page.attach": attach,
-        "page.detach": detach,
-        "page.unmount": unmount,
+        ...pageTransitions,
       },
     },
     opening: {
       on: {
-        "frame.screen": screen,
+        ...openTransitions,
         "frame.resumed": screen,
-        "frame.closed": closed,
-        "frame.error": refused,
-        "attachment.threw": threw,
-        "hub.down": lost,
-        "page.attach": attach,
-        "page.detach": detach,
-        "page.unmount": unmount,
       },
     },
     attached: {
       on: {
-        "frame.screen": screen,
+        ...openTransitions,
         "frame.exited": ({ context, event: { exit } }) => ({ target: "exited", context: { ...line(context), exit } }),
-        "frame.closed": closed,
-        "frame.error": refused,
-        "attachment.threw": threw,
-        "hub.down": lost,
-        "page.attach": attach,
-        "page.detach": detach,
-        "page.unmount": unmount,
       },
     },
-    exited: {
-      on: {
-        "frame.screen": screen,
-        "frame.closed": closed,
-        "frame.error": refused,
-        "attachment.threw": threw,
-        "hub.down": lost,
-        "page.attach": attach,
-        "page.detach": detach,
-        "page.unmount": unmount,
-      },
-    },
+    exited: { on: openTransitions },
     closed: {
       on: {
         "hub.down": lost,
-        "page.attach": attach,
-        "page.detach": detach,
-        "page.unmount": unmount,
+        ...pageTransitions,
       },
     },
     backoff: {
@@ -281,9 +267,7 @@ export const mountMachine: FSM<{}, MountEvent, keyof Contexts, MountSnapshot, un
           target: "opening",
           context: opening(context.session, open.fresh, open),
         }),
-        "page.attach": attach,
-        "page.detach": detach,
-        "page.unmount": unmount,
+        ...pageTransitions,
       },
     },
     disposed: {},

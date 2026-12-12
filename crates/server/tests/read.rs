@@ -375,27 +375,24 @@ async fn exited_and_restored_sessions() {
     );
 }
 
-/// What Ghostty's bash integration writes at a prompt: the prompt start
-/// with redraw options, the primary prompt's own mark, a secondary
-/// prompt for PS1's second line, and the input mark.
-const BASH_PROMPT: &[u8] =
-    b"\x1b]133;A;redraw=last;cl=line\x07\x1b]133;P;k=i\x07line1\r\n\x1b]133;P;k=s\x07$ \x1b]133;B\x07";
-
 #[tokio::test]
 async fn prompt_redraws_and_further_lines_start_no_command() {
     let server = start(fast_limits());
     let mut c = client(&server).await;
     c.ok("subscribe", json!({})).await;
-    let script = r"printf '\033]133;A;redraw=last;cl=line\007\033]133;P;k=i\007line1\n\033]133;P;k=s\007$ \033]133;B\007'; printf '\033]133;A;redraw=last;cl=line\007\033]133;P;k=i\007line1\n\033]133;P;k=s\007$ \033]133;B\007'; printf 'ls\n\033]133;C\007out\n\033]133;D;0\007'; printf '\033]133;A\007$ '; exec cat";
+    let prompt = "\x1b]133;A;redraw=last;cl=line\x07\x1b]133;P;k=i\x07line1\n\x1b]133;P;k=s\x07$ \x1b]133;B\x07";
+    let command = "ls\n\x1b]133;C\x07out\n\x1b]133;D;0\x07";
+    let script = format!("printf '%s' '{prompt}{prompt}{command}\x1b]133;A\x07$ '; exec cat");
     let session = c
         .create(json!({"argv": ["/bin/sh", "-c", script], "cols": 20, "rows": 5}))
         .await;
-    let rest = b"ls\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07";
-    let base = 2 * BASH_PROMPT.len() as u64;
+    let prompt = prompt.replace('\n', "\r\n");
+    let command = command.replace('\n', "\r\n");
+    let base = 2 * prompt.len() as u64;
     let ran = Command {
-        start: past(BASH_PROMPT, b"cl=line\x07"),
-        output: Some(base + past(rest, b"133;C\x07")),
-        end: Some(base + rest.len() as u64),
+        start: past(prompt.as_bytes(), b"cl=line\x07"),
+        output: Some(base + past(command.as_bytes(), b"133;C\x07")),
+        end: Some(base + command.len() as u64),
         exit: Some(0),
     };
     inspect_until(&mut c, &session.id, |s| s.command == Some(ran)).await;
@@ -494,12 +491,30 @@ async fn scrollback_counts_a_line_across_the_screen_top_as_the_screen() {
 
 #[tokio::test]
 async fn text_regions_keep_wrapped_lines_trailing_blanks_and_alternate_screen() {
-    use server::session::{Body, Effects, Parked};
+    async fn check(c: &mut Client, id: &str, expected: &[&str; 3], status: Status) {
+        for (params, expected) in [
+            json!({"session": id}),
+            json!({"session": id, "scrollback": 1}),
+            json!({"session": id, "scope": "history"}),
+        ]
+        .into_iter()
+        .zip(expected)
+        {
+            let read = read_with(c, params).await;
+            assert_eq!(read.status, status);
+            let text = if expected.is_empty() {
+                String::new()
+            } else {
+                format!("{expected}\n")
+            };
+            assert_eq!(read.text, text);
+        }
+    }
 
-    let server = start(fast_limits());
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let server = start_with(fast_limits(), state.clone());
     let mut c = client(&server).await;
-    let session = c.create(json!({"argv": ["/bin/sleep", "60"]})).await;
-    let shared = server.registry.get(&session.id).unwrap();
     let cases: &[(&[u8], [&str; 3])] = &[
         (b"", ["", "", ""]),
         (
@@ -523,38 +538,53 @@ async fn text_regions_keep_wrapped_lines_trailing_blanks_and_alternate_screen() 
             ["alt", "alt", "alt"],
         ),
     ];
+    let mut sessions = Vec::new();
     for (input, expected) in cases {
-        let (live_text, parked_text) = {
-            let mut s = shared.lock().unwrap();
-            let mut term = ghostty_vt::Terminal::with_handler(10, 3, Effects::default()).unwrap();
-            term.vt_write(input);
-            s.live_mut().unwrap().term = term;
-            let scrollback = [Some(0), Some(1), None];
-            let live_text = scrollback.map(|n| s.read_text(n).unwrap());
-            let server::session::ScreenText {
-                all: screen,
-                history_lines,
-            } = s.live().unwrap().text().unwrap();
-            let live = std::mem::replace(
-                &mut s.body,
-                Body::Parked(Parked {
-                    engine: ghostty_vt::ENGINE.into(),
-                    cols: 10,
-                    rows: 3,
-                    title: String::new(),
-                    pwd: String::new(),
-                    offset: 0,
-                    marker: 0,
-                    screen,
-                    history_lines,
-                    snapshot_path: std::path::PathBuf::new(),
-                }),
-            );
-            let parked_text = scrollback.map(|n| s.read_text(n).unwrap());
-            s.body = live;
-            (live_text, parked_text)
-        };
-        assert_eq!(live_text, *expected, "live: {input:?}");
-        assert_eq!(parked_text, *expected, "parked: {input:?}");
+        let session = c
+            .create(json!({"argv": ["/bin/sleep", "60"], "cols": 10, "rows": 3}))
+            .await;
+        let shared = server.registry.get(&session.id).unwrap();
+        shared
+            .lock()
+            .unwrap()
+            .live_mut()
+            .unwrap()
+            .term
+            .vt_write(input);
+        check(&mut c, &session.id, expected, Status::Running).await;
+        sessions.push((session.id, expected));
     }
+    server.registry.stop().await;
+    drop(server);
+    let restored = start_with(fast_limits(), state);
+    let mut c = client(&restored).await;
+    for (id, expected) in sessions {
+        check(&mut c, &id, expected, Status::Restored).await;
+    }
+}
+
+#[tokio::test]
+async fn repeated_reads_track_output_resize_and_exit_without_mixing_sessions() {
+    let server = start(fast_limits());
+    let mut c = client(&server).await;
+    let params = json!({"argv": ["/bin/cat"], "cols": 30, "rows": 5, "on_exit": "keep"});
+    let a = c.create(params.clone()).await.id;
+    let b = c.create(params).await.id;
+    let blank = c.read(&a, 0).await;
+    assert_eq!(blank, c.read(&a, 0).await);
+    for (session, text) in [(&a, "first\n"), (&b, "other\n")] {
+        c.ok("send", json!({"session":session, "text":text})).await;
+        wait_text(&mut c, session, &text.repeat(2)).await;
+    }
+    let filled = c.read(&a, 0).await;
+    assert_eq!(filled.text, "first\nfirst\n");
+    assert_eq!(filled, c.read(&a, 0).await);
+    c.ok("resize", json!({"session":a, "cols":40})).await;
+    let resized = c.read(&a, 0).await;
+    assert_eq!(resized.cols, 40);
+    assert_eq!(resized.offset, filled.offset);
+    c.ok("end", json!({"session":a})).await;
+    inspect_until(&mut c, &a, |s| s.status == Status::Exited).await;
+    assert_eq!(c.read(&a, 0).await.status, Status::Exited);
+    assert_eq!(c.read(&b, 0).await.text, "other\nother\n");
 }

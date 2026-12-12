@@ -38,9 +38,7 @@ fn bindings(root: &Path) -> (PathBuf, String) {
         .header(include.join("ghostty/vt.h").to_string_lossy())
         .clang_arg(format!("-I{}", include.display()))
         .clang_arg("-DGHOSTTY_STATIC")
-        // The same parse on every host: no system headers, and C23 so
-        // `GHOSTTY_ENUM_TYPED` is `: int` whether or not this libclang
-        // has `c_fixed_enum` (20+); `-std=c23` needs libclang 18+.
+        // Ghostty uses fixed-width enums in C23, which requires libclang 18+.
         .clang_args([
             "--target=x86_64-unknown-linux-gnu",
             "-ffreestanding",
@@ -51,7 +49,7 @@ fn bindings(root: &Path) -> (PathBuf, String) {
         .allowlist_var("GHOSTTY_.*")
         .derive_default(true)
         .prepend_enum_name(false)
-        .parse_callbacks(Box::new(ModsBits))
+        .parse_callbacks(Box::new(GhosttyBindings))
         .generate()
         .expect("bindgen")
         .to_string();
@@ -62,9 +60,19 @@ fn bindings(root: &Path) -> (PathBuf, String) {
 }
 
 #[derive(Debug)]
-struct ModsBits;
+struct GhosttyBindings;
 
-impl bindgen::callbacks::ParseCallbacks for ModsBits {
+impl bindgen::callbacks::ParseCallbacks for GhosttyBindings {
+    fn process_comment(&self, comment: &str) -> Option<String> {
+        comment.contains("@code").then(|| {
+            comment
+                .replace("@code{.c}", "```c")
+                .replace("@code{.json}", "```json")
+                .replace("@code", "```text")
+                .replace("@endcode", "```")
+        })
+    }
+
     fn int_macro(&self, name: &str, _value: i64) -> Option<bindgen::callbacks::IntKind> {
         name.starts_with("GHOSTTY_MODS_")
             .then_some(bindgen::callbacks::IntKind::Custom {

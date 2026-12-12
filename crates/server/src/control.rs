@@ -7,11 +7,11 @@ use ghostty_vt::keys::{KeyEncoder, KeyPress, encode_paste};
 use proto::catalog::Call;
 use proto::{Closed, ClosedReason, ErrorCode, Event, Request, Sent, Size, Viewport};
 use rustix::process::Signal;
-use serde_json::{Value, json};
+use serde::Serialize;
 use tokio::sync::oneshot;
 
 use crate::attach::Ending;
-use crate::connection::{Writer, reply};
+use crate::connection::Writer;
 use crate::pty;
 use crate::read;
 use crate::registry::{Fail, Registry, internal};
@@ -37,7 +37,12 @@ struct Claim {
     serial: u64,
 }
 
-fn finish(pending: &Pending, writer: &Writer, claim: &Claim, outcome: Result<Value, Fail>) {
+fn finish(
+    pending: &Pending,
+    writer: &Writer,
+    claim: &Claim,
+    outcome: Result<impl Serialize, Fail>,
+) {
     let mut pending = pending.lock().unwrap();
     if pending
         .by_id
@@ -45,18 +50,21 @@ fn finish(pending: &Pending, writer: &Writer, claim: &Claim, outcome: Result<Val
         .is_some_and(|(serial, _)| *serial == claim.serial)
     {
         pending.by_id.remove(&claim.id);
-        reply(writer, claim.id, outcome);
+        match outcome {
+            Ok(result) => writer.reply(claim.id, result),
+            Err(fail) => writer.reject(claim.id, fail),
+        }
     }
 }
 
-fn spawn_wait(
+fn spawn_wait<T: Serialize>(
     pending: &Pending,
     writer: &Writer,
     (claim, stop): (Claim, oneshot::Receiver<()>),
     session: Shared,
     waiter: Waiter,
     timeout: Option<Duration>,
-    answer: impl FnOnce(proto::Waited) -> Value + Send + 'static,
+    answer: impl FnOnce(proto::Waited) -> T + Send + 'static,
 ) {
     let (pending, writer) = (pending.clone(), writer.clone());
     tokio::spawn(async move {
@@ -84,93 +92,81 @@ pub fn dispatch(
     pending: &Pending,
     subscribed: &mut bool,
     request: Request,
-) {
+) -> Result<(), Fail> {
     let id = request.id;
-    let outcome = match Call::parse(&request.method, request.params) {
-        None => Err((
-            ErrorCode::InvalidRequest,
-            format!("unknown method {}", request.method),
-        )),
-        Some(Err(e)) => Err((ErrorCode::InvalidRequest, format!("bad params: {e}"))),
-        Some(Ok(call)) => answer(registry, writer, pending, subscribed, id, call),
-    };
-    if let Some(outcome) = outcome.transpose() {
-        reply(writer, id, outcome);
-    }
-}
-
-fn answer(
-    registry: &Arc<Registry>,
-    writer: &Writer,
-    pending: &Pending,
-    subscribed: &mut bool,
-    id: i64,
-    call: Call,
-) -> Result<Option<Value>, Fail> {
-    let value = match call {
-        Call::Send(p) => return send(registry, writer, pending, id, p).map(|()| None),
-        Call::Wait(p) => return wait(registry, writer, pending, id, p).map(|()| None),
-        Call::List(p) => {
-            registry.reply_page(writer, id, p.after.as_deref());
-            return Ok(None);
-        }
+    let call = Call::parse(&request.method, request.params)
+        .ok_or_else(|| {
+            (
+                ErrorCode::InvalidRequest,
+                format!("unknown method {}", request.method),
+            )
+        })?
+        .map_err(|e| (ErrorCode::InvalidRequest, format!("bad params: {e}")))?;
+    match call {
+        Call::Send(p) => send(registry, writer, pending, id, p)?,
+        Call::Wait(p) => wait(registry, writer, pending, id, p)?,
+        Call::List(p) => registry.reply_page(writer, id, p.after.as_deref()),
         Call::Subscribe(p) => {
             *subscribed |= registry.subscribe(writer, id, p, !*subscribed);
-            return Ok(None);
         }
-        Call::Cancel(p) => cancel(writer, pending, id, &p),
-        Call::Create(p) => json!(registry.create(p)?),
+        Call::Cancel(p) => writer.reply(id, cancel(writer, pending, id, &p)),
+        Call::Create(p) => writer.reply(id, registry.create(p)?),
         Call::Inspect(p) => {
             let session = registry.get(&p.session)?;
             let out = session.lock().unwrap().to_proto(true);
-            json!(out)
+            writer.reply(id, out);
         }
-        Call::End(p) => send_signal(registry, &p.session, Signal::HUP)?,
+        Call::End(p) => writer.reply(id, send_signal(registry, &p.session, Signal::HUP)?),
         Call::Signal(p) => {
-            let signal = pty::signal_by_name(&p.signal).ok_or((
-                ErrorCode::InvalidRequest,
-                format!("unknown signal {}", p.signal),
-            ))?;
-            send_signal(registry, &p.session, signal)?
+            let signal = pty::signal_by_name(&p.signal).ok_or_else(|| {
+                (
+                    ErrorCode::InvalidRequest,
+                    format!("unknown signal {}", p.signal),
+                )
+            })?;
+            writer.reply(id, send_signal(registry, &p.session, signal)?);
         }
         Call::Remove(p) => {
             registry.remove(&p.session)?;
-            json!({})
+            writer.reply(id, proto::Empty {});
         }
-        Call::Ack(p) => ack(registry, &p)?,
-        Call::Label(p) => label(registry, p)?,
-        Call::Resize(p) => resize(registry, &p)?,
-        Call::Detach(p) => detach(registry, &p)?,
+        Call::Ack(p) => writer.reply(id, ack(registry, &p)?),
+        Call::Label(p) => writer.reply(id, label(registry, p)?),
+        Call::Resize(p) => writer.reply(id, resize(registry, &p)?),
+        Call::Detach(p) => writer.reply(id, detach(registry, &p)?),
         Call::Describe(p) => {
             let catalog = registry.catalog();
             match p.method {
-                None => json!(catalog),
-                Some(name) => catalog
-                    .describe(&name)
-                    .map(|one| json!(one))
-                    .ok_or((ErrorCode::InvalidRequest, format!("no method {name}")))?,
+                None => writer.reply(id, catalog),
+                Some(name) => {
+                    let method = catalog
+                        .describe(&name)
+                        .ok_or_else(|| (ErrorCode::InvalidRequest, format!("no method {name}")))?;
+                    writer.reply(id, method);
+                }
             }
         }
-        Call::Read(p) => json!(read::read(registry, &p)?),
-        Call::Tail(p) => json!(read::tail(registry, &p)?),
-    };
-    Ok(Some(value))
+        Call::Read(p) => writer.reply(id, read::read(registry, p)?.as_ref()),
+        Call::Tail(p) => writer.reply(id, read::tail(registry, &p)?),
+    }
+    Ok(())
 }
 
-fn cancel(writer: &Writer, pending: &Pending, id: i64, p: &proto::CancelParams) -> Value {
-    let cancelled = {
-        let mut pending = pending.lock().unwrap();
-        let cancelled = pending.by_id.remove(&p.id).is_some();
-        if cancelled {
-            reply(
-                writer,
-                p.id,
-                Err((ErrorCode::Cancelled, format!("cancelled by request {id}"))),
-            );
-        }
-        cancelled
-    };
-    json!(proto::Cancelled { cancelled })
+fn cancel(
+    writer: &Writer,
+    pending: &Pending,
+    id: i64,
+    p: &proto::CancelParams,
+) -> proto::Cancelled {
+    let mut pending = pending.lock().unwrap();
+    let cancelled = pending.by_id.remove(&p.id).is_some();
+    if cancelled {
+        writer.reject(
+            p.id,
+            (ErrorCode::Cancelled, format!("cancelled by request {id}")),
+        );
+    }
+    proto::Cancelled { cancelled }
 }
 
 enum Payload {
@@ -256,20 +252,18 @@ fn send(
         if written.await.is_err() {
             let fail = internal("the PTY refused the bytes");
             match claim {
-                Some((claim, _)) => finish(&pending, &writer, &claim, Err(fail)),
-                None => reply(&writer, id, Err(fail)),
+                Some((claim, _)) => finish(&pending, &writer, &claim, Err::<Sent, _>(fail)),
+                None => writer.reject(id, fail),
             }
             return;
         }
         let (Some((waiter, timeout)), Some(claim)) = (armed, claim) else {
-            reply(&writer, id, Ok(json!(Sent { at, wait: None })));
+            writer.reply(id, Sent { at, wait: None });
             return;
         };
-        let answer = move |waited| {
-            json!(Sent {
-                at,
-                wait: Some(waited)
-            })
+        let answer = move |waited| Sent {
+            at,
+            wait: Some(waited),
         };
         spawn_wait(&pending, &writer, claim, shared, waiter, timeout, answer);
     }));
@@ -288,13 +282,19 @@ fn wait(
     let waiter = Waiter::new(facts, wait::anchor(&session.lock().unwrap(), p.after)?);
     let timeout = p.timeout_ms.map(Duration::from_millis);
     let claim = register(pending, id);
-    spawn_wait(pending, writer, claim, session, waiter, timeout, |waited| {
-        json!(waited)
-    });
+    spawn_wait(
+        pending,
+        writer,
+        claim,
+        session,
+        waiter,
+        timeout,
+        std::convert::identity,
+    );
     Ok(())
 }
 
-fn send_signal(registry: &Registry, id: &str, signal: Signal) -> Result<Value, Fail> {
+fn send_signal(registry: &Registry, id: &str, signal: Signal) -> Result<proto::Empty, Fail> {
     let session = registry.get(id)?;
     let (pgid, slave) = {
         let s = session.lock().unwrap();
@@ -302,13 +302,13 @@ fn send_signal(registry: &Registry, id: &str, signal: Signal) -> Result<Value, F
         (live.pgid, live.slave_path.clone())
     };
     if pty::signal(pgid, &slave, signal) {
-        Ok(json!({}))
+        Ok(proto::Empty {})
     } else {
         Err((ErrorCode::SignalFailed, "no process to signal".into()))
     }
 }
 
-fn ack(registry: &Arc<Registry>, p: &proto::AckParams) -> Result<Value, Fail> {
+fn ack(registry: &Arc<Registry>, p: &proto::AckParams) -> Result<proto::Acked, Fail> {
     let session = registry.get(&p.session)?;
     let (record_ids, events) = {
         let mut s = session.lock().unwrap();
@@ -319,10 +319,10 @@ fn ack(registry: &Arc<Registry>, p: &proto::AckParams) -> Result<Value, Fail> {
     if !record_ids.is_empty() {
         registry.records_changed(&session);
     }
-    Ok(json!(proto::Acked { record_ids }))
+    Ok(proto::Acked { record_ids })
 }
 
-fn label(registry: &Registry, p: proto::LabelParams) -> Result<Value, Fail> {
+fn label(registry: &Registry, p: proto::LabelParams) -> Result<proto::Session, Fail> {
     if p.label.len() > proto::cap(registry.config.limits.label) {
         return Err((ErrorCode::LimitExceeded, "label too long".into()));
     }
@@ -336,10 +336,10 @@ fn label(registry: &Registry, p: proto::LabelParams) -> Result<Value, Fail> {
     registry.emit(Event::SessionChanged {
         session: out.clone(),
     });
-    Ok(json!(out))
+    Ok(out)
 }
 
-fn resize(registry: &Registry, p: &proto::ResizeParams) -> Result<Value, Fail> {
+fn resize(registry: &Registry, p: &proto::ResizeParams) -> Result<proto::Empty, Fail> {
     if p.cols.is_none() && p.rows.is_none() && p.policy.is_none() {
         return Err((
             ErrorCode::InvalidRequest,
@@ -373,10 +373,10 @@ fn resize(registry: &Registry, p: &proto::ResizeParams) -> Result<Value, Fail> {
     let events = s.take_events();
     drop(s);
     registry.emit_session(events, changed);
-    Ok(json!({}))
+    Ok(proto::Empty {})
 }
 
-fn detach(registry: &Registry, p: &proto::DetachParams) -> Result<Value, Fail> {
+fn detach(registry: &Registry, p: &proto::DetachParams) -> Result<proto::Empty, Fail> {
     if p.reason
         .as_ref()
         .is_some_and(|r| r.len() > proto::cap(registry.config.limits.text))
@@ -401,5 +401,5 @@ fn detach(registry: &Registry, p: &proto::DetachParams) -> Result<Value, Fail> {
             message: p.reason.as_deref().map(session::printable),
         }));
     }
-    Ok(json!({}))
+    Ok(proto::Empty {})
 }

@@ -51,8 +51,8 @@ struct Cli {
     /// Print replies as JSON.
     #[arg(long, global = true)]
     json: bool,
-    /// The session: its id, label, or four or more characters from either
-    /// end of the id; `$CLANKERMUX_SESSION` when left out.
+    /// Session id, label, or at least four characters from either end of the id.
+    /// Defaults to `$CLANKERMUX_SESSION` on the socket named by `$CLANKERMUX_SOCKET`.
     #[arg(short, long, global = true)]
     session: Option<String>,
     /// Relay between stdio and the Unix socket, for `ssh`.
@@ -79,8 +79,7 @@ enum Command {
     Attach {
         #[arg(long)]
         read_only: bool,
-        /// Prefix key (`C-x`); followed by `d` it detaches, twice it is
-        /// sent.
+        /// Press the prefix then `d` to detach, or twice to send the prefix.
         #[arg(long, default_value = DETACH_KEY, value_parser = parse_detach_key)]
         detach_key: u8,
     },
@@ -507,6 +506,10 @@ async fn serve(socket: PathBuf, args: ServeArgs) -> Result<(), Fail> {
     let ServeArgs {
         tcp,
         ws: ws_bind,
+        proxy_port,
+        log_dir,
+        preserve_env,
+        remove_grace_ms,
         origin,
         tls_cert,
         tls_key,
@@ -524,6 +527,12 @@ async fn serve(socket: PathBuf, args: ServeArgs) -> Result<(), Fail> {
     };
     let socket = server::AbsolutePath::new(&socket)?;
     let mut config = server::default_config(socket.clone());
+    if let Some(dir) = log_dir {
+        std::fs::create_dir_all(&dir)?;
+        config.log_dir = Some(dir);
+    }
+    config.preserve_env = preserve_env;
+    config.limits.remove_grace = remove_grace_ms.unwrap_or(config.limits.remove_grace);
     if let Some(ring) = ring {
         config.limits.ring = ring;
     }
@@ -566,6 +575,11 @@ async fn serve(socket: PathBuf, args: ServeArgs) -> Result<(), Fail> {
             listener,
             registry.clone(),
         ));
+    }
+    if let Some(port) = proxy_port {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        eprintln!("proxy listening on ws://{}", listener.local_addr()?);
+        tasks.spawn(server::ws::serve_proxy(listener, registry.clone()));
     }
     if let Some((listener, tls)) = ws_listener {
         eprintln!("listening on wss://{}", listener.local_addr()?);
@@ -663,8 +677,7 @@ struct CreateArgs {
     /// With `--wait`: give up after DUR (`500ms`, `10s`, `2m`).
     #[arg(long, value_name = "DUR", value_parser = parse_duration, requires = "wait")]
     timeout: Option<u64>,
-    /// Prefix key for `--attach` (`C-x`); followed by `d` it detaches,
-    /// twice it is sent.
+    /// With `--attach`, press the prefix then `d` to detach, or twice to send the prefix.
     #[arg(long, default_value = DETACH_KEY, value_parser = parse_detach_key)]
     detach_key: u8,
     #[arg(last = true)]
@@ -696,6 +709,18 @@ struct SendArgs {
 
 #[derive(Args)]
 struct ServeArgs {
+    /// Accept WebSocket from a trusted proxy on IPv4 loopback. Requires X-Clankermux-Access.
+    #[arg(long)]
+    proxy_port: Option<u16>,
+    /// Save raw terminal output in DIR/<session>.log. The caller owns retention.
+    #[arg(long, value_name = "DIR")]
+    log_dir: Option<PathBuf>,
+    /// Keep inherited environment variables when creating sessions.
+    #[arg(long)]
+    preserve_env: bool,
+    /// Retain automatically removed sessions this long after exit.
+    #[arg(long)]
+    remove_grace_ms: Option<u64>,
     /// Also listen on the tailnet address, plaintext.
     #[arg(long, value_name = "PORT", num_args = 0..=1, default_missing_value = "7437")]
     tcp: Option<u16>,
@@ -837,7 +862,7 @@ fn text_chunks(text: &str, budget: usize) -> Vec<String> {
     let mut chunks = vec![String::new()];
     let mut size = 0;
     for c in text.chars() {
-        let len = serde_json::to_string(&c).map_or(6, |s| s.len() - 2);
+        let len = proto::json_char_len(c);
         if size + len > budget && size > 0 {
             chunks.push(String::new());
             size = 0;
@@ -1501,7 +1526,7 @@ async fn main() {
             code
         }
     };
-    // The stdin reader thread of an attach must not keep the process up.
+    // Tokio waits for blocking stdin reads on runtime shutdown, even after detach.
     std::process::exit(code)
 }
 

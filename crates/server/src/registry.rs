@@ -18,8 +18,9 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::cache::Recent;
 use crate::commands::Commands;
-use crate::connection::{Writer, reply};
+use crate::connection::Writer;
 use crate::park;
 use crate::pty;
 use crate::records::{self, Records};
@@ -33,6 +34,7 @@ pub type Fail = (ErrorCode, String);
 
 const RETAINED_FRAMES: u64 = 2;
 const PAGE_MARGIN: usize = 4096;
+const PTY_READ_BUDGET: usize = 256 * 1024;
 const STOP_GRACE: Duration = Duration::from_secs(2);
 
 pub struct Config {
@@ -43,6 +45,8 @@ pub struct Config {
     pub state_dir: PathBuf,
     pub socket: AbsolutePath,
     pub park: ParkTiming,
+    pub log_dir: Option<PathBuf>,
+    pub preserve_env: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +102,8 @@ pub struct Registry {
     pub(crate) connections: TaskTracker,
     lock: File,
     catalog: OnceLock<proto::catalog::Catalog>,
+    pub(crate) reads: Recent<crate::read::ReadKey, proto::Read>,
+    pub(crate) snapshots: Recent<String, Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -117,6 +123,22 @@ impl State {
 }
 
 impl Registry {
+    fn output_log(&self, id: &str) -> Result<Option<File>, Fail> {
+        self.config
+            .log_dir
+            .as_ref()
+            .map(|dir| {
+                use std::os::unix::fs::OpenOptionsExt;
+                File::options()
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(dir.join(format!("{id}.log")))
+            })
+            .transpose()
+            .map_err(internal)
+    }
+
     pub fn new(config: Config) -> io::Result<Arc<Self>> {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         std::fs::DirBuilder::new()
@@ -149,6 +171,8 @@ impl Registry {
             connections: TaskTracker::new(),
             lock,
             catalog: OnceLock::new(),
+            reads: Recent::new(),
+            snapshots: Recent::new(),
         });
         for loaded in park::load(&registry.sessions_dir()) {
             registry.restore(loaded);
@@ -199,22 +223,18 @@ impl Registry {
     fn restore(&self, loaded: park::Loaded) {
         let park::Loaded {
             file,
-            screen,
             snapshot_path,
         } = loaded;
         let info = file.session;
         let records::Loaded { records, dropped } =
             Records::load(info.program_status.unwrap_or_default());
         let body = Body::Parked(Parked {
-            engine: file.engine,
             cols: info.cols,
             rows: info.rows,
             title: info.title,
             pwd: info.pwd,
             offset: info.offset,
             marker: info.marker,
-            screen,
-            history_lines: file.history_lines,
             snapshot_path,
         });
         let mut session = Session {
@@ -266,14 +286,13 @@ impl Registry {
             s.id.clone()
         };
         let at = jiff::Timestamp::now();
-        let taken = snapshot_with_retry(session, SNAPSHOT_RETRY, |s, live, bytes| {
-            s.park_file(live, at)
-                .map(|(file, screen)| (bytes, file, screen))
+        let taken = snapshot_with_retry(self, session, SNAPSHOT_RETRY, |s, bytes| {
+            (bytes, s.park_file(at))
         })
         .await;
         let result = match taken {
             Ok(None) => return,
-            Ok(Some(Ok((bytes, file, screen)))) => {
+            Ok(Some((bytes, file))) => {
                 let generation = {
                     let mut s = session.lock().unwrap();
                     s.last_generation = u64::try_from(at.as_millisecond())
@@ -281,10 +300,10 @@ impl Registry {
                         .max(s.last_generation + 1);
                     s.last_generation
                 };
-                blocking(|| park::write(&self.sessions_dir(), &file, generation, &bytes, &screen))
+                blocking(|| park::write(&self.sessions_dir(), &file, generation, &bytes))
                     .map_err(|e| e.to_string())
             }
-            Ok(Some(Err(err))) | Err(err) => Err(err.to_string()),
+            Err(err) => Err(err.to_string()),
         };
         if session.lock().unwrap().gone() {
             park::remove(&self.sessions_dir(), &id);
@@ -346,7 +365,7 @@ impl Registry {
     pub fn reply_page(&self, writer: &Writer, id: i64, after: Option<&str>) {
         let state = self.state.lock().unwrap();
         let page = self.page_of(&state, after);
-        reply(writer, id, Ok(serde_json::json!(page)));
+        writer.reply(id, page);
     }
 
     pub fn subscribe(
@@ -397,9 +416,14 @@ impl Registry {
                 (Err((ErrorCode::InvalidRequest, message)), None)
             }
         };
-        let ok = result.is_ok();
-        reply(writer, id, result.map(|r| serde_json::json!(r)));
-        if !ok || !first {
+        match result {
+            Ok(subscribed) => writer.reply(id, subscribed),
+            Err(fail) => {
+                writer.reject(id, fail);
+                return false;
+            }
+        }
+        if !first {
             return false;
         }
         if let Some(after) = replay {
@@ -417,6 +441,7 @@ impl Registry {
         let page = proto::cap(self.config.limits.page);
         let budget = proto::cap(self.config.limits.max_frame).saturating_sub(PAGE_MARGIN);
         let mut sessions = Vec::new();
+        let mut encoded = Vec::new();
         let mut bytes = 0;
         let mut more = false;
         for s in state
@@ -427,9 +452,15 @@ impl Registry {
             ))
             .map(|(_, s)| s)
         {
+            if sessions.len() == page {
+                more = true;
+                break;
+            }
             let session = s.lock().unwrap().to_proto(false);
-            bytes += serde_json::to_vec(&session).map_or(0, |v| v.len() + 1);
-            if sessions.len() == page || (!sessions.is_empty() && bytes > budget) {
+            encoded.clear();
+            serde_json::to_writer(&mut encoded, &session).expect("serializable");
+            bytes += encoded.len() + 1;
+            if !sessions.is_empty() && bytes > budget {
                 more = true;
                 break;
             }
@@ -496,8 +527,15 @@ impl Registry {
             cell_height: None,
         })?;
         let id = uuid::Uuid::new_v4().to_string();
+        let log = self.output_log(&id)?;
         let mut env = BTreeMap::from([("TERM".to_string(), "xterm-ghostty".to_string())]);
-        env.extend(params.env.unwrap_or_default());
+        env.extend(
+            params
+                .env
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(name, _)| !self.config.preserve_env || std::env::var_os(name).is_none()),
+        );
         env.insert("CLANKERMUX_SESSION".into(), id.clone());
         env.insert(
             "CLANKERMUX_SOCKET".into(),
@@ -564,7 +602,7 @@ impl Registry {
             due,
             self.shutdown.clone(),
         ));
-        tokio::spawn(read_pty(self.clone(), shared.clone(), master.clone()));
+        tokio::spawn(read_pty(self.clone(), shared.clone(), master.clone(), log));
         tokio::spawn(wait_child(self.clone(), shared, child));
         tokio::spawn(write_input(master, input_rx));
         Ok(snapshot)
@@ -576,6 +614,20 @@ impl Registry {
         self.emit_all(events);
         let remove = snapshot.on_exit == OnExit::Remove;
         let id = snapshot.id.clone();
+        if let Some(dir) = &self.config.log_dir {
+            use std::os::unix::fs::OpenOptionsExt;
+            let result = File::options()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(dir.join(format!("{id}.exit")))
+                .and_then(|file| {
+                    serde_json::to_writer(file, &snapshot.exit).map_err(io::Error::other)
+                });
+            if let Err(error) = result {
+                tracing::error!(session = id, %error, "terminal exit status was not recorded");
+            }
+        }
         self.emit(Event::SessionExited { session: snapshot });
         if self.is_stopping() {
             return;
@@ -739,8 +791,16 @@ fn new_terminal(
     Ok(term)
 }
 
-async fn read_pty(registry: Arc<Registry>, session: Shared, master: Arc<AsyncFd<OwnedFd>>) {
+async fn read_pty(
+    registry: Arc<Registry>,
+    session: Shared,
+    master: Arc<AsyncFd<OwnedFd>>,
+    log: Option<File>,
+) {
+    use tokio::io::AsyncWriteExt;
+    let mut log = log.map(tokio::fs::File::from_std);
     let mut buf = vec![0u8; 64 * 1024];
+    let mut since_yield = 0;
     loop {
         let Ok(mut guard) = master.readable().await else {
             break;
@@ -751,15 +811,34 @@ async fn read_pty(registry: Arc<Registry>, session: Shared, master: Arc<AsyncFd<
             // EOF, or EIO: how Linux reports the slave side closing.
             Ok(Ok(0) | Err(_)) => break,
             Ok(Ok(n)) => {
+                if let Some(file) = &mut log
+                    && let Err(err) = file.write_all(&buf[..n]).await
+                {
+                    tracing::error!(error = %err, "terminal log write failed");
+                    log = None;
+                }
                 let events = {
                     let mut s = session.lock().unwrap();
                     s.output(&buf[..n]);
                     s.take_events()
                 };
                 registry.emit_all(events);
+                if log.is_some() {
+                    continue;
+                }
+                since_yield += n;
+                if since_yield >= PTY_READ_BUDGET {
+                    since_yield = 0;
+                    tokio::task::yield_now().await;
+                }
             }
             Err(_would_block) => {}
         }
+    }
+    if let Some(mut file) = log
+        && let Err(err) = file.flush().await
+    {
+        tracing::error!(error = %err, "terminal log flush failed");
     }
     let ended = {
         let mut s = session.lock().unwrap();

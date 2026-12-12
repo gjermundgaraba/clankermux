@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::os::fd::OwnedFd;
@@ -8,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ghostty_vt::{
-    ColorKind, ColorScheme, Handler, ProgramStatus, ProgressState, PromptKind, Rgb, ScrollbackRow,
-    SemanticPrompt, SizeReport, Terminal, color_scheme_report, formatter, snapshot,
+    ColorKind, ColorScheme, Handler, ProgramStatus, ProgressState, PromptKind, Rgb, SemanticPrompt,
+    SizeReport, Terminal, color_scheme_report, snapshot,
 };
 use proto::{
     AttachmentInfo, Attention, Cells, Closed, ClosedReason, ErrorCode, Event, Exit, OnExit, Peer,
@@ -247,11 +246,6 @@ pub fn check_size(size: &Size) -> Result<(), Fail> {
     Ok(())
 }
 
-pub struct ScreenText {
-    pub all: String,
-    pub history_lines: usize,
-}
-
 #[derive(Clone, Copy)]
 pub struct Unparked {
     pub first: Instant,
@@ -318,38 +312,13 @@ pub struct Live {
     pub last_output: Instant,
 }
 
-impl Live {
-    fn text_from(&self, row: ScrollbackRow) -> Result<String, ghostty_vt::Error> {
-        formatter::format(
-            &self.term,
-            formatter::Options {
-                unwrap: true,
-                trim: true,
-                region: formatter::Region::FromRow(row),
-                ..Default::default()
-            },
-        )
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-    }
-
-    pub fn text(&self) -> Result<ScreenText, ghostty_vt::Error> {
-        let all = self.text_from(ScrollbackRow(0))?;
-        let screen = self.text_from(self.term.screen_top()?)?;
-        let history_lines = all.lines().count() - screen.lines().count();
-        Ok(ScreenText { all, history_lines })
-    }
-}
-
 pub struct Parked {
-    pub engine: String,
     pub cols: u16,
     pub rows: u16,
     pub title: String,
     pub pwd: String,
     pub offset: u64,
     pub marker: u64,
-    pub screen: String,
-    pub history_lines: usize,
     pub snapshot_path: PathBuf,
 }
 
@@ -386,6 +355,7 @@ pub struct Session {
     pub park_due: Arc<Notify>,
     pub send_chain: Option<tokio::task::JoinHandle<()>>,
     pub last_generation: u64,
+    pub(crate) revision: u64,
     pub body: Body,
 }
 
@@ -419,6 +389,7 @@ impl Session {
             park_due: Arc::new(Notify::new()),
             send_chain: None,
             last_generation: 0,
+            revision: 0,
             body,
         }
     }
@@ -523,6 +494,7 @@ impl Session {
     }
 
     pub fn touch(&mut self) {
+        self.revision += 1;
         let now = Instant::now();
         if let Some(unparked) = &mut self.unparked {
             unparked.latest = now;
@@ -881,6 +853,7 @@ impl Session {
         let Body::Live(live) = &mut self.body else {
             return;
         };
+        self.revision += 1;
         let before = live.term.handler().scheme_answer();
         let effects = live.term.handler_mut();
         effects.scheme = profile.scheme.map(|s| match s {
@@ -920,6 +893,7 @@ impl Session {
         if !live.pty_eof {
             return None;
         }
+        self.revision += 1;
         self.exited_at = Some(now());
         let effects = live.term.handler_mut();
         let held = std::mem::take(&mut effects.held);
@@ -937,38 +911,8 @@ impl Session {
         Some(ended)
     }
 
-    pub fn read_text(&self, scrollback: Option<usize>) -> Result<String, ghostty_vt::Error> {
-        let (text, history_lines) = match &self.body {
-            Body::Live(live) => blocking(|| {
-                let Some(scrollback) = scrollback else {
-                    return live
-                        .text_from(ScrollbackRow(0))
-                        .map(|text| (Cow::Owned(text), 0));
-                };
-                // When the entire screen is blank, trimming also removes
-                // trailing empty history lines. Keep counting from that
-                // trimmed history for a request that includes scrollback.
-                if scrollback > 0 && live.text_from(live.term.history_start(0)?)?.is_empty() {
-                    return live
-                        .text()
-                        .map(|text| (Cow::Owned(text.all), text.history_lines));
-                }
-                live.text_from(live.term.history_start(scrollback)?)
-                    .map(|text| (Cow::Owned(text), 0))
-            })?,
-            Body::Parked(parked) => (Cow::Borrowed(parked.screen.as_str()), parked.history_lines),
-        };
-        let skip = scrollback.map_or(0, |rows| history_lines.saturating_sub(rows));
-        Ok(text.lines().skip(skip).collect::<Vec<_>>().join("\n"))
-    }
-
-    pub fn park_file(
-        &self,
-        live: &Live,
-        at: jiff::Timestamp,
-    ) -> Result<(ParkFile, String), ghostty_vt::Error> {
-        let ScreenText { all, history_lines } = live.text()?;
-        let file = ParkFile {
+    pub fn park_file(&self, at: jiff::Timestamp) -> ParkFile {
+        ParkFile {
             version: crate::park::VERSION,
             engine: ghostty_vt::ENGINE.into(),
             parked_at: at.to_string(),
@@ -983,10 +927,8 @@ impl Session {
                 },
                 ..self.to_proto(false)
             },
-            history_lines,
             commands: self.commands.all(),
-        };
-        Ok((file, all))
+        }
     }
 
     pub fn attachments_finished(&self) -> bool {
@@ -1117,10 +1059,11 @@ pub fn blocking<T>(work: impl FnOnce() -> T) -> T {
     }
 }
 
-pub async fn snapshot_with_retry<T>(
+pub(crate) async fn snapshot_with_retry<T>(
+    registry: &Registry,
     session: &Shared,
     retry: Duration,
-    mut take: impl FnMut(&Session, &Live, Vec<u8>) -> T,
+    take: impl FnOnce(&Session, Arc<Vec<u8>>) -> T,
 ) -> Result<Option<T>, ghostty_vt::Error> {
     let deadline = tokio::time::Instant::now() + retry;
     let wake = session.lock().unwrap().wake.clone();
@@ -1128,22 +1071,30 @@ pub async fn snapshot_with_retry<T>(
         let notified = wake.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        let taken = {
+        {
             let s = session.lock().unwrap();
             let Some(live) = s.live() else {
                 return Ok(None);
             };
-            blocking(|| snapshot::encode(&live.term).map(|bytes| take(&s, live, bytes)))
-        };
-        match taken {
-            Ok(value) => return Ok(Some(value)),
-            Err(ghostty_vt::Error::LimitExceeded) if tokio::time::Instant::now() < deadline => {
-                tokio::select! {
-                    () = notified => {}
-                    () = tokio::time::sleep_until(deadline) => {}
-                }
+            if let Some(bytes) = registry.snapshots.get(&s.id, s.revision) {
+                return Ok(Some(take(&s, bytes)));
             }
-            Err(err) => return Err(err),
+            match blocking(|| snapshot::encode(&live.term)) {
+                Ok(bytes) => {
+                    let size = bytes.capacity();
+                    let bytes = registry
+                        .snapshots
+                        .insert(s.id.clone(), s.revision, bytes, size);
+                    return Ok(Some(take(&s, bytes)));
+                }
+                Err(ghostty_vt::Error::LimitExceeded) if tokio::time::Instant::now() < deadline => {
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        tokio::select! {
+            () = notified => {}
+            () = tokio::time::sleep_until(deadline) => {}
         }
     }
 }

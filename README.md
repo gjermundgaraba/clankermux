@@ -16,6 +16,7 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | Command | Does |
 | --- | --- |
 | `just check` | fmt, bindings, PROTOCOL.md's generated tables, clippy, Rust and web tests (the demo page's in Playwright's Chromium among them; `CHROME` names another browser binary), web builds; required for every commit |
+| `just measure` | benchmark a release build with the native clients and Playwright Chromium (also requires Python 3) |
 | `just protocol` | renders PROTOCOL.md's tables (between `generated` marks) from the protocol types in `crates/proto` |
 | `just release-build` | `target/release/clankermux` |
 | `just dev-serve` | release server: state and socket in `target/dev/`, `wss://127.0.0.1:7438/` with a self-signed certificate, origins `http://app.clankerspace-dev.localhost:10094` and `http://127.0.0.1:8787` |
@@ -24,6 +25,10 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | `node web/apps/client/scripts/headless.mjs <page url> <socket> <session id> <screenshot.png>` | a development smoke check: drives the demo page in headless Chrome over the DevTools protocol, types a line, saves a screenshot, and checks through `read` that the line reached the session's screen; plain ASCII only, so it says nothing about modifiers or layouts |
 
 `just dev-serve` makes its self-signed certificate once, in `target/dev/`, because a loopback `--ws` without certificate files asks Tailscale for one. The demo page's server (`pnpm serve`) listens on loopback unless `--host` names another address. Without `?ws=`, the page connects to port 7438 on its own host, which works only when the page is served on the node's tailnet name (`--host <node>.<tailnet>.ts.net`, the name on the server's certificate), not on loopback; the server must then list the page's origin (`--origin http://<host>:<port>`).
+
+Run `just measure` on an otherwise idle machine. It reports a gap instead of a rate for an incomplete stream. The read timings include the Unix socket round trip and decoding the reply, before and after a server restart.
+
+The browser test measures keydown to drawing the echoed glyph on the canvas over a local TLS WebSocket. It runs with an idle page, a continuous animation loop, and that loop plus 80 PTY updates per second. Each case reports 100 keys after five warmups, with p50, p95 and p99 in milliseconds. The task time covers the page main thread only. Physical display latency is outside the measurement.
 
 ## The command line
 
@@ -50,6 +55,8 @@ Bump `version` in `crates/clankermux/Cargo.toml` and/or `web/packages/clankermux
 
 ### Versions
 
+- **Unreleased** uses libghostty-vt 1.1.0 in the server and browser. Deploy the matching `ghostty-vt@1.1.0` WebAssembly build with the server. Park format 3 stores the terminal once, as a snapshot. The server skips saves with a different format or engine and leaves their files on disk. The wire protocol stays at version 2. TLS now uses the AWS-LC provider in rustls.
+- **0.10.0** adds an optional trusted loopback WebSocket proxy listener and per-connection permissions. See [Carriers](PROTOCOL.md#carriers) before enabling it. Use `serve --preserve-env` to keep inherited environment values over session overrides. `--log-dir DIR` records raw PTY output in `<id>.log` and exit status in `<id>.exit` (JSON). Logs may include secrets. Choose a private directory and manage file retention separately. `--remove-grace-ms` sets how long sessions with `on_exit: remove` remain after exit. The engine remains ghostty-vt@1.0.2.
 - **0.9.0**: libghostty-vt vt-1.0.2 (was vt-1.0.1), with upstream's terminal fixes, in the server and the web package's engine. The engine id is now `ghostty-vt@1.0.2` (was `ghostty-vt@1.0.1`), so a 0.8 page cannot open a terminal on a 0.9 server, nor a 0.9 page on a 0.8 server (`engine_mismatch`): deploy them together. Sessions parked by 0.8 still load, but attaching to one answers `engine_mismatch`, and so does a `vt` or `html` `read` of its screen and history; their text still comes from `screen.txt`. The protocol is still version 2, and the park format is unchanged.
 - **0.8.1**: the web package depends on `xstate` 6.0.0-beta.6 (was 6.0.0-alpha.71), and the release binaries are built with Rust 1.100.1 and zig 0.17.1 (were 1.98 and 0.17.0). The protocol, the engine id and the park format are unchanged.
 - **0.8.0**: libghostty-vt vt-1.0.1, for GHSA-w9q4-5jvv-mcv4 (memory corruption when clearing the screen prunes the cursor's page) and GHSA-jqr7-69mm-v35h (a crash when a very wide page is narrowed, through a decoded snapshot or a resize from a huge width). Both reach the server and the web package's engine. The engine id is now `ghostty-vt@1.0.1` (was `ghostty-vt@1.3.2-main+d2865b8`), so a 0.7 page cannot open a terminal on a 0.8 server, nor a 0.8 page on a 0.7 server (`engine_mismatch`): deploy them together. Sessions parked by 0.7 still load, but attaching to one answers `engine_mismatch`, and so does any `read` of it but the text of its screen and history, which comes from `screen.txt` as before. The package's `./ghostty-vt.wasm` follows libghostty-vt's 1.0 C API, so code that calls its exports directly must follow it too; the client, the worker and the renderer are unchanged. The protocol is still version 2.

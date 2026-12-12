@@ -480,27 +480,12 @@ async fn a_killed_server_restores_what_was_parked_after_a_change() {
     )
     .await
     .unwrap();
-    let parks = dir
-        .path()
-        .join("state/clankermux/sessions")
-        .join(&session.id);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        let parked = std::fs::read_dir(&parks)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-            .any(|e| {
-                std::fs::read_to_string(e.path().join("screen.txt"))
-                    .is_ok_and(|t| t.contains("before-the-kill"))
-            });
-        if parked {
-            break;
-        }
-        assert!(tokio::time::Instant::now() < deadline, "never parked");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    testkit::wait_parked_text(
+        &dir.path().join("state/clankermux"),
+        &session.id,
+        "before-the-kill",
+    )
+    .await;
     drop(conn);
     first.kill().await.unwrap();
 
@@ -1425,4 +1410,42 @@ async fn serve_configures_ring_and_scrollback() {
         let (code, _, err) = run_on(sock, args).await;
         assert_eq!(code, 2, "{args:?}: {err}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn log_survives_session_removal_and_protected_environment_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("logs");
+    let _server = serve_with(
+        dir.path(),
+        &[
+            "--log-dir",
+            logs.to_str().unwrap(),
+            "--preserve-env",
+            "--remove-grace-ms",
+            "10",
+            "--ring",
+            "64KiB",
+        ],
+    );
+    let conn = connect_when_up(dir.path()).await;
+    let session = create(&conn, json!({
+        "argv":["/bin/sh","-c",r#"printf '%s:%s' "$XDG_STATE_HOME" "$CUSTOM"; head -c 70000 /dev/zero; exit 7"#],
+        "env":{"XDG_STATE_HOME":"override", "CUSTOM":"fresh"},
+        "on_exit":"remove"
+    })).await;
+    let path = logs.join(session.id);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !path.with_extension("exit").exists() {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let log = std::fs::read(path.with_extension("log")).unwrap();
+    let expected = format!("{}/state:fresh", dir.path().display());
+    assert!(log.starts_with(expected.as_bytes()));
+    assert_eq!(log.len(), expected.len() + 70000);
+    let exit: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path.with_extension("exit")).unwrap()).unwrap();
+    assert_eq!(exit["code"], 7);
 }

@@ -97,13 +97,58 @@ fn snapshot_round_trip() {
     let bytes = snapshot::encode(&term).unwrap();
     assert_eq!(&bytes[..8], b"GHOSTSNP");
 
-    let restored = snapshot::decode(&bytes).unwrap();
+    let restored = snapshot::decode(bytes.as_slice()).unwrap();
     assert_eq!(plain(&restored), plain(&term));
     assert_eq!(restored.title(), "title");
     assert_eq!(
         restored.scrollback_rows().unwrap(),
         term.scrollback_rows().unwrap()
     );
+}
+
+#[test]
+fn screen_decoding_stops_at_ready_unless_a_line_wraps_out_of_history() {
+    let screen = |term: &Term| {
+        formatter::format(
+            term,
+            Options {
+                region: Region::FromRow(term.history_start(0).unwrap()),
+                unwrap: true,
+                ..Options::default()
+            },
+        )
+        .unwrap()
+    };
+    let term = filled(10_000);
+    let bytes = snapshot::encode(&term).unwrap();
+    let ready = snapshot::ready_end(&bytes).unwrap();
+    let mut input = bytes.as_slice();
+    let restored = snapshot::decode_screen(&mut input).unwrap();
+    assert_eq!(screen(&restored), screen(&term));
+    assert!(input.len() > bytes.len() / 2);
+    let prefix = &bytes[..ready];
+    assert!(snapshot::decode(prefix).is_err());
+    assert_eq!(
+        screen(&snapshot::decode_screen(prefix).unwrap()),
+        screen(&term)
+    );
+    assert!(snapshot::decode_screen(&prefix[..ready - 1]).is_err());
+
+    let mut term = Terminal::new(10, 3).unwrap();
+    term.vt_write(&b"0123456789".repeat(500));
+    term.vt_write(b"last");
+    let bytes = snapshot::encode(&term).unwrap();
+    let ready = snapshot::ready_end(&bytes).unwrap();
+    assert!(snapshot::decode_screen(&bytes[..ready]).is_err());
+    let restored = snapshot::decode_screen(bytes.as_slice()).unwrap();
+    assert_eq!(screen(&restored), screen(&term));
+
+    term.vt_write(b"\x1b[?1049hALT");
+    let bytes = snapshot::encode(&term).unwrap();
+    let ready = snapshot::ready_end(&bytes).unwrap();
+    let restored = snapshot::decode_screen(&bytes[..ready]).unwrap();
+    assert!(restored.alternate_screen());
+    assert_eq!(screen(&restored), screen(&term));
 }
 
 fn decode_in_chunks(bytes: &[u8], chunk: usize) -> (Terminal, usize) {
