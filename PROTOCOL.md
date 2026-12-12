@@ -21,7 +21,7 @@ terminal. The server is the only writer to a PTY.
   are integer milliseconds.
 - The engine id is an opaque string naming the libghostty-vt build, compared
   for exact equality: `ghostty-vt@` and the vendored libghostty-vt release
-  version, such as `ghostty-vt@1.0.2`.
+  version, such as `ghostty-vt@1.1.0`.
 - The tables between `generated` marks are rendered from the protocol's
   types in `crates/proto` (`cargo xtask protocol`), the same catalog that
   `describe` answers; the prose around them is written by hand.

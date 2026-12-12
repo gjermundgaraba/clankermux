@@ -51,7 +51,7 @@ fn bindings(root: &Path) -> (PathBuf, String) {
         .allowlist_var("GHOSTTY_.*")
         .derive_default(true)
         .prepend_enum_name(false)
-        .parse_callbacks(Box::new(ModsBits))
+        .parse_callbacks(Box::new(GhosttyBindings))
         .generate()
         .expect("bindgen")
         .to_string();
@@ -62,9 +62,19 @@ fn bindings(root: &Path) -> (PathBuf, String) {
 }
 
 #[derive(Debug)]
-struct ModsBits;
+struct GhosttyBindings;
 
-impl bindgen::callbacks::ParseCallbacks for ModsBits {
+impl bindgen::callbacks::ParseCallbacks for GhosttyBindings {
+    fn process_comment(&self, comment: &str) -> Option<String> {
+        comment.contains("@code").then(|| {
+            comment
+                .replace("@code{.c}", "```c")
+                .replace("@code{.json}", "```json")
+                .replace("@code", "```text")
+                .replace("@endcode", "```")
+        })
+    }
+
     fn int_macro(&self, name: &str, _value: i64) -> Option<bindgen::callbacks::IntKind> {
         name.starts_with("GHOSTTY_MODS_")
             .then_some(bindgen::callbacks::IntKind::Custom {
