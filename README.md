@@ -16,6 +16,7 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | Command | Does |
 | --- | --- |
 | `just check` | fmt, bindings, PROTOCOL.md's generated tables, clippy, Rust and web tests (the demo page's in Playwright's Chromium among them; `CHROME` names another browser binary), web builds; required for every commit |
+| `just measure` | benchmark a release build with the native clients and Playwright Chromium (also requires Python 3) |
 | `just protocol` | renders PROTOCOL.md's tables (between `generated` marks) from the protocol types in `crates/proto` |
 | `just release-build` | `target/release/clankermux` |
 | `just dev-serve` | release server: state and socket in `target/dev/`, `wss://127.0.0.1:7438/` with a self-signed certificate, origins `http://app.clankerspace-dev.localhost:10094` and `http://127.0.0.1:8787` |
@@ -24,6 +25,10 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | `node web/apps/client/scripts/headless.mjs <page url> <socket> <session id> <screenshot.png>` | a development smoke check: drives the demo page in headless Chrome over the DevTools protocol, types a line, saves a screenshot, and checks through `read` that the line reached the session's screen; plain ASCII only, so it says nothing about modifiers or layouts |
 
 `just dev-serve` makes its self-signed certificate once, in `target/dev/`, because a loopback `--ws` without certificate files asks Tailscale for one. The demo page's server (`pnpm serve`) listens on loopback unless `--host` names another address. Without `?ws=`, the page connects to port 7438 on its own host, which works only when the page is served on the node's tailnet name (`--host <node>.<tailnet>.ts.net`, the name on the server's certificate), not on loopback; the server must then list the page's origin (`--origin http://<host>:<port>`).
+
+Run `just measure` on an otherwise idle machine. It reports a gap instead of a rate for an incomplete stream. The read timings include the Unix socket round trip and decoding the reply, before and after a server restart.
+
+The browser test measures keydown to drawing the echoed glyph on the canvas over a local TLS WebSocket. It runs with an idle page, a continuous animation loop, and that loop plus 80 PTY updates per second. Each case reports 100 keys after five warmups, with p50, p95 and p99 in milliseconds. The task time covers the page main thread only. Physical display latency is outside the measurement.
 
 ## The command line
 

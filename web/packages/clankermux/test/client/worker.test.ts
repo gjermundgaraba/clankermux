@@ -1124,7 +1124,7 @@ test("one frame per mount waits for paint while burst rows accumulate in the eng
     expect(frames()).toHaveLength(1);
     expect(extracts).toHaveBeenCalledTimes(2);
     worker.to(2, { type: "painted" });
-    worker.to(2, { type: "repaint" });
+    server.pushRaw(encodeFrame(FrameType.Output, other, output(0, "x")));
     expect(frames(2)).toHaveLength(2);
     expect(frames()).toHaveLength(1);
     worker.to(1, { type: "painted" });

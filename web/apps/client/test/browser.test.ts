@@ -18,7 +18,8 @@ import { listeningOn } from "../../../packages/clankermux/test/client/listening.
 const run = promisify(execFile);
 const here = fileURLToPath(new URL(".", import.meta.url));
 const root = `${here}../../../../`;
-const binary = `${root}target/debug/clankermux`;
+const measure = process.env.CLANKERMUX_MEASURE === "1";
+const binary = `${root}target/${measure ? "release" : "debug"}/clankermux`;
 if (!existsSync(binary)) throw new Error(`${binary} is missing: run cargo build first`);
 const tls = `${root}web/packages/clankermux/test/client/fixtures/tls/`;
 
@@ -175,6 +176,19 @@ async function typed(page: Page, name: string, line: string): Promise<void> {
 }
 
 const screenOf = async (id: string) => await cli("read", "-s", id);
+
+if (measure) {
+  test.each(["idle", "animated", "busy"])("keyboard latency (%s)", async (workload) => {
+    const { echo, latency } = await import("./latency.ts");
+    const session = await create("python3", "-c", echo, workload);
+    await eventually("raw PTY", async () => (await screenOf(session)).includes("READY") ? true : undefined);
+    const page = await opened();
+    await page.evaluate((id) => harness().mount("echo", id), session);
+    await connectedTo(page, "echo");
+    await latency(page, workload);
+    await cli("-s", session, "end");
+  });
+}
 
 test("two terminals mounted from one client share its one connection", async () => {
   const left = await create("/bin/cat");
@@ -396,7 +410,8 @@ test("the client's link, the latest values a late listener gets, and close rejec
   await eventually("the attachment closed", async () => ((await listed(session))?.attachments.length === 0 ? true : undefined));
 });
 
-async function heldPaintsWithoutFocus(session: string): Promise<{ page: Page; draws: () => Promise<number> }> {
+async function heldAcknowledgementsWithoutFocus(session: string): Promise<{ page: Page; draws: () => Promise<number> }> {
+  await eventually("the first line", async () => (await screenOf(session)).includes("first") ? true : undefined);
   const page = await opened();
   await page.evaluate((s) => {
     Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
@@ -413,7 +428,7 @@ async function heldPaintsWithoutFocus(session: string): Promise<{ page: Page; dr
   await connectedTo(page, "only");
   await eventually("one held frame", async () => await page.evaluate(() => harness().frames().length === 1 ? true : undefined));
   const draws = () => page.locator("#only").getAttribute("data-draws").then((n) => Number(n ?? 0));
-  expect(await draws()).toBe(0);
+  expect(await draws()).toBeGreaterThan(0);
   expect(await page.evaluate(() => harness().pendingPaints())).toBe(1);
   return { page, draws };
 }
@@ -425,33 +440,40 @@ async function setVisibility(page: Page, state: DocumentVisibilityState): Promis
   }, state);
 }
 
-test("frames wait for animation paints", async () => {
+test("draw immediately and wait one animation tick before accepting another frame", async () => {
   const session = await create("/bin/sh", "-c", "printf first; exec cat");
-  const { page, draws } = await heldPaintsWithoutFocus(session);
+  const { page, draws } = await heldAcknowledgementsWithoutFocus(session);
+  const initial = await draws();
   await cli("send", "-s", session, "second", "--enter");
   await page.waitForTimeout(100);
   expect(await page.evaluate(() => harness().frames().length)).toBe(1);
-  expect(await draws()).toBe(0);
+  expect(await draws()).toBe(initial);
   await page.evaluate(() => harness().paint());
-  expect(await draws()).toBeGreaterThan(0);
   await eventually("the frame after paint acknowledgement", async () => await page.evaluate(() => harness().frames().length === 2 ? true : undefined));
+  expect(await draws()).toBeGreaterThan(initial);
+  expect(await page.evaluate(() => harness().pendingPaints())).toBe(1);
 });
 
-test("hiding releases a frame waiting for paint without drawing it, so showing again refreshes", async () => {
+test("hiding releases a pending acknowledgement and skips drawing until the full refresh", async () => {
   const session = await create("/bin/sh", "-c", "printf first; exec cat");
-  const { page, draws } = await heldPaintsWithoutFocus(session);
+  const { page, draws } = await heldAcknowledgementsWithoutFocus(session);
+  const initial = await draws();
   await setVisibility(page, "hidden");
   expect(await page.evaluate(() => harness().pendingPaints())).toBe(0);
   await cli("send", "-s", session, "second", "--enter");
   await page.waitForTimeout(100);
   expect(await page.evaluate(() => harness().frames().length)).toBe(1);
-  expect(await draws()).toBe(0);
+  expect(await draws()).toBe(initial);
   await setVisibility(page, "visible");
   await eventually("a full refresh without focus", async () => await page.evaluate(() => harness().frames().length === 2 ? true : undefined));
   expect(await page.evaluate(() => harness().frames().at(-1)!.frame.full)).toBe(true);
-  expect(await draws()).toBe(0);
-  await page.evaluate(() => harness().paint());
-  expect(await draws()).toBeGreaterThan(0);
+  expect(await draws()).toBeGreaterThan(initial);
+  const acknowledgements = await page.evaluate(() => {
+    const before = harness().pendingPaints();
+    harness().paint();
+    return [before, harness().pendingPaints()];
+  });
+  expect(acknowledgements).toEqual([1, 0]);
 });
 
 test("mouse tracking forwards SGR events while Shift+drag keeps local selection", async () => {

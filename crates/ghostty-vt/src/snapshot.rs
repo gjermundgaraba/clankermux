@@ -274,17 +274,10 @@ impl<H: Handler> Decoder<H> {
         Ok(Step::Page)
     }
 
-    /// Decodes a complete snapshot in one call; the engine refuses it
-    /// after `ready`.
-    fn decode(&mut self) -> Result<&mut Terminal<H>> {
-        self.ready()?;
+    fn finish(mut self) -> Result<Terminal<H>> {
         while self.step_next()? {}
-        let source = self.source_mut();
-        source.decoded = source.pos;
-        self.compact();
-        self.finished = true;
         self.restore_scrollback_budget()?;
-        Ok(self.terminal.as_mut().expect("ready"))
+        Ok(self.into_terminal().expect("ready"))
     }
 
     fn step_next(&mut self) -> Result<bool> {
@@ -373,8 +366,22 @@ impl<H: Handler> Drop for Decoder<H> {
 pub fn decode(bytes: &[u8]) -> Result<Terminal> {
     let mut decoder = Decoder::new()?;
     decoder.push(bytes);
-    decoder.decode()?;
-    Ok(decoder.into_terminal().expect("decoded"))
+    decoder.ready()?;
+    decoder.finish()
+}
+
+/// Restore the visible logical lines. History after READY is only
+/// decoded and validated if a line wraps onto the screen from above.
+pub fn decode_screen(bytes: &[u8]) -> Result<Terminal> {
+    let end = ready_end(bytes).ok_or(Error::InvalidValue)?;
+    let mut decoder = Decoder::new()?;
+    decoder.push(&bytes[..end]);
+    let term = decoder.ready()?;
+    if term.row_continues(term.screen_top()?)? {
+        decoder.push(&bytes[end..]);
+        return decoder.finish();
+    }
+    Ok(decoder.into_terminal().expect("ready"))
 }
 
 #[cfg(test)]
