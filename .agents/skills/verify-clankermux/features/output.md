@@ -1,0 +1,30 @@
+# Input, output and search
+
+A user sends terminal input, waits for observable output and reads either the current display, scrollback, the last command or a range of the output stream.
+
+## Sub-features
+
+- `output-input` covers text, Enter, named keys, paste and raw bytes.
+- `output-read` covers screen, history, last command, formatting and changed output.
+- `output-cursor` covers tail paging, offsets, gaps and follow mode.
+- `output-wait` covers literal and regular expression search, quiet, prompt, timeout and cancellation.
+
+## How to get to it (user POV)
+
+Use `send`, `send --keys`, `send --paste`, `send --bytes`, `read`, `tail`, `tail --follow` and `wait`, or type into an [attached terminal](attachments.md). [Control clients](clients.md) expose the same requests. The browser also accepts typed and composed input.
+
+## Driving it with verify.mjs
+
+**Preconditions**
+
+Run `"$verify" output`. The runner disables PTY echo, emits an OSC 133 command with styled `ready` output, then starts `/bin/cat`.
+
+- **Read the prior command.** Wait for the command end marker. Require `read --scope last_command` to return one `ready` line. Repeat the unchanged screen read and compare the complete reply.
+- **Type and match.** Send `proof-42` with Enter and `--wait-match 'proof-[0-9]+'`. The wait must return the exact text. The next screen must include it at a later offset.
+- **Compare representations.** Read history as text, VT and HTML. Both lines must survive. Confirm a VT control sequence and an HTML container. Tail from the saved offset must return exactly one new line and the new offset.
+- **Exercise failure.** A wait for the absent string with `--timeout 100ms` must exit 124.
+- **Check the other entry points.** Run `cargo test -p server --test read --test wait --test control --test limits`, `cargo test -p clankermux --test cli` and the client recipes. Check split characters, alternate screen, wrapped rows, escape stripping, paging, frame limits, binary input, cancelled waits and prompt recognition.
+
+## Gotchas
+
+Without OSC 133, a valid last-command result is unavailable. A raw line may produce both local echo and program output. Tail offsets are bytes in the original stream. Use the returned cursor even when formatting or escape removal changes displayed length.
