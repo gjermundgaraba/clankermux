@@ -28,14 +28,25 @@ export class StreamFramer {
     const frames: Uint8Array[] = [];
     let pos = 0;
     while (size - pos >= HEADER_LEN) {
-      const header = parseHeader(this.buffer.subarray(pos, size), this.maxFrame);
+      const header = parseHeader(
+        this.buffer.subarray(pos, size),
+        this.maxFrame
+      );
       const end = pos + HEADER_LEN + header.length;
-      if (end > size) break;
-      frames.push(pos === 0 && end === this.buffer.length ? this.buffer : this.buffer.slice(pos, end));
+      if (end > size) {
+        break;
+      }
+      frames.push(
+        pos === 0 && end === this.buffer.length
+          ? this.buffer
+          : this.buffer.slice(pos, end)
+      );
       pos = end;
     }
     this.used = size - pos;
-    if (pos > 0) this.buffer = this.used === 0 ? EMPTY : this.buffer.slice(pos, size);
+    if (pos > 0) {
+      this.buffer = this.used === 0 ? EMPTY : this.buffer.slice(pos, size);
+    }
     return frames;
   }
 }

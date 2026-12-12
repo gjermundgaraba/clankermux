@@ -15,7 +15,9 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 
 | Command | Does |
 | --- | --- |
-| `just check` | fmt, bindings, PROTOCOL.md's generated tables, clippy, Rust and web tests (the demo page's in Playwright's Chromium among them; `CHROME` names another browser binary), web builds; required for every commit |
+| `pnpm -C web check` | check formatting, type-aware lint rules and TypeScript across the web workspace |
+| `pnpm -C web format` | format the web workspace in place |
+| `just check` | rustfmt, bindings, PROTOCOL.md's generated tables, Clippy, the web checks, Rust and web tests (the demo page's in Playwright's Chromium among them; `CHROME` names another browser binary), web builds; required for every commit |
 | `just measure` | benchmark a release build with the native clients and Playwright Chromium (also requires Python 3) |
 | `just protocol` | renders PROTOCOL.md's tables (between `generated` marks) from the protocol types in `crates/proto` |
 | `just release-build` | `target/release/clankermux` |
@@ -25,6 +27,16 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | `node web/apps/client/scripts/headless.mjs <page url> <socket> <session id> <screenshot.png>` | a development smoke check: drives the demo page in headless Chrome over the DevTools protocol, types a line, saves a screenshot, and checks through `read` that the line reached the session's screen; plain ASCII only, so it says nothing about modifiers or layouts |
 
 `just dev-serve` makes its self-signed certificate once, in `target/dev/`, because a loopback `--ws` without certificate files asks Tailscale for one. The demo page's server (`pnpm serve`) listens on loopback unless `--host` names another address. Without `?ws=`, the page connects to port 7438 on its own host, which works only when the page is served on the node's tailnet name (`--host <node>.<tailnet>.ts.net`, the name on the server's certificate), not on loopback; the server must then list the page's origin (`--origin http://<host>:<port>`).
+
+### Web checks
+
+After `pnpm -C web install`, the [pre-commit hook](.githooks/pre-commit) runs `pnpm -C web check` on the entire workspace, including unstaged edits. In a regular clone the installer sets the local Git hooks path only if no path or custom hooks are present. If you manage your own hooks, add that command to your pre-commit checks.
+
+[Vite+](web/vite.config.ts) runs Ultracite's Oxfmt and Oxlint presets. Warnings, unused disable directives, import cycles and type errors fail the check. Run `pnpm -C web format` for formatting fixes, then review the diff before staging it. The protocol generator owns `src/proto/messages.ts` and the engine pin script owns `src/engine/pin.ts` in the package. Both stay out of the formatter and linter.
+
+The terminal client uses bit masks, ordered input writes and callbacks for browser and socket events. The config keeps these idioms and limits exceptions for type assertions to tests and code that crosses API boundaries. `just check` also checks the worker and control client with their own TypeScript environments.
+
+### Measurements
 
 Run `just measure` on an otherwise idle machine. It reports a gap instead of a rate for an incomplete stream. The read timings include the Unix socket round trip and decoding the reply, before and after a server restart.
 

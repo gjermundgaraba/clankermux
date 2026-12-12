@@ -1,9 +1,17 @@
-import type { CellPoint, MouseButton, MouseInput, MouseTracking, PackedFrame } from "../engine/index.ts";
+import type {
+  CellPoint,
+  MouseButton,
+  MouseInput,
+  MouseTracking,
+  PackedFrame,
+} from "../engine/index.ts";
 import type { Scheme, Size } from "../proto/index.ts";
-import { CanvasRenderer, type Metrics } from "../renderer/index.ts";
-
-import { type Copy, Copier } from "./copy.ts";
-import { type Keyboard, type Typed, Typing, composing } from "./keyboard.ts";
+import { CanvasRenderer } from "../renderer/index.ts";
+import type { Metrics } from "../renderer/index.ts";
+import { Copier } from "./copy.ts";
+import type { Copy } from "./copy.ts";
+import { Typing, composing } from "./keyboard.ts";
+import type { Keyboard, Typed } from "./keyboard.ts";
 import { Listeners } from "./listeners.ts";
 import { profileFrom, schemeOf } from "./profile.ts";
 import type { Link, ToPage, ToWorker } from "./worker.ts";
@@ -87,14 +95,26 @@ export interface MountHost {
   disposed(): void;
 }
 
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-export type ToMount = DistributiveOmit<Extract<ToWorker, { mount: number }>, "mount">;
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
+export type ToMount = DistributiveOmit<
+  Extract<ToWorker, { mount: number }>,
+  "mount"
+>;
+
+const dpr = () => window.devicePixelRatio || 1;
+
+const visible = () => document.visibilityState === "visible";
+
+const inside = (value: number, cells: number) =>
+  Math.min(Math.max(value, 0), Math.max(cells - 0.01, 0));
 
 function measure(font: string): Metrics {
   const ctx = document.createElement("canvas").getContext("2d")!;
   ctx.font = font;
   const m = ctx.measureText("M");
-  const size = Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 14);
+  const size = Number(/(\d+(?:\.\d+)?)px/u.exec(font)?.[1] ?? 14);
   const ascent = m.fontBoundingBoxAscent || size * 0.8;
   const descent = m.fontBoundingBoxDescent || size * 0.25;
   return {
@@ -108,27 +128,44 @@ function measure(font: string): Metrics {
   };
 }
 
-const DOM_BUTTONS: readonly (MouseButton | undefined)[] = ["left", "middle", "right", "eight", "nine"];
-const DOM_BUTTON_MASK: Record<number, number> = { 0: 1, 1: 4, 2: 2, 3: 8, 4: 16 };
+const DOM_BUTTONS: readonly (MouseButton | undefined)[] = [
+  "left",
+  "middle",
+  "right",
+  "eight",
+  "nine",
+];
+const DOM_BUTTON_MASK: Record<number, number> = {
+  0: 1,
+  1: 4,
+  2: 2,
+  3: 8,
+  4: 16,
+};
 
 function isCopyChord(e: KeyboardEvent): boolean {
-  return e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.code === "KeyC";
+  return (
+    e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.code === "KeyC"
+  );
 }
 
 export function mountOn(
   host: MountHost,
   id: number,
-  options: MountOptions,
+  options: MountOptions
 ): { terminal: Terminal; receive: (message: ToPage) => void } {
   const { canvas, container, colors } = options;
   const light = matchMedia("(prefers-color-scheme: light)");
-  const scheme = options.scheme ?? (() => schemeOf(getComputedStyle(canvas).colorScheme, light.matches));
+  const scheme =
+    options.scheme ??
+    (() => schemeOf(getComputedStyle(canvas).colorScheme, light.matches));
   const metrics = measure(options.font);
   const ctx = canvas.getContext("2d")!;
-  const renderer = new CanvasRenderer(ctx, metrics, { cursor: colors().cursor });
-  const dpr = () => window.devicePixelRatio || 1;
+  const renderer = new CanvasRenderer(ctx, metrics, {
+    cursor: colors().cursor,
+  });
   const listening = new AbortController();
-  const signal = listening.signal;
+  const { signal } = listening;
 
   function viewport(): Size {
     const rect = container.getBoundingClientRect();
@@ -144,7 +181,9 @@ export function mountOn(
   let backingStoreReset = false;
   function fitCanvas(cols: number, rows: number): void {
     const scale = dpr();
-    if (grid.cols === cols && grid.rows === rows && grid.dpr === scale) return;
+    if (grid.cols === cols && grid.rows === rows && grid.dpr === scale) {
+      return;
+    }
     grid = { cols, rows, dpr: scale };
     canvas.width = cols * metrics.cellWidth * scale;
     canvas.height = rows * metrics.cellHeight * scale;
@@ -155,15 +194,24 @@ export function mountOn(
     backingStoreReset = true;
   }
 
-  const keyboard: Keyboard = { layout: undefined, mac: /Mac|iPhone|iPad/.test(navigator.platform) };
-  (navigator as { keyboard?: { getLayoutMap(): Promise<ReadonlyMap<string, string>> } }).keyboard
+  const keyboard: Keyboard = {
+    layout: undefined,
+    mac: /Mac|iPhone|iPad/u.test(navigator.platform),
+  };
+  (
+    navigator as {
+      keyboard?: { getLayoutMap(): Promise<ReadonlyMap<string, string>> };
+    }
+  ).keyboard
     ?.getLayoutMap()
     .then((map) => (keyboard.layout = map))
-    .catch(() => {});
+    .catch(() => undefined);
 
   let disposed = false;
   const send = (message: ToMount) => {
-    if (!disposed) host.send({ ...message, mount: id } as ToWorker);
+    if (!disposed) {
+      host.send({ ...message, mount: id });
+    }
   };
   const links = new Listeners<Link>();
   const scrolls = new Listeners<number>();
@@ -183,29 +231,42 @@ export function mountOn(
   };
   const copier = new Copier({
     clipboard: () => navigator.clipboard,
-    item: typeof ClipboardItem === "undefined" ? undefined : (text) => new ClipboardItem({ "text/plain": text }),
-    report: (copy) => copies.emit(copy),
+    item:
+      typeof ClipboardItem === "undefined"
+        ? undefined
+        : (text) => new ClipboardItem({ "text/plain": text }),
+    report: (copy) => {
+      copies.emit(copy);
+    },
   });
   let scrolled: number | undefined;
-  const visible = () => document.visibilityState === "visible";
   let ackRequest: number | undefined;
   const acknowledgeFrame = () => {
     ackRequest = undefined;
     send({ type: "painted" });
   };
+  let cursorAt = { x: 0, y: 0 };
   const draw = (frame: PackedFrame) => {
-    if (!visible()) return acknowledgeFrame();
-    if (frame.cursor) cursorAt = { x: frame.cursor.x, y: frame.cursor.y };
+    if (!visible()) {
+      acknowledgeFrame();
+      return;
+    }
+    if (frame.cursor) {
+      cursorAt = { x: frame.cursor.x, y: frame.cursor.y };
+    }
     const { total, offset, len } = frame.scrollbar;
     if (total - offset - len !== scrolled) {
       scrolled = total - offset - len;
       scrolls.emit(scrolled);
     }
-    if (disposed) return;
+    if (disposed) {
+      return;
+    }
     fitCanvas(frame.cols, frame.rows);
     if (backingStoreReset && !frame.full) {
       send({ type: "repaint" });
-      return acknowledgeFrame();
+      acknowledgeFrame();
+      return;
     }
     backingStoreReset = false;
     renderer.draw(frame);
@@ -213,30 +274,44 @@ export function mountOn(
   };
   const receive = (message: ToPage) => {
     switch (message.type) {
-      case "status":
+      case "status": {
         statuses.emit(message.text);
         break;
-      case "link":
+      }
+      case "link": {
         links.emit(message.link);
         break;
-      case "frame":
-        if (!disposed) draw(message.frame);
+      }
+      case "frame": {
+        if (!disposed) {
+          draw(message.frame);
+        }
         break;
-      case "clipboard":
+      }
+      case "clipboard": {
         copier.write(message.text, "program");
         break;
-      case "selection":
+      }
+      case "selection": {
         selected = message.text;
-        if (message.copy !== undefined) copier.answer(message.copy, message.text);
+        if (message.copy !== undefined) {
+          copier.answer(message.copy, message.text);
+        }
         break;
-      case "mouse":
+      }
+      case "mouse": {
         mouseTracking = message.tracking;
-        if (mouseTracking !== "any" && pressedButtons.size === 0) cancelMotion();
+        if (mouseTracking !== "any" && pressedButtons.size === 0) {
+          cancelMotion();
+        }
         break;
+      }
+      default: {
+        break;
+      }
     }
   };
 
-  let cursorAt = { x: 0, y: 0 };
   // An input method composes only into an editable element: a textarea
   // after the canvas takes the focus, invisible but at the cursor so the
   // input method's window opens there, and shows the composition while
@@ -265,7 +340,7 @@ export function mountOn(
     caretColor: "transparent",
   });
   canvas.after(input);
-  function placeInput(composing: boolean): void {
+  function placeInput(isComposing: boolean): void {
     const cell = canvas.getBoundingClientRect();
     const parent = input.offsetParent;
     let left = cell.left + window.scrollX;
@@ -277,7 +352,7 @@ export function mountOn(
     }
     input.style.left = `${left + cursorAt.x * metrics.cellWidth}px`;
     input.style.top = `${top + cursorAt.y * metrics.cellHeight}px`;
-    if (!composing) {
+    if (!isComposing) {
       Object.assign(input.style, hidden);
       return;
     }
@@ -290,11 +365,19 @@ export function mountOn(
       background: bg,
     });
   }
-  canvas.addEventListener("focus", () => input.focus({ preventScroll: true }), { signal });
+  canvas.addEventListener(
+    "focus",
+    () => {
+      input.focus({ preventScroll: true });
+    },
+    { signal }
+  );
   let focused = false;
   const watchFocus = () => {
     const now = document.activeElement === input && document.hasFocus();
-    if (now === focused) return;
+    if (now === focused) {
+      return;
+    }
     focused = now;
     send({ type: "focus", focused });
   };
@@ -304,7 +387,13 @@ export function mountOn(
   window.addEventListener("blur", watchFocus, { signal });
 
   const typing = new Typing(keyboard);
-  const typed = (what: Typed) => send("text" in what ? { type: "text", text: what.text } : { type: "key", input: what.key });
+  const typed = (what: Typed) => {
+    send(
+      "text" in what
+        ? { type: "text", text: what.text }
+        : { type: "key", input: what.key }
+    );
+  };
   input.addEventListener(
     "keydown",
     (e) => {
@@ -321,74 +410,102 @@ export function mountOn(
         placeInput(false);
       }
     },
-    { signal },
+    { signal }
   );
   input.addEventListener(
     "keyup",
     (e) => {
       const key = typing.keyup(e);
-      if (!key) return;
+      if (!key) {
+        return;
+      }
       send({ type: "key", input: key });
       e.preventDefault();
     },
-    { signal },
+    { signal }
   );
   input.addEventListener(
     "beforeinput",
     (e) => {
       const what = typing.beforeinput(e);
-      if (!what) return;
+      if (!what) {
+        return;
+      }
       typed(what);
       e.preventDefault();
     },
-    { signal },
+    { signal }
   );
-  input.addEventListener("compositionstart", () => placeInput(true), { signal });
-  input.addEventListener("blur", () => placeInput(false), { signal });
+  input.addEventListener(
+    "compositionstart",
+    () => {
+      placeInput(true);
+    },
+    { signal }
+  );
+  input.addEventListener(
+    "blur",
+    () => {
+      placeInput(false);
+    },
+    { signal }
+  );
   input.addEventListener(
     "compositionend",
     (e) => {
       const what = typing.compositionend(e.data);
-      if (what) typed(what);
+      if (what) {
+        typed(what);
+      }
       placeInput(false);
-      setTimeout(() => (input.value = ""));
+      setTimeout(() => {
+        input.value = "";
+      }, 0);
     },
-    { signal },
+    { signal }
   );
   input.addEventListener(
     "input",
     (e) => {
-      if (!(e as InputEvent).isComposing) input.value = "";
+      if (!e.isComposing) {
+        input.value = "";
+      }
     },
-    { signal },
+    { signal }
   );
   input.addEventListener(
     "paste",
     (e) => {
       const text = e.clipboardData?.getData("text");
-      if (text) send({ type: "paste", text });
+      if (text) {
+        send({ type: "paste", text });
+      }
       e.preventDefault();
     },
-    { signal },
+    { signal }
   );
   // WebKit offers Copy on an empty textarea only when `beforecopy` is
   // cancelled.
   input.addEventListener(
     "beforecopy",
     (e) => {
-      if (selected !== undefined) e.preventDefault();
+      if (selected !== undefined) {
+        e.preventDefault();
+      }
     },
-    { signal },
+    { signal }
   );
   input.addEventListener(
     "copy",
     (e) => {
-      if (selected === undefined || !e.clipboardData) return;
+      if (selected === undefined || !e.clipboardData) {
+        return;
+      }
       e.clipboardData.setData("text/plain", selected);
       e.preventDefault();
       copier.copied(selected);
     },
-    { signal },
+    { signal }
   );
 
   function pointerAt(e: MouseEvent): CellPoint {
@@ -400,7 +517,6 @@ export function mountOn(
   }
   function cellAt(e: MouseEvent): CellPoint {
     const point = pointerAt(e);
-    const inside = (value: number, cells: number) => Math.min(Math.max(value, 0), Math.max(cells - 0.01, 0));
     return {
       x: inside(point.x, grid.cols),
       y: inside(point.y, grid.rows),
@@ -409,7 +525,9 @@ export function mountOn(
   const flushMotion = () => {
     cancelAnimationFrame(motionFrame);
     motionFrame = 0;
-    if (pendingMotion) send({ type: "mouse", input: pendingMotion });
+    if (pendingMotion) {
+      send({ type: "mouse", input: pendingMotion });
+    }
     pendingMotion = undefined;
   };
   const queueMotion = (motion: MouseInput) => {
@@ -423,9 +541,13 @@ export function mountOn(
   const releasePressedButton = (domButton: number, e: MouseEvent) => {
     flushMotion();
     pressedButtons.delete(domButton);
-    if (pressedButtons.size === 0) stopMouseDrag();
+    if (pressedButtons.size === 0) {
+      stopMouseDrag();
+    }
     const button = DOM_BUTTONS[domButton];
-    if (!button) return;
+    if (!button) {
+      return;
+    }
     const at = pointerAt(e);
     send({
       type: "mouse",
@@ -441,13 +563,19 @@ export function mountOn(
       },
     });
   };
-  const dragMove = (m: MouseEvent) => {
-    for (const domButton of [...pressedButtons]) {
+  function dragMove(m: MouseEvent) {
+    for (const domButton of pressedButtons) {
       const mask = DOM_BUTTON_MASK[domButton];
-      if (mask !== undefined && (m.buttons & mask) === 0) releasePressedButton(domButton, m);
+      if (mask !== undefined && (m.buttons & mask) === 0) {
+        releasePressedButton(domButton, m);
+      }
     }
-    if (pressedButtons.size === 0) return;
-    if (mouseTracking !== "drag" && mouseTracking !== "any") return;
+    if (pressedButtons.size === 0) {
+      return;
+    }
+    if (mouseTracking !== "drag" && mouseTracking !== "any") {
+      return;
+    }
     const domButton = [...pressedButtons].at(-1)!;
     const button = DOM_BUTTONS[domButton];
     const at = pointerAt(m);
@@ -461,10 +589,12 @@ export function mountOn(
       alt: m.altKey,
       anyButtonPressed: true,
     });
-  };
-  const dragUp = (u: MouseEvent) => {
-    if (pressedButtons.has(u.button)) releasePressedButton(u.button, u);
-  };
+  }
+  function dragUp(u: MouseEvent) {
+    if (pressedButtons.has(u.button)) {
+      releasePressedButton(u.button, u);
+    }
+  }
 
   let endDrag: ((at: CellPoint, time: number) => void) | undefined;
   canvas.addEventListener(
@@ -474,10 +604,15 @@ export function mountOn(
       input.focus({ preventScroll: true });
       if (mouseTracking !== "none" && !e.shiftKey) {
         const button = DOM_BUTTONS[e.button];
-        if (!button) return;
+        if (!button) {
+          return;
+        }
         endDrag?.(cellAt(e), e.timeStamp);
-        if (pressedButtons.size === 0) cancelMotion();
-        else flushMotion();
+        if (pressedButtons.size === 0) {
+          cancelMotion();
+        } else {
+          flushMotion();
+        }
         const wasEmpty = pressedButtons.size === 0;
         pressedButtons.add(e.button);
         if (wasEmpty) {
@@ -500,15 +635,24 @@ export function mountOn(
         });
         return;
       }
-      if (e.button !== 0) return;
+      if (e.button !== 0) {
+        return;
+      }
       endDrag?.(cellAt(e), e.timeStamp);
-      send({ type: "select", action: "press", at: cellAt(e), time: e.timeStamp });
+      send({
+        type: "select",
+        action: "press",
+        at: cellAt(e),
+        time: e.timeStamp,
+      });
       let pending: CellPoint | undefined;
       let frame = 0;
       const flush = () => {
         cancelAnimationFrame(frame);
         frame = 0;
-        if (pending) send({ type: "select", action: "drag", at: pending, time: 0 });
+        if (pending) {
+          send({ type: "select", action: "drag", at: pending, time: 0 });
+        }
         pending = undefined;
       };
       const end = (at: CellPoint, time: number) => {
@@ -516,26 +660,44 @@ export function mountOn(
         window.removeEventListener("mousemove", move);
         window.removeEventListener("mouseup", up);
         endDrag = undefined;
-        send({ type: "select", action: "release", at, time, copy: copier.start() });
+        send({
+          type: "select",
+          action: "release",
+          at,
+          time,
+          copy: copier.start(),
+        });
       };
-      const move = (m: MouseEvent) => {
-        if ((m.buttons & 1) === 0) return end(cellAt(m), m.timeStamp);
+      function move(m: MouseEvent) {
+        if ((m.buttons & 1) === 0) {
+          end(cellAt(m), m.timeStamp);
+          return;
+        }
         pending = cellAt(m);
         frame ||= requestAnimationFrame(flush);
-      };
-      const up = (u: MouseEvent) => {
-        if (u.button === 0) end(cellAt(u), u.timeStamp);
-      };
+      }
+      function up(u: MouseEvent) {
+        if (u.button === 0) {
+          end(cellAt(u), u.timeStamp);
+        }
+      }
       endDrag = end;
       window.addEventListener("mousemove", move, { signal });
       window.addEventListener("mouseup", up, { signal });
     },
-    { signal },
+    { signal }
   );
   canvas.addEventListener(
     "mousemove",
     (e) => {
-      if (mouseTracking !== "any" || pressedButtons.size > 0 || endDrag !== undefined || e.shiftKey) return;
+      if (
+        mouseTracking !== "any" ||
+        pressedButtons.size > 0 ||
+        endDrag !== undefined ||
+        e.shiftKey
+      ) {
+        return;
+      }
       const at = cellAt(e);
       queueMotion({
         action: "motion",
@@ -547,21 +709,25 @@ export function mountOn(
         anyButtonPressed: false,
       });
     },
-    { signal },
+    { signal }
   );
   canvas.addEventListener(
     "contextmenu",
     (e) => {
-      if (mouseTracking !== "none" && !e.shiftKey) e.preventDefault();
+      if (mouseTracking !== "none" && !e.shiftKey) {
+        e.preventDefault();
+      }
     },
-    { signal },
+    { signal }
   );
   let wheeledY = 0;
   let wheeledX = 0;
   canvas.addEventListener(
     "wheel",
     (e) => {
-      if (e.ctrlKey) return;
+      if (e.ctrlKey) {
+        return;
+      }
       e.preventDefault();
       const rows =
         e.deltaMode === WheelEvent.DOM_DELTA_LINE
@@ -586,7 +752,9 @@ export function mountOn(
       } else {
         wheeledX = 0;
       }
-      if (wholeY === 0 && wholeX === 0) return;
+      if (wholeY === 0 && wholeX === 0) {
+        return;
+      }
       send({
         type: "wheel",
         rows: wholeY,
@@ -597,7 +765,7 @@ export function mountOn(
         alt: e.altKey,
       });
     },
-    { passive: false, signal },
+    { passive: false, signal }
   );
 
   let reported = "";
@@ -607,26 +775,45 @@ export function mountOn(
     return current;
   };
   const active = () => visible() && document.hasFocus();
-  const report = () => send({ type: "viewport", size: viewport(), profile: profile(), active: active() });
+  const report = () => {
+    send({
+      type: "viewport",
+      size: viewport(),
+      profile: profile(),
+      active: active(),
+    });
+  };
   const resizes = new ResizeObserver(report);
   resizes.observe(container);
   light.addEventListener("change", report, { signal });
   const releaseFrameWhileHidden = () => {
-    if (visible() || ackRequest === undefined) return;
+    if (visible() || ackRequest === undefined) {
+      return;
+    }
     cancelAnimationFrame(ackRequest);
     acknowledgeFrame();
   };
-  document.addEventListener("visibilitychange", () => {
-    send({ type: "visibility", visible: visible() });
-    releaseFrameWhileHidden();
-    report();
-  }, { signal });
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      send({ type: "visibility", visible: visible() });
+      releaseFrameWhileHidden();
+      report();
+    },
+    { signal }
+  );
   window.addEventListener("focus", report, { signal });
   window.addEventListener("blur", report, { signal });
   const restyles = new MutationObserver(() => {
-    if (JSON.stringify(profileFrom(colors(), scheme())) !== reported) report();
+    if (JSON.stringify(profileFrom(colors(), scheme())) !== reported) {
+      report();
+    }
   });
-  for (let element: Element | null = canvas; element; element = element.parentElement) {
+  for (
+    let element: Element | null = canvas;
+    element;
+    element = element.parentElement
+  ) {
     restyles.observe(element, { attributes: true });
   }
   const watchRatio = () => {
@@ -637,7 +824,7 @@ export function mountOn(
         report();
         watchRatio();
       },
-      { once: true, signal },
+      { once: true, signal }
     );
   };
   watchRatio();
@@ -654,23 +841,39 @@ export function mountOn(
   });
 
   const terminal: Terminal = {
-    attach: (session) => send({ type: "attach", session }),
-    detach: () => send({ type: "detach" }),
-    focus: () => input.focus({ preventScroll: true }),
+    attach: (session) => {
+      send({ type: "attach", session });
+    },
+    detach: () => {
+      send({ type: "detach" });
+    },
+    focus: () => {
+      input.focus({ preventScroll: true });
+    },
     selection: () => selected,
-    paste: (text) => send({ type: "paste", text }),
-    scroll: (rows) => send({ type: "view", rows }),
-    scrollToLive: () => send({ type: "view", rows: "live" }),
+    paste: (text) => {
+      send({ type: "paste", text });
+    },
+    scroll: (rows) => {
+      send({ type: "view", rows });
+    },
+    scrollToLive: () => {
+      send({ type: "view", rows: "live" });
+    },
     report,
     size: () => {
       const { cols, rows } = viewport();
       return { cols, rows };
     },
     dispose: () => {
-      if (disposed) return;
+      if (disposed) {
+        return;
+      }
       host.send({ type: "unmount", mount: id });
       disposed = true;
-      if (ackRequest !== undefined) cancelAnimationFrame(ackRequest);
+      if (ackRequest !== undefined) {
+        cancelAnimationFrame(ackRequest);
+      }
       cancelMotion();
       stopMouseDrag();
       pressedButtons.clear();

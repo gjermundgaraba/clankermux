@@ -1,13 +1,16 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
-import { ENGINE, Engine, type KeyInput, type PackedFrame, RenderState } from "../../src/engine/index.ts";
-import { PACKED_STRIDE, packedText } from "../../src/engine/render.ts";
-import { FrameType, type Session, encodeFrame } from "../../src/proto/index.ts";
-
 import type { ToMount } from "../../src/client/mount.ts";
-import { type Link, type ToPage, type ToWorker, runWorker } from "../../src/client/worker.ts";
+import { runWorker } from "../../src/client/worker.ts";
+import type { Link, ToPage, ToWorker } from "../../src/client/worker.ts";
+import { ENGINE, Engine, RenderState } from "../../src/engine/index.ts";
+import type { KeyInput, PackedFrame } from "../../src/engine/index.ts";
+import { PACKED_STRIDE, packedText } from "../../src/engine/render.ts";
+import { FrameType, encodeFrame } from "../../src/proto/index.ts";
+import type { Session } from "../../src/proto/index.ts";
 import { alternateEngine, output, session, wasmWithEngine } from "./bodies.ts";
 import { FakeSocket, socket, stubWebSocket } from "./fake-socket.ts";
 
@@ -20,12 +23,17 @@ beforeAll(async () => {
   engine = await Engine.load(wasm);
 });
 
-function bootstrap(socket: FakeSocket, channel: number, s: Session, text = "hello"): void {
+function bootstrap(
+  server: FakeSocket,
+  channel: number,
+  s: Session,
+  text = "hello"
+): void {
   const source = engine.terminalNew(10, 3);
   source.write(new TextEncoder().encode(text));
   const bytes = source.snapshot();
   source.free();
-  socket.push(FrameType.Attached, channel, {
+  server.push(FrameType.Attached, channel, {
     offset: 0,
     marker: 0,
     cols: 10,
@@ -33,9 +41,11 @@ function bootstrap(socket: FakeSocket, channel: number, s: Session, text = "hell
     session: s,
     snapshot_bytes: bytes.length,
   });
-  socket.pushRaw(encodeFrame(FrameType.Snapshot, channel, bytes));
-  socket.pushRaw(encodeFrame(FrameType.SnapshotReady, channel, new Uint8Array()));
-  socket.pushRaw(encodeFrame(FrameType.SnapshotEnd, channel, new Uint8Array()));
+  server.pushRaw(encodeFrame(FrameType.Snapshot, channel, bytes));
+  server.pushRaw(
+    encodeFrame(FrameType.SnapshotReady, channel, new Uint8Array())
+  );
+  server.pushRaw(encodeFrame(FrameType.SnapshotEnd, channel, new Uint8Array()));
 }
 
 type Message<T extends ToPage["type"]> = Extract<ToPage, { type: T }>;
@@ -46,19 +56,27 @@ function run(autoPaint = true) {
     postMessage: (message: ToPage, options?: StructuredSerializeOptions) => {
       posted.push(structuredClone(message, options));
       if (autoPaint && message.type === "frame") {
-        port.onmessage?.({ data: { type: "painted", mount: message.mount } } as MessageEvent<ToWorker>);
+        port.onmessage?.({
+          data: { type: "painted", mount: message.mount },
+        } as MessageEvent<ToWorker>);
       }
     },
     onmessage: null as ((e: MessageEvent<ToWorker>) => void) | null,
   };
   runWorker(port);
-  const send = (message: ToWorker) => port.onmessage!({ data: message } as MessageEvent<ToWorker>);
+  const send = (message: ToWorker) => {
+    port.onmessage!({ data: message } as MessageEvent<ToWorker>);
+  };
   return { posted, send };
 }
 
 async function start(
   autoPaint = true,
-  init: { url?: string | undefined; wasm?: string | undefined; shouldReconnect?: boolean } = {},
+  init: {
+    url?: string | undefined;
+    wasm?: string | undefined;
+    shouldReconnect?: boolean;
+  } = {}
 ) {
   const { posted, send } = run(autoPaint);
   const url = "url" in init ? init.url : "wss://127.0.0.1:7438/";
@@ -68,21 +86,38 @@ async function start(
     wasm: wasmUrl,
     url,
     client: undefined,
-    ...(init.shouldReconnect !== undefined && { shouldReconnect: init.shouldReconnect }),
+    ...(init.shouldReconnect !== undefined && {
+      shouldReconnect: init.shouldReconnect,
+    }),
   });
-  await vi.waitFor(() => expect(posted).toContainEqual({ type: "ready" }), { timeout: 5000 });
+  await vi.waitFor(
+    () => {
+      expect(posted).toContainEqual({ type: "ready" });
+    },
+    { timeout: 5000 }
+  );
   let nextId = 100;
-  const of = <T extends ToPage["type"]>(type: T) => posted.filter((m): m is Message<T> => m.type === type);
+  const of = <T extends ToPage["type"]>(type: T) =>
+    posted.filter((m): m is Message<T> => m.type === type);
   return {
     send,
     posted,
     of,
     connectionLinks: () => of("connection").map((m) => m.link),
-    mount(mount: number, session?: string, extra: { active?: boolean; visible?: boolean; readOnly?: boolean; ackOnFocus?: boolean } = {}) {
+    mount(
+      mount: number,
+      sessionId?: string,
+      extra: {
+        active?: boolean;
+        visible?: boolean;
+        readOnly?: boolean;
+        ackOnFocus?: boolean;
+      } = {}
+    ) {
       send({
         type: "mount",
         mount,
-        session,
+        session: sessionId,
         viewport: { cols: 80, rows: 24 },
         profile: {},
         active: extra.active ?? true,
@@ -92,7 +127,7 @@ async function start(
       });
     },
     to(mount: number, message: ToMount) {
-      send({ ...message, mount } as ToWorker);
+      send({ ...message, mount });
     },
     request(method: string, params: unknown) {
       const id = nextId++;
@@ -109,9 +144,12 @@ async function start(
         },
       };
     },
-    scrollbar: (mount = 1) => of("frame").filter((m) => m.mount === mount).at(-1)?.frame.scrollbar,
-    links: (mount = 1) => of("link").flatMap((m) => (m.mount === mount ? [m.link] : [])),
-    screens: (mount = 1) => of("status").flatMap((m) => (m.mount === mount ? [m.text] : [])),
+    scrollbar: (mount = 1) =>
+      of("frame").findLast((m) => m.mount === mount)?.frame.scrollbar,
+    links: (mount = 1) =>
+      of("link").flatMap((m) => (m.mount === mount ? [m.link] : [])),
+    screens: (mount = 1) =>
+      of("status").flatMap((m) => (m.mount === mount ? [m.text] : [])),
     selections: (mount = 1) => of("selection").filter((m) => m.mount === mount),
     events: () => of("event").map((m) => m.event),
     sessions: () => of("sessions").at(-1)?.sessions,
@@ -119,12 +157,24 @@ async function start(
 }
 
 function key(code: string, extra: Partial<KeyInput> = {}): KeyInput {
-  return { code, key: code, action: "press", shift: false, ctrl: false, alt: false, meta: false, ...extra };
+  return {
+    code,
+    key: code,
+    action: "press",
+    shift: false,
+    ctrl: false,
+    alt: false,
+    meta: false,
+    ...extra,
+  };
 }
 
 beforeEach(() => {
   stubWebSocket();
-  vi.stubGlobal("fetch", async () => ({ arrayBuffer: async () => wasm }));
+  vi.stubGlobal("fetch", async () => ({
+    ok: true,
+    arrayBuffer: async () => wasm,
+  }));
 });
 
 afterEach(() => {
@@ -136,49 +186,83 @@ test("a request goes as the protocol request of the same name, and its result or
   const server = await socket(0);
   await server.serve();
 
-  const create = worker.request("create", { argv: ["/bin/cat"], on_exit: "keep" });
+  const create = worker.request("create", {
+    argv: ["/bin/cat"],
+    on_exit: "keep",
+  });
   const asked = await server.request("create");
   expect(asked.params).toEqual({ argv: ["/bin/cat"], on_exit: "keep" });
   server.push(FrameType.Reply, 0, { id: asked.id, result: session("a") });
-  expect(await create.reply()).toEqual({ type: "reply", id: create.id, result: session("a") });
+  expect(await create.reply()).toEqual({
+    type: "reply",
+    id: create.id,
+    result: session("a"),
+  });
 
   const end = worker.request("end", { session: "a" });
   const ended = await server.request("end", asked.id);
-  server.push(FrameType.Error, 0, { id: ended.id, code: "not_running", message: "session is not running" });
+  server.push(FrameType.Error, 0, {
+    id: ended.id,
+    code: "not_running",
+    message: "session is not running",
+  });
   expect((await end.reply()).error).toEqual({
     kind: "server",
     message: "not_running: session is not running",
-    server: { id: ended.id, code: "not_running", message: "session is not running" },
+    server: {
+      id: ended.id,
+      code: "not_running",
+      message: "session is not running",
+    },
   });
 });
 
 test("a request with no connection fails without asking the server", async () => {
   const worker = await start();
   const request = worker.request("inspect", { session: "s" });
-  expect((await request.reply()).error).toEqual({ kind: "closed", message: "not connected" });
+  expect((await request.reply()).error).toEqual({
+    kind: "closed",
+    message: "not connected",
+  });
   const server = await socket(0);
   await server.serve();
-  expect(server.bodies(FrameType.Request).map((r) => r.body.method)).toEqual(["subscribe"]);
+  expect(server.bodies(FrameType.Request).map((r) => r.body.method)).toEqual([
+    "subscribe",
+  ]);
 });
 
 test("a wait cancelled by the page is cancelled on the server by its own request id, and rejects with cancelled", async () => {
   const worker = await start();
   const server = await socket(0);
   await server.serve();
-  const wait = worker.request("wait", { session: "s", until: { exited: true } });
+  const wait = worker.request("wait", {
+    session: "s",
+    until: { exited: true },
+  });
   const waiting = await server.request("wait");
   expect(waiting.params).toEqual({ session: "s", until: { exited: true } });
 
   worker.send({ type: "cancel", id: wait.id });
   const cancel = await server.request("cancel");
   expect(cancel.params).toEqual({ id: waiting.id });
-  server.push(FrameType.Error, 0, { id: waiting.id, code: "cancelled", message: "cancelled" });
-  server.push(FrameType.Reply, 0, { id: cancel.id, result: { cancelled: true } });
+  server.push(FrameType.Error, 0, {
+    id: waiting.id,
+    code: "cancelled",
+    message: "cancelled",
+  });
+  server.push(FrameType.Reply, 0, {
+    id: cancel.id,
+    result: { cancelled: true },
+  });
   expect((await wait.reply()).error?.server?.code).toBe("cancelled");
 
   worker.send({ type: "cancel", id: wait.id });
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(server.bodies(FrameType.Request).filter((r) => r.body.method === "cancel")).toHaveLength(1);
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
+  expect(
+    server.bodies(FrameType.Request).filter((r) => r.body.method === "cancel")
+  ).toHaveLength(1);
 });
 
 test("two terminals share the one connection, each with its own channel, screen and input", async () => {
@@ -193,62 +277,130 @@ test("two terminals share the one connection, each with its own channel, screen 
   bootstrap(server, s, session("s"), "left");
   bootstrap(server, t, session("t"), "right");
   await vi.waitFor(() => {
-    expect(worker.links(1).at(-1)).toEqual({ state: "connected", session: session("s") });
-    expect(worker.links(2).at(-1)).toEqual({ state: "connected", session: session("t") });
+    expect(worker.links(1).at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+    expect(worker.links(2).at(-1)).toEqual({
+      state: "connected",
+      session: session("t"),
+    });
   });
 
   server.pushRaw(encodeFrame(FrameType.Output, t, output(0, "\r\nmore")));
-  await vi.waitFor(() => expect(worker.scrollbar(2)).toEqual({ total: 3, offset: 0, len: 3 }));
+  await vi.waitFor(() => {
+    expect(worker.scrollbar(2)).toEqual({ total: 3, offset: 0, len: 3 });
+  });
   worker.to(1, { type: "key", input: key("KeyA", { key: "a" }) });
   worker.to(2, { type: "key", input: key("KeyB", { key: "b" }) });
-  await vi.waitFor(() =>
-    expect(server.sent.filter((f) => f.header.type === FrameType.Input).map((f) => [f.header.channel, new TextDecoder().decode(f.payload)])).toEqual([
+  await vi.waitFor(() => {
+    expect(
+      server.sent
+        .filter((f) => f.header.type === FrameType.Input)
+        .map((f) => [f.header.channel, new TextDecoder().decode(f.payload)])
+    ).toEqual([
       [s, "a"],
       [t, "b"],
-    ]),
-  );
+    ]);
+  });
   expect(FakeSocket.all).toHaveLength(1);
 
   worker.send({ type: "unmount", mount: 1 });
-  await vi.waitFor(() => expect(server.sent.some((f) => f.header.type === FrameType.Close && f.header.channel === s)).toBe(true));
+  await vi.waitFor(() => {
+    expect(
+      server.sent.some(
+        (f) => f.header.type === FrameType.Close && f.header.channel === s
+      )
+    ).toBe(true);
+  });
   server.push(FrameType.Exited, t, { seq: 1, offset: 6, exit: { code: 0 } });
-  await vi.waitFor(() => expect(worker.links(2).at(-1)).toEqual({ state: "ended", reason: "exited", exit: { code: 0 }, retry: false }));
-  expect(worker.links(1).at(-1)).toEqual({ state: "connected", session: session("s") });
+  await vi.waitFor(() => {
+    expect(worker.links(2).at(-1)).toEqual({
+      state: "ended",
+      reason: "exited",
+      exit: { code: 0 },
+      retry: false,
+    });
+  });
+  expect(worker.links(1).at(-1)).toEqual({
+    state: "connected",
+    session: session("s"),
+  });
 });
 
 test("a terminal mounted later sees the connection as it is, up or retrying, and connects again one that ended for good", async () => {
   const worker = await start();
   worker.mount(1);
   const first = await socket(0);
-  await vi.waitFor(() => expect(first.bodies(FrameType.Hello)).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(first.bodies(FrameType.Hello)).toHaveLength(1);
+  });
   first.close();
-  await vi.waitFor(() => expect(worker.links(1).at(-1)).toEqual({ state: "connecting", attempt: 2 }));
+  await vi.waitFor(() => {
+    expect(worker.links(1).at(-1)).toEqual({ state: "connecting", attempt: 2 });
+  });
   worker.mount(2);
   expect(worker.links(2)).toEqual([{ state: "connecting", attempt: 2 }]);
 
   await (await socket(1)).serve([session("s")]);
-  await vi.waitFor(() => expect(worker.links(1).at(-1)).toEqual({ state: "connected", session: undefined }));
+  await vi.waitFor(() => {
+    expect(worker.links(1).at(-1)).toEqual({
+      state: "connected",
+      session: undefined,
+    });
+  });
 
   FakeSocket.all[1]!.close();
-  await vi.waitFor(() => expect(worker.links(1).at(-1)).toEqual({ state: "ended", reason: "closed", retry: true }));
+  await vi.waitFor(() => {
+    expect(worker.links(1).at(-1)).toEqual({
+      state: "ended",
+      reason: "closed",
+      retry: true,
+    });
+  });
   worker.mount(5);
   expect(worker.links(5)).toEqual([{ state: "connecting", attempt: 1 }]);
   await (await socket(2)).serve([session("s")]);
-  await vi.waitFor(() => expect(worker.links(5).at(-1)).toEqual({ state: "connected", session: undefined }));
+  await vi.waitFor(() => {
+    expect(worker.links(5).at(-1)).toEqual({
+      state: "connected",
+      session: undefined,
+    });
+  });
   worker.mount(3, "s");
   const channel = await FakeSocket.all[2]!.opened("s");
   bootstrap(FakeSocket.all[2]!, channel, session("s"));
-  await vi.waitFor(() => expect(worker.links(3)).toEqual([{ state: "connected", session: session("s") }]));
+  await vi.waitFor(() => {
+    expect(worker.links(3)).toEqual([
+      { state: "connected", session: session("s") },
+    ]);
+  });
 
-  FakeSocket.all[2]!.push(FrameType.Error, 0, { code: "protocol_error", message: "bad frame" });
-  const refused = { state: "ended", reason: "error", code: "protocol_error", message: "bad frame", retry: false };
-  await vi.waitFor(() => expect(worker.links(1).at(-1)).toEqual(refused));
+  FakeSocket.all[2]!.push(FrameType.Error, 0, {
+    code: "protocol_error",
+    message: "bad frame",
+  });
+  const refused = {
+    state: "ended",
+    reason: "error",
+    code: "protocol_error",
+    message: "bad frame",
+    retry: false,
+  };
+  await vi.waitFor(() => {
+    expect(worker.links(1).at(-1)).toEqual(refused);
+  });
   expect(worker.links(3).at(-1)).toEqual(refused);
   worker.mount(4);
   expect(worker.links(4)).toEqual([{ state: "connecting", attempt: 1 }]);
   expect(worker.links(1).at(-1)).toEqual({ state: "connecting", attempt: 1 });
   await (await socket(3)).serve();
-  await vi.waitFor(() => expect(worker.links(4).at(-1)).toEqual({ state: "connected", session: undefined }));
+  await vi.waitFor(() => {
+    expect(worker.links(4).at(-1)).toEqual({
+      state: "connected",
+      session: undefined,
+    });
+  });
 });
 
 test("an attach while the connection is still subscribing opens the session once, when it is up", async () => {
@@ -258,11 +410,18 @@ test("an attach while the connection is still subscribing opens the session once
   await server.welcome();
   const subscribe = await server.request("subscribe");
   worker.to(1, { type: "attach", session: "s" });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
   expect(server.bodies(FrameType.Open)).toEqual([]);
-  server.push(FrameType.Reply, 0, { id: subscribe.id, result: { sessions: [session("s")], oldest: 1, latest: 0 } });
+  server.push(FrameType.Reply, 0, {
+    id: subscribe.id,
+    result: { sessions: [session("s")], oldest: 1, latest: 0 },
+  });
   await server.opened("s");
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
   expect(server.bodies(FrameType.Open)).toHaveLength(1);
 });
 
@@ -270,20 +429,21 @@ test("the connection's own link reaches the page: connecting, connected, a loss,
   const worker = await start();
   const server = await socket(0);
   await server.serve();
-  const connection = () => worker.posted.flatMap((m) => (m.type === "connection" ? [m.link] : []));
-  await vi.waitFor(() =>
+  const connection = () =>
+    worker.posted.flatMap((m) => (m.type === "connection" ? [m.link] : []));
+  await vi.waitFor(() => {
     expect(connection()).toEqual<Link[]>([
       { state: "connecting", attempt: 1 },
       { state: "connected", session: undefined },
-    ]),
-  );
+    ]);
+  });
   server.close();
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
     expect(connection().slice(2)).toEqual<Link[]>([
       { state: "ended", reason: "closed", retry: true },
       { state: "connecting", attempt: 1 },
-    ]),
-  );
+    ]);
+  });
 });
 
 test("after a reconnect each terminal resumes its stream and the events missed meanwhile are replayed", async () => {
@@ -294,10 +454,14 @@ test("after a reconnect each terminal resumes its stream and the events missed m
   await server.serve([session("s"), session("t")], { latest: 5 });
   bootstrap(server, await server.opened("s"), session("s"), "one");
   bootstrap(server, await server.opened("t"), session("t"), "two");
-  await vi.waitFor(() => expect(worker.links(2).at(-1)?.state).toBe("connected"));
+  await vi.waitFor(() => {
+    expect(worker.links(2).at(-1)?.state).toBe("connected");
+  });
   const bell = { seq: 6, event: "bell", id: "s" };
   server.push(FrameType.Event, 0, bell);
-  await vi.waitFor(() => expect(worker.events()).toEqual([bell]));
+  await vi.waitFor(() => {
+    expect(worker.events()).toEqual([bell]);
+  });
 
   server.close();
   const next = await socket(1);
@@ -307,22 +471,40 @@ test("after a reconnect each terminal resumes its stream and the events missed m
   expect(subscribe.params).toEqual({ after: 6, incarnation: "i" });
   await done;
   next.push(FrameType.Event, 0, replayed);
-  await vi.waitFor(() => expect(worker.events()).toEqual([bell, replayed]));
-  expect(next.bodies(FrameType.Request).map((r) => r.body.method)).toEqual(["subscribe"]);
+  await vi.waitFor(() => {
+    expect(worker.events()).toEqual([bell, replayed]);
+  });
+  expect(next.bodies(FrameType.Request).map((r) => r.body.method)).toEqual([
+    "subscribe",
+  ]);
 
-  for (const [mount, id] of [[1, "s"], [2, "t"]] as const) {
+  for (const [mount, id] of [
+    [1, "s"],
+    [2, "t"],
+  ] as const) {
     const channel = await next.opened(id);
-    expect(next.bodies(FrameType.Open).find((o) => o.channel === channel)?.body.resume).toEqual({
+    expect(
+      next.bodies(FrameType.Open).find((o) => o.channel === channel)?.body
+        .resume
+    ).toEqual({
       incarnation: "i",
       offset: 0,
       marker: 0,
     });
-    next.push(FrameType.Attached, channel, { offset: 0, marker: 0, cols: 10, rows: 3, session: session(id) });
-    await vi.waitFor(() => expect(worker.links(mount).slice(-3)).toEqual<Link[]>([
-      { state: "ended", reason: "closed", retry: true },
-      { state: "connecting", attempt: 1 },
-      { state: "connected", session: session(id) },
-    ]));
+    next.push(FrameType.Attached, channel, {
+      offset: 0,
+      marker: 0,
+      cols: 10,
+      rows: 3,
+      session: session(id),
+    });
+    await vi.waitFor(() => {
+      expect(worker.links(mount).slice(-3)).toEqual<Link[]>([
+        { state: "ended", reason: "closed", retry: true },
+        { state: "connecting", attempt: 1 },
+        { state: "connected", session: session(id) },
+      ]);
+    });
     expect(worker.screens(mount).at(-1)).toBe("resumed");
   }
 });
@@ -331,18 +513,32 @@ test("after a restart the events cannot be replayed: the gap is posted and the s
   const worker = await start();
   const server = await socket(0);
   await server.serve([session("s"), session("t")], { latest: 3 });
-  await vi.waitFor(() => expect(worker.sessions()).toEqual([session("s"), session("t")]));
+  await vi.waitFor(() => {
+    expect(worker.sessions()).toEqual([session("s"), session("t")]);
+  });
   server.close();
   const next = await socket(1);
-  await next.serve([session("t", { status: "restored" })], { incarnation: "j", latest: 2, gap: true });
-  await vi.waitFor(() => expect(worker.posted).toContainEqual({ type: "gap", incarnation: "j" }));
+  await next.serve([session("t", { status: "restored" })], {
+    incarnation: "j",
+    latest: 2,
+    gap: true,
+  });
+  await vi.waitFor(() => {
+    expect(worker.posted).toContainEqual({ type: "gap", incarnation: "j" });
+  });
   expect(worker.sessions()).toEqual([session("t", { status: "restored" })]);
-  expect(next.bodies(FrameType.Request).at(0)?.body.params).toEqual({ after: 3, incarnation: "i" });
+  expect(next.bodies(FrameType.Request).at(0)?.body.params).toEqual({
+    after: 3,
+    incarnation: "i",
+  });
 
   next.close();
   const third = await socket(2);
   void third.serve([], { incarnation: "j", latest: 2 });
-  expect((await third.request("subscribe")).params).toEqual({ after: 2, incarnation: "j" });
+  expect((await third.request("subscribe")).params).toEqual({
+    after: 2,
+    incarnation: "j",
+  });
 });
 
 test("ack on focus: only when the page opted in, the terminal has the focus and its session wants the user with done or error", async () => {
@@ -355,32 +551,75 @@ test("ack on focus: only when the page opted in, the terminal has the focus and 
   await server.serve([done, t], { latest: 1 });
   bootstrap(server, await server.opened("s"), done);
   bootstrap(server, await server.opened("t"), t);
-  await vi.waitFor(() => expect(worker.links(2).at(-1)?.state).toBe("connected"));
-  const acks = () => server.bodies(FrameType.Request).filter((r) => r.body.method === "ack").map((r) => r.body.params);
+  await vi.waitFor(() => {
+    expect(worker.links(2).at(-1)?.state).toBe("connected");
+  });
+  const acks = () =>
+    server
+      .bodies(FrameType.Request)
+      .filter((r) => r.body.method === "ack")
+      .map((r) => r.body.params);
 
   worker.to(2, { type: "focus", focused: true });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
   expect(acks()).toEqual([]);
   worker.to(1, { type: "focus", focused: true });
-  await vi.waitFor(() => expect(acks()).toEqual([{ session: "s" }]));
-  server.push(FrameType.Event, 0, { seq: 2, event: "session_changed", session: done });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await vi.waitFor(() => {
+    expect(acks()).toEqual([{ session: "s" }]);
+  });
+  server.push(FrameType.Event, 0, {
+    seq: 2,
+    event: "session_changed",
+    session: done,
+  });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
   expect(acks()).toHaveLength(1);
   const first = await server.request("ack");
-  server.push(FrameType.Reply, 0, { id: first.id, result: { record_ids: [""] } });
+  server.push(FrameType.Reply, 0, {
+    id: first.id,
+    result: { record_ids: [""] },
+  });
 
-  const blocked = { ...session("s"), attention: { state: "blocked", record: "q" } };
-  server.push(FrameType.Event, 0, { seq: 3, event: "session_changed", session: blocked });
+  const blocked = {
+    ...session("s"),
+    attention: { state: "blocked", record: "q" },
+  };
+  server.push(FrameType.Event, 0, {
+    seq: 3,
+    event: "session_changed",
+    session: blocked,
+  });
   const error = { ...session("s"), attention: { state: "error", record: "e" } };
-  server.push(FrameType.Event, 0, { seq: 4, event: "session_changed", session: error });
-  await vi.waitFor(() => expect(acks()).toEqual([{ session: "s" }, { session: "s" }]));
+  server.push(FrameType.Event, 0, {
+    seq: 4,
+    event: "session_changed",
+    session: error,
+  });
+  await vi.waitFor(() => {
+    expect(acks()).toEqual([{ session: "s" }, { session: "s" }]);
+  });
 
   worker.to(1, { type: "focus", focused: false });
   const second = await server.request("ack", first.id);
-  server.push(FrameType.Reply, 0, { id: second.id, result: { record_ids: ["e"] } });
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  server.push(FrameType.Event, 0, { seq: 5, event: "session_changed", session: done });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  server.push(FrameType.Reply, 0, {
+    id: second.id,
+    result: { record_ids: ["e"] },
+  });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
+  server.push(FrameType.Event, 0, {
+    seq: 5,
+    event: "session_changed",
+    session: done,
+  });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
   expect(acks()).toHaveLength(2);
 });
 
@@ -390,14 +629,25 @@ test("a read-only terminal opens read-only and sends no input", async () => {
   const server = await socket(0);
   await server.serve([session("s")]);
   const channel = await server.opened("s");
-  expect(server.bodies(FrameType.Open).at(-1)!.body).toMatchObject({ session: "s", read_only: true });
+  expect(server.bodies(FrameType.Open).at(-1)!.body).toMatchObject({
+    session: "s",
+    read_only: true,
+  });
   bootstrap(server, channel, session("s"));
-  await vi.waitFor(() => expect(worker.scrollbar()).toBeDefined());
+  await vi.waitFor(() => {
+    expect(worker.scrollbar()).toBeDefined();
+  });
   worker.to(1, { type: "key", input: key("KeyA", { key: "a" }) });
   worker.to(1, { type: "paste", text: "pasted" });
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(server.sent.filter((f) => f.header.type === FrameType.Input)).toEqual([]);
-  expect(server.bodies(FrameType.Request).map((r) => r.body.method)).toEqual(["subscribe"]);
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
+  expect(server.sent.filter((f) => f.header.type === FrameType.Input)).toEqual(
+    []
+  );
+  expect(server.bodies(FrameType.Request).map((r) => r.body.method)).toEqual([
+    "subscribe",
+  ]);
 });
 
 test("detach leaves the terminal attached to none until it attaches again", async () => {
@@ -407,10 +657,22 @@ test("detach leaves the terminal attached to none until it attaches again", asyn
   await server.serve([session("s")]);
   const channel = await server.opened("s");
   bootstrap(server, channel, session("s"));
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
   worker.to(1, { type: "detach" });
-  expect(server.sent.some((f) => f.header.type === FrameType.Close && f.header.channel === channel)).toBe(true);
-  expect(worker.links().at(-1)).toEqual({ state: "connected", session: undefined });
+  expect(
+    server.sent.some(
+      (f) => f.header.type === FrameType.Close && f.header.channel === channel
+    )
+  ).toBe(true);
+  expect(worker.links().at(-1)).toEqual({
+    state: "connected",
+    session: undefined,
+  });
   worker.to(1, { type: "attach", session: "s" });
   expect(await server.opened("s")).not.toBe(channel);
 });
@@ -422,17 +684,26 @@ test("the link: connected to a session, its exit, then removed for good", async 
   await server.serve([session("s")]);
   const channel = await server.opened("s");
   bootstrap(server, channel, session("s"));
-  await vi.waitFor(() => expect(worker.links()).toContainEqual({ state: "connected", session: session("s") }));
-  server.push(FrameType.Exited, channel, { seq: 1, offset: 0, exit: { code: 3 } });
+  await vi.waitFor(() => {
+    expect(worker.links()).toContainEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
+  server.push(FrameType.Exited, channel, {
+    seq: 1,
+    offset: 0,
+    exit: { code: 3 },
+  });
   server.push(FrameType.Closed, channel, { reason: "removed" });
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
     expect(worker.links()).toEqual<Link[]>([
       { state: "connecting", attempt: 1 },
       { state: "connected", session: session("s") },
       { state: "ended", reason: "exited", exit: { code: 3 }, retry: false },
       { state: "ended", reason: "removed", retry: false },
-    ]),
-  );
+    ]);
+  });
 });
 
 test("the link: detached by another client, for good", async () => {
@@ -442,15 +713,33 @@ test("the link: detached by another client, for good", async () => {
   await server.serve([session("s")]);
   const channel = await server.opened("s");
   bootstrap(server, channel, session("s"));
-  await vi.waitFor(() => expect(worker.links()).toContainEqual({ state: "connected", session: session("s") }));
-  server.push(FrameType.Closed, channel, { reason: "detached", message: "taken over" });
-  await vi.waitFor(() =>
-    expect(worker.links().at(-1)).toEqual({ state: "ended", reason: "detached", message: "taken over", retry: false }),
-  );
+  await vi.waitFor(() => {
+    expect(worker.links()).toContainEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
+  server.push(FrameType.Closed, channel, {
+    reason: "detached",
+    message: "taken over",
+  });
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "ended",
+      reason: "detached",
+      message: "taken over",
+      retry: false,
+    });
+  });
   server.close();
   const next = await socket(1);
   await next.serve([session("s")]);
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: undefined }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: undefined,
+    });
+  });
   expect(next.bodies(FrameType.Open)).toEqual([]);
 });
 
@@ -461,18 +750,43 @@ test("a desync reopens after the backoff on a fresh channel and attaches again",
   await server.serve([session("s")]);
   const first = await server.opened("s");
   bootstrap(server, first, session("s"));
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
   server.pushRaw(encodeFrame(FrameType.Output, first, output(3, "x")));
-  expect(worker.links().at(-1)).toEqual({ state: "ended", reason: "error", message: "OUTPUT at 3, expected 0", retry: true });
-  expect(server.sent.some((f) => f.header.type === FrameType.Close && f.header.channel === first)).toBe(true);
+  expect(worker.links().at(-1)).toEqual({
+    state: "ended",
+    reason: "error",
+    message: "OUTPUT at 3, expected 0",
+    retry: true,
+  });
+  expect(
+    server.sent.some(
+      (f) => f.header.type === FrameType.Close && f.header.channel === first
+    )
+  ).toBe(true);
   expect(server.bodies(FrameType.Open)).toHaveLength(1);
 
-  await vi.waitFor(() => expect(server.bodies(FrameType.Open)).toHaveLength(2));
+  await vi.waitFor(() => {
+    expect(server.bodies(FrameType.Open)).toHaveLength(2);
+  });
   const reopened = server.bodies(FrameType.Open).at(-1)!;
   expect(reopened.channel).not.toBe(first);
-  expect(reopened.body).toEqual({ session: "s", viewport: { cols: 80, rows: 24 }, profile: {} });
+  expect(reopened.body).toEqual({
+    session: "s",
+    viewport: { cols: 80, rows: 24 },
+    profile: {},
+  });
   bootstrap(server, reopened.channel, session("s"), "again");
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
   expect(worker.screens().at(-1)).toBe("attached");
 });
 
@@ -481,13 +795,27 @@ test("a retryable OPEN error backs off, and a detach during the backoff sends no
   worker.mount(1, "s");
   const server = await socket(0);
   await server.serve([session("s")]);
-  server.push(FrameType.Error, await server.opened("s"), { code: "internal", message: "try later" });
-  expect(worker.links().at(-1)).toEqual({ state: "ended", reason: "error", code: "internal", message: "try later", retry: true });
+  server.push(FrameType.Error, await server.opened("s"), {
+    code: "internal",
+    message: "try later",
+  });
+  expect(worker.links().at(-1)).toEqual({
+    state: "ended",
+    reason: "error",
+    code: "internal",
+    message: "try later",
+    retry: true,
+  });
   expect(worker.screens().at(-1)).toBe("internal: try later");
 
   worker.to(1, { type: "detach" });
-  expect(worker.links().at(-1)).toEqual({ state: "connected", session: undefined });
-  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(worker.links().at(-1)).toEqual({
+    state: "connected",
+    session: undefined,
+  });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 600);
+  });
   expect(server.bodies(FrameType.Open)).toHaveLength(1);
 });
 
@@ -496,15 +824,27 @@ test("an unretryable OPEN error opens nothing more, even after a reconnect", asy
   worker.mount(1, "nosuchid");
   const server = await socket(0);
   await server.serve([]);
-  server.push(FrameType.Error, await server.opened("nosuchid"), { code: "no_such_session", message: "no session nosuchid" });
-  await new Promise((resolve) => setTimeout(resolve, 600));
+  server.push(FrameType.Error, await server.opened("nosuchid"), {
+    code: "no_such_session",
+    message: "no session nosuchid",
+  });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 600);
+  });
   expect(server.bodies(FrameType.Open)).toHaveLength(1);
 
   server.close();
   const next = await socket(1);
   await next.serve([]);
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: undefined }));
-  await new Promise((resolve) => setTimeout(resolve, 600));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: undefined,
+    });
+  });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 600);
+  });
   expect(next.bodies(FrameType.Open)).toEqual([]);
 });
 
@@ -514,14 +854,26 @@ test("a detach while the connection is down opens nothing when it comes back", a
   const server = await socket(0);
   await server.serve([session("s")]);
   bootstrap(server, await server.opened("s"), session("s"));
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
 
   server.close();
   worker.to(1, { type: "detach" });
   const next = await socket(1);
   await next.serve([session("s")]);
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: undefined }));
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: undefined,
+    });
+  });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
   expect(next.bodies(FrameType.Open)).toEqual([]);
 });
 
@@ -531,14 +883,22 @@ test("a paste while the connection reconnects goes to its session on the new con
   const server = await socket(0);
   await server.serve([session("s")]);
   bootstrap(server, await server.opened("s"), session("s"));
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
 
   server.close();
   const next = await socket(1);
   await next.welcome();
   await next.request("subscribe");
   worker.to(1, { type: "paste", text: "pasted" });
-  expect((await next.request("send")).params).toEqual({ session: "s", data: btoa("pasted") });
+  expect((await next.request("send")).params).toEqual({
+    session: "s",
+    data: btoa("pasted"),
+  });
 });
 
 test("a key while the connection is down clears the selection and goes back to the live screen, and sends nothing", async () => {
@@ -546,11 +906,29 @@ test("a key while the connection is down clears the selection and goes back to t
   worker.mount(1, "s");
   const server = await socket(0);
   await server.serve([session("s")]);
-  bootstrap(server, await server.opened("s"), session("s"), "l1\r\nl2\r\nl3\r\nl4\r\nl5\r\nl6");
-  await vi.waitFor(() => expect(worker.scrollbar()).toEqual({ total: 6, offset: 3, len: 3 }));
-  worker.to(1, { type: "select", action: "press", at: { x: 0, y: 0 }, time: 0 });
+  bootstrap(
+    server,
+    await server.opened("s"),
+    session("s"),
+    "l1\r\nl2\r\nl3\r\nl4\r\nl5\r\nl6"
+  );
+  await vi.waitFor(() => {
+    expect(worker.scrollbar()).toEqual({ total: 6, offset: 3, len: 3 });
+  });
+  worker.to(1, {
+    type: "select",
+    action: "press",
+    at: { x: 0, y: 0 },
+    time: 0,
+  });
   worker.to(1, { type: "select", action: "drag", at: { x: 2, y: 0 }, time: 1 });
-  worker.to(1, { type: "select", action: "release", at: { x: 2, y: 0 }, time: 2, copy: 1 });
+  worker.to(1, {
+    type: "select",
+    action: "release",
+    at: { x: 2, y: 0 },
+    time: 2,
+    copy: 1,
+  });
   worker.to(1, { type: "wheel", rows: -1 });
   expect(worker.selections().map((s) => s.text)).toEqual(["l4"]);
   expect(worker.scrollbar()).toEqual({ total: 6, offset: 2, len: 3 });
@@ -562,8 +940,14 @@ test("a key while the connection is down clears the selection and goes back to t
   const next = await socket(1);
   await next.serve([session("s")]);
   await next.opened("s");
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect([...server.sent, ...next.sent].filter((f) => f.header.type === FrameType.Input)).toEqual([]);
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
+  expect(
+    [...server.sent, ...next.sent].filter(
+      (f) => f.header.type === FrameType.Input
+    )
+  ).toEqual([]);
 });
 
 test("a colour change while the connection is down repaints the screen at once and reaches the session in the reopen", async () => {
@@ -572,18 +956,33 @@ test("a colour change while the connection is down repaints the screen at once a
   const server = await socket(0);
   await server.serve([session("s")]);
   bootstrap(server, await server.opened("s"), session("s"));
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
 
   server.close();
   const before = worker.posted.length;
   const profile = { bg: "#102030" };
-  worker.to(1, { type: "viewport", size: { cols: 80, rows: 24 }, profile, active: true });
+  worker.to(1, {
+    type: "viewport",
+    size: { cols: 80, rows: 24 },
+    profile,
+    active: true,
+  });
   expect(worker.posted.slice(before).map((m) => m.type)).toEqual(["frame"]);
   const next = await socket(1);
   await next.serve([session("s")]);
   const channel = await next.opened("s");
-  expect(next.bodies(FrameType.Open).find((o) => o.channel === channel)?.body.profile).toEqual(profile);
-  expect([...server.bodies(FrameType.Viewport), ...next.bodies(FrameType.Viewport)]).toEqual([]);
+  expect(
+    next.bodies(FrameType.Open).find((o) => o.channel === channel)?.body.profile
+  ).toEqual(profile);
+  expect([
+    ...server.bodies(FrameType.Viewport),
+    ...next.bodies(FrameType.Viewport),
+  ]).toEqual([]);
 });
 
 test("a reopen takes the size back in its OPEN, so the page's next input after the resume sends no VIEWPORT", async () => {
@@ -593,50 +992,126 @@ test("a reopen takes the size back in its OPEN, so the page's next input after t
   await server.serve([session("s")]);
   const first = await server.opened("s");
   bootstrap(server, first, session("s"));
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
-  server.push(FrameType.Resized, first, { seq: 1, offset: 0, cols: 20, rows: 5 });
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
+  server.push(FrameType.Resized, first, {
+    seq: 1,
+    offset: 0,
+    cols: 20,
+    rows: 5,
+  });
 
   server.close();
   const next = await socket(1);
   await next.serve([session("s")]);
   const channel = await next.opened("s");
-  const open = next.bodies(FrameType.Open).find((o) => o.channel === channel)!.body;
+  const open = next
+    .bodies(FrameType.Open)
+    .find((o) => o.channel === channel)!.body;
   expect(open.viewport).toEqual({ cols: 80, rows: 24 });
   const resume = open.resume as Record<string, number>;
-  next.push(FrameType.Attached, channel, { ...resume, cols: 20, rows: 5, session: session("s") });
-  await vi.waitFor(() => expect(worker.screens().at(-1)).toBe("resumed"));
+  next.push(FrameType.Attached, channel, {
+    ...resume,
+    cols: 20,
+    rows: 5,
+    session: session("s"),
+  });
+  await vi.waitFor(() => {
+    expect(worker.screens().at(-1)).toBe("resumed");
+  });
   worker.to(1, { type: "key", input: key("KeyB", { key: "b" }) });
-  await vi.waitFor(() => expect(next.sent.filter((f) => f.header.type === FrameType.Input && f.header.channel === channel)).toHaveLength(1));
-  expect(next.bodies(FrameType.Viewport).filter((v) => v.channel === channel)).toEqual([]);
+  await vi.waitFor(() => {
+    expect(
+      next.sent.filter(
+        (f) => f.header.type === FrameType.Input && f.header.channel === channel
+      )
+    ).toHaveLength(1);
+  });
+  expect(
+    next.bodies(FrameType.Viewport).filter((v) => v.channel === channel)
+  ).toEqual([]);
 });
 
 test.each([
-  ["CLOSED removed", (server: FakeSocket, channel: number) => server.push(FrameType.Closed, channel, { reason: "removed" }), "closed: removed"],
-  ["a desync", (server: FakeSocket, channel: number) => server.pushRaw(encodeFrame(FrameType.Output, channel, output(3, "x"))), "ClientError: OUTPUT at 3, expected 0"],
-  ["an ending ERROR", (server: FakeSocket, channel: number) => server.push(FrameType.Error, channel, { code: "internal", message: "later" }), "internal: later"],
-])("%s while text is selected posts its status, clears the selection, then posts the ended link", async (_, end, status) => {
-  const worker = await start();
-  worker.mount(1, "s");
-  const server = await socket(0);
-  await server.serve([session("s")]);
-  const channel = await server.opened("s");
-  bootstrap(server, channel, session("s"), "one two");
-  await vi.waitFor(() => expect(worker.scrollbar()).toBeDefined());
-  worker.to(1, { type: "select", action: "press", at: { x: 0, y: 0 }, time: 0 });
-  worker.to(1, { type: "select", action: "drag", at: { x: 3, y: 0 }, time: 1 });
-  worker.to(1, { type: "select", action: "release", at: { x: 3, y: 0 }, time: 2, copy: 1 });
-  expect(worker.selections().at(-1)?.text).toBe("one");
+  [
+    "CLOSED removed",
+    (server: FakeSocket, channel: number) => {
+      server.push(FrameType.Closed, channel, { reason: "removed" });
+    },
+    "closed: removed",
+  ],
+  [
+    "a desync",
+    (server: FakeSocket, channel: number) => {
+      server.pushRaw(encodeFrame(FrameType.Output, channel, output(3, "x")));
+    },
+    "ClientError: OUTPUT at 3, expected 0",
+  ],
+  [
+    "an ending ERROR",
+    (server: FakeSocket, channel: number) => {
+      server.push(FrameType.Error, channel, {
+        code: "internal",
+        message: "later",
+      });
+    },
+    "internal: later",
+  ],
+])(
+  "%s while text is selected posts its status, clears the selection, then posts the ended link",
+  async (_, end, status) => {
+    const worker = await start();
+    worker.mount(1, "s");
+    const server = await socket(0);
+    await server.serve([session("s")]);
+    const channel = await server.opened("s");
+    bootstrap(server, channel, session("s"), "one two");
+    await vi.waitFor(() => {
+      expect(worker.scrollbar()).toBeDefined();
+    });
+    worker.to(1, {
+      type: "select",
+      action: "press",
+      at: { x: 0, y: 0 },
+      time: 0,
+    });
+    worker.to(1, {
+      type: "select",
+      action: "drag",
+      at: { x: 3, y: 0 },
+      time: 1,
+    });
+    worker.to(1, {
+      type: "select",
+      action: "release",
+      at: { x: 3, y: 0 },
+      time: 2,
+      copy: 1,
+    });
+    expect(worker.selections().at(-1)?.text).toBe("one");
 
-  const before = worker.posted.length;
-  end(server, channel);
-  const link = worker.links().at(-1);
-  expect(link?.state).toBe("ended");
-  expect(worker.posted.slice(before).filter((m) => m.type === "status" || m.type === "link" || m.type === "selection")).toEqual<ToPage[]>([
-    { type: "status", mount: 1, text: status },
-    { type: "selection", mount: 1, text: undefined },
-    { type: "link", mount: 1, link: link! },
-  ]);
-});
+    const before = worker.posted.length;
+    end(server, channel);
+    const link = worker.links().at(-1);
+    expect(link?.state).toBe("ended");
+    expect(
+      worker.posted
+        .slice(before)
+        .filter(
+          (m) =>
+            m.type === "status" || m.type === "link" || m.type === "selection"
+        )
+    ).toEqual<ToPage[]>([
+      { type: "status", mount: 1, text: status },
+      { type: "selection", mount: 1, text: undefined },
+      { type: "link", mount: 1, link: link! },
+    ]);
+  }
+);
 
 test("only a page in use reports its size: OPEN and VIEWPORT carry none until it is active", async () => {
   const worker = await start();
@@ -646,13 +1121,30 @@ test("only a page in use reports its size: OPEN and VIEWPORT carry none until it
   const channel = await server.opened("s");
   expect(server.bodies(FrameType.Open).at(-1)!.body).toEqual({ session: "s" });
   bootstrap(server, channel, session("s"));
-  await vi.waitFor(() => expect(worker.links()).toContainEqual({ state: "connected", session: session("s") }));
+  await vi.waitFor(() => {
+    expect(worker.links()).toContainEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
 
   const size = { cols: 100, rows: 30 };
-  worker.to(1, { type: "viewport", size, profile: { scheme: "dark" }, active: false });
+  worker.to(1, {
+    type: "viewport",
+    size,
+    profile: { scheme: "dark" },
+    active: false,
+  });
   expect(server.bodies(FrameType.Viewport)).toEqual([]);
-  worker.to(1, { type: "viewport", size, profile: { scheme: "dark" }, active: true });
-  expect(server.bodies(FrameType.Viewport)).toEqual([{ channel, body: { ...size, profile: { scheme: "dark" } } }]);
+  worker.to(1, {
+    type: "viewport",
+    size,
+    profile: { scheme: "dark" },
+    active: true,
+  });
+  expect(server.bodies(FrameType.Viewport)).toEqual([
+    { channel, body: { ...size, profile: { scheme: "dark" } } },
+  ]);
 });
 
 test("a program's title and working directory reach the page as they change", async () => {
@@ -662,7 +1154,12 @@ test("a program's title and working directory reach the page as they change", as
   const changed = { ...session("s"), title: "vim notes.md", pwd: "/tmp/work" };
   const event = { seq: 1, event: "session_changed", session: changed };
   server.push(FrameType.Event, 0, event);
-  await vi.waitFor(() => expect(worker.posted.slice(-2)).toEqual([{ type: "sessions", sessions: [changed] }, { type: "event", event }]));
+  await vi.waitFor(() => {
+    expect(worker.posted.slice(-2)).toEqual([
+      { type: "sessions", sessions: [changed] },
+      { type: "event", event },
+    ]);
+  });
 });
 
 test("every event reaches the page, whichever session it is of", async () => {
@@ -674,8 +1171,12 @@ test("every event reaches the page, whichever session it is of", async () => {
     { seq: 2, event: "bell", id: "t" },
     { seq: 3, event: "bell", id: "s" },
   ];
-  for (const bell of bells) server.push(FrameType.Event, 0, bell);
-  await vi.waitFor(() => expect(worker.events()).toEqual(bells));
+  for (const bell of bells) {
+    server.push(FrameType.Event, 0, bell);
+  }
+  await vi.waitFor(() => {
+    expect(worker.events()).toEqual(bells);
+  });
 });
 
 test("the link: an exited or refused session ends it, a server stopping is retried", async () => {
@@ -683,45 +1184,62 @@ test("the link: an exited or refused session ends it, a server stopping is retri
   worker.mount(1, "old");
   const server = await socket(0);
   await server.serve([session("old", { status: "exited" })]);
-  const exited = { ...session("old", { status: "exited" }), exit: { signal: "HUP" } };
+  const exited = {
+    ...session("old", { status: "exited" }),
+    exit: { signal: "HUP" },
+  };
   bootstrap(server, await server.opened("old"), exited);
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
     expect(worker.links().slice(1)).toEqual<Link[]>([
       { state: "connected", session: exited },
-      { state: "ended", reason: "exited", exit: { signal: "HUP" }, retry: false },
-    ]),
-  );
+      {
+        state: "ended",
+        reason: "exited",
+        exit: { signal: "HUP" },
+        retry: false,
+      },
+    ]);
+  });
 
   worker.to(1, { type: "attach", session: "gone" });
-  server.push(FrameType.Error, await server.opened("gone"), { code: "no_such_session", message: "no session gone" });
-  await vi.waitFor(() =>
+  server.push(FrameType.Error, await server.opened("gone"), {
+    code: "no_such_session",
+    message: "no session gone",
+  });
+  await vi.waitFor(() => {
     expect(worker.links().at(-1)).toEqual({
       state: "ended",
       reason: "no_such_session",
       code: "no_such_session",
       message: "no session gone",
       retry: false,
-    }),
-  );
+    });
+  });
 
   worker.to(1, { type: "attach", session: "s" });
   const channel = await server.opened("s");
   bootstrap(server, channel, session("s"));
   server.push(FrameType.Closed, channel, { reason: "stopping" });
   server.close();
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
     expect(worker.links().slice(-3)).toEqual<Link[]>([
       { state: "ended", reason: "stopping", retry: true },
       { state: "ended", reason: "closed", retry: true },
       { state: "connecting", attempt: 1 },
-    ]),
-  );
+    ]);
+  });
   const next = await socket(1);
-  await next.serve([session("s", { status: "restored" })], { incarnation: "j", gap: true });
+  await next.serve([session("s", { status: "restored" })], {
+    incarnation: "j",
+    gap: true,
+  });
   bootstrap(next, await next.opened("s"), session("s", { status: "restored" }));
-  await vi.waitFor(() =>
-    expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s", { status: "restored" }) }),
-  );
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s", { status: "restored" }),
+    });
+  });
 });
 
 test("the link: an answered connection's error ends it, and nothing reconnects until a terminal attaches", async () => {
@@ -730,30 +1248,40 @@ test("the link: an answered connection's error ends it, and nothing reconnects u
   const server = await socket(0);
   await server.serve([session("s")]);
   bootstrap(server, await server.opened("s"), session("s"));
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
-  server.push(FrameType.Error, 0, { code: "protocol_error", message: "bad frame" });
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
+  server.push(FrameType.Error, 0, {
+    code: "protocol_error",
+    message: "bad frame",
+  });
+  await vi.waitFor(() => {
     expect(worker.links().at(-1)).toEqual({
       state: "ended",
       reason: "error",
       code: "protocol_error",
       message: "bad frame",
       retry: false,
-    }),
-  );
-  await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+  });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 400);
+  });
   expect(FakeSocket.all).toHaveLength(1);
   expect(worker.links().at(-1)?.state).toBe("ended");
   worker.to(1, { type: "attach", session: "s" });
   const next = await socket(1);
   await next.serve([session("s")]);
   bootstrap(next, await next.opened("s"), session("s"));
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
     expect(worker.links().slice(-2)).toEqual<Link[]>([
       { state: "connecting", attempt: 1 },
       { state: "connected", session: session("s") },
-    ]),
-  );
+    ]);
+  });
 });
 
 test("the link: a refused subscription closes the connection for good", async () => {
@@ -762,17 +1290,23 @@ test("the link: a refused subscription closes the connection for good", async ()
   const server = await socket(0);
   await server.welcome();
   const subscribe = await server.request("subscribe");
-  server.push(FrameType.Error, 0, { id: subscribe.id, code: "internal", message: "no" });
-  await vi.waitFor(() =>
+  server.push(FrameType.Error, 0, {
+    id: subscribe.id,
+    code: "internal",
+    message: "no",
+  });
+  await vi.waitFor(() => {
     expect(worker.links().at(-1)).toEqual({
       state: "ended",
       reason: "error",
       code: "internal",
       message: "no",
       retry: false,
-    }),
-  );
-  await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+  });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 400);
+  });
   expect(FakeSocket.all).toHaveLength(1);
   expect(worker.links().at(-1)?.state).toBe("ended");
 });
@@ -784,10 +1318,19 @@ test("the link: a connection lost while subscribing is retried, not refused", as
   await server.welcome();
   await server.request("subscribe");
   server.close();
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connecting", attempt: 1 }));
-  expect(worker.links()).not.toContainEqual(expect.objectContaining({ retry: false }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({ state: "connecting", attempt: 1 });
+  });
+  expect(worker.links()).not.toContainEqual(
+    expect.objectContaining({ retry: false })
+  );
   await (await socket(1)).serve();
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: undefined }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: undefined,
+    });
+  });
 });
 
 test("the link: a resume onto a session that exited meanwhile ends once, at its EXITED", async () => {
@@ -796,63 +1339,122 @@ test("the link: a resume onto a session that exited meanwhile ends once, at its 
   const server = await socket(0);
   await server.serve([session("s")]);
   bootstrap(server, await server.opened("s"), session("s"));
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
   server.close();
   const next = await socket(1);
   const exited = { ...session("s", { status: "exited" }), exit: { code: 0 } };
   await next.serve([exited]);
   const channel = await next.opened("s");
-  expect(next.bodies(FrameType.Open).at(-1)?.body.resume).toEqual({ incarnation: "i", offset: 0, marker: 0 });
-  next.push(FrameType.Attached, channel, { offset: 0, marker: 0, cols: 10, rows: 3, session: exited });
-  next.push(FrameType.Exited, channel, { seq: 1, offset: 0, exit: { code: 0 } });
-  await vi.waitFor(() =>
+  expect(next.bodies(FrameType.Open).at(-1)?.body.resume).toEqual({
+    incarnation: "i",
+    offset: 0,
+    marker: 0,
+  });
+  next.push(FrameType.Attached, channel, {
+    offset: 0,
+    marker: 0,
+    cols: 10,
+    rows: 3,
+    session: exited,
+  });
+  next.push(FrameType.Exited, channel, {
+    seq: 1,
+    offset: 0,
+    exit: { code: 0 },
+  });
+  await vi.waitFor(() => {
     expect(worker.links().slice(-2)).toEqual<Link[]>([
       { state: "connected", session: exited },
       { state: "ended", reason: "exited", exit: { code: 0 }, retry: false },
-    ]),
-  );
-  expect(worker.links().filter((l) => l.state === "ended" && l.reason === "exited")).toHaveLength(1);
+    ]);
+  });
+  expect(
+    worker.links().filter((l) => l.state === "ended" && l.reason === "exited")
+  ).toHaveLength(1);
 });
 
 test("the link: a server refusing the handshake ends it; a lost one is tried again", async () => {
   const refused = await start();
   refused.mount(1);
   const server = await socket(0);
-  await vi.waitFor(() => expect(server.bodies(FrameType.Hello)).toHaveLength(1));
-  server.push(FrameType.Error, 0, { code: "version_mismatch", message: "version 2 only" });
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
+    expect(server.bodies(FrameType.Hello)).toHaveLength(1);
+  });
+  server.push(FrameType.Error, 0, {
+    code: "version_mismatch",
+    message: "version 2 only",
+  });
+  await vi.waitFor(() => {
     expect(refused.links()).toEqual<Link[]>([
       { state: "connecting", attempt: 1 },
-      { state: "ended", reason: "error", code: "version_mismatch", message: "version 2 only", retry: false },
-    ]),
-  );
+      {
+        state: "ended",
+        reason: "error",
+        code: "version_mismatch",
+        message: "version 2 only",
+        retry: false,
+      },
+    ]);
+  });
 
   const lost = await start();
   lost.mount(1);
   const first = await socket(1);
-  await vi.waitFor(() => expect(first.bodies(FrameType.Hello)).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(first.bodies(FrameType.Hello)).toHaveLength(1);
+  });
   first.close();
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
     expect(lost.links()).toEqual<Link[]>([
       { state: "connecting", attempt: 1 },
       { state: "connecting", attempt: 2 },
-    ]),
-  );
+    ]);
+  });
   await (await socket(2)).serve();
-  await vi.waitFor(() => expect(lost.links().at(-1)).toEqual({ state: "connected", session: undefined }));
+  await vi.waitFor(() => {
+    expect(lost.links().at(-1)).toEqual({
+      state: "connected",
+      session: undefined,
+    });
+  });
 });
 
 test("the HELLO names the client the page gave", async () => {
-  run().send({ type: "init", wasm: "w", url: "wss://127.0.0.1:7438/", client: { name: "clankerspace", version: "9" } });
+  run().send({
+    type: "init",
+    wasm: "w",
+    url: "wss://127.0.0.1:7438/",
+    client: { name: "clankerspace", version: "9" },
+  });
   const server = await socket(0);
-  await vi.waitFor(() => expect(server.bodies(FrameType.Hello).at(0)?.body.client).toEqual({ name: "clankerspace", version: "9" }));
+  await vi.waitFor(() => {
+    expect(server.bodies(FrameType.Hello).at(0)?.body.client).toEqual({
+      name: "clankerspace",
+      version: "9",
+    });
+  });
 });
 
 test("an engine that does not load fails the client", async () => {
-  vi.stubGlobal("fetch", async () => ({ arrayBuffer: async () => new ArrayBuffer(8) }));
+  vi.stubGlobal("fetch", async () => ({
+    ok: true,
+    arrayBuffer: async () => new ArrayBuffer(8),
+  }));
   const { posted, send } = run();
-  send({ type: "init", wasm: "w", url: "wss://127.0.0.1:7438/", client: undefined });
-  await vi.waitFor(() => expect(posted.at(0)?.type).toBe("failed"));
+  send({
+    type: "init",
+    wasm: "w",
+    url: "wss://127.0.0.1:7438/",
+    client: undefined,
+  });
+  await vi.waitFor(() => {
+    expect(posted.at(0)?.type).toBe("failed");
+  });
   expect(FakeSocket.all).toEqual([]);
 });
 
@@ -863,19 +1465,30 @@ test("the wheel and Shift+PageUp scroll the history; input goes back to the live
   await server.serve([session("s")]);
   const channel = await server.opened("s");
   bootstrap(server, channel, session("s"), "l1\r\nl2\r\nl3\r\nl4\r\nl5\r\nl6");
-  await vi.waitFor(() => expect(worker.scrollbar()).toEqual({ total: 6, offset: 3, len: 3 }));
-  const inputs = () => server.sent.filter((f) => f.header.type === FrameType.Input).map((f) => new TextDecoder().decode(f.payload));
+  await vi.waitFor(() => {
+    expect(worker.scrollbar()).toEqual({ total: 6, offset: 3, len: 3 });
+  });
+  const inputs = () =>
+    server.sent
+      .filter((f) => f.header.type === FrameType.Input)
+      .map((f) => new TextDecoder().decode(f.payload));
 
   worker.to(1, { type: "wheel", rows: -1 });
   expect(worker.scrollbar()).toEqual({ total: 6, offset: 2, len: 3 });
   worker.to(1, { type: "key", input: key("PageUp", { shift: true }) });
-  worker.to(1, { type: "key", input: key("PageUp", { shift: true, action: "release" }) });
+  worker.to(1, {
+    type: "key",
+    input: key("PageUp", { shift: true, action: "release" }),
+  });
   expect(worker.scrollbar()).toEqual({ total: 6, offset: 0, len: 3 });
   worker.to(1, { type: "key", input: key("End", { shift: true }) });
   expect(worker.scrollbar()).toEqual({ total: 6, offset: 3, len: 3 });
   worker.to(1, { type: "key", input: key("Home", { shift: true }) });
   expect(worker.scrollbar()).toEqual({ total: 6, offset: 0, len: 3 });
-  worker.to(1, { type: "key", input: key("ShiftLeft", { key: "Shift", shift: true }) });
+  worker.to(1, {
+    type: "key",
+    input: key("ShiftLeft", { key: "Shift", shift: true }),
+  });
   expect(worker.scrollbar()).toEqual({ total: 6, offset: 0, len: 3 });
 
   worker.to(1, { type: "view", rows: 2 });
@@ -886,7 +1499,9 @@ test("the wheel and Shift+PageUp scroll the history; input goes back to the live
   expect(worker.scrollbar()).toEqual({ total: 6, offset: 0, len: 3 });
 
   server.pushRaw(encodeFrame(FrameType.Output, channel, output(0, "\r\nl7")));
-  await vi.waitFor(() => expect(worker.scrollbar()).toEqual({ total: 7, offset: 0, len: 3 }));
+  await vi.waitFor(() => {
+    expect(worker.scrollbar()).toEqual({ total: 7, offset: 0, len: 3 });
+  });
   expect(inputs()).toEqual([]);
 
   worker.to(1, { type: "key", input: key("KeyA", { key: "a" }) });
@@ -894,7 +1509,9 @@ test("the wheel and Shift+PageUp scroll the history; input goes back to the live
   worker.to(1, { type: "wheel", rows: -1 });
   worker.to(1, { type: "text", text: "日本" });
   expect(worker.scrollbar()).toEqual({ total: 7, offset: 4, len: 3 });
-  await vi.waitFor(() => expect(inputs()).toEqual(["a", "日本"]));
+  await vi.waitFor(() => {
+    expect(inputs()).toEqual(["a", "日本"]);
+  });
 });
 
 test("on the alternate screen the wheel is arrow keys and Shift+PageUp is a key", async () => {
@@ -903,19 +1520,30 @@ test("on the alternate screen the wheel is arrow keys and Shift+PageUp is a key"
   const server = await socket(0);
   await server.serve([session("s")]);
   const channel = await server.opened("s");
-  bootstrap(server, channel, session("s"), "l1\r\nl2\r\nl3\r\nl4\x1b[?1049h");
-  await vi.waitFor(() => expect(worker.scrollbar()).toEqual({ total: 3, offset: 0, len: 3 }));
-  const inputs = () => server.sent.filter((f) => f.header.type === FrameType.Input).map((f) => new TextDecoder().decode(f.payload));
+  bootstrap(server, channel, session("s"), "l1\r\nl2\r\nl3\r\nl4\x1B[?1049h");
+  await vi.waitFor(() => {
+    expect(worker.scrollbar()).toEqual({ total: 3, offset: 0, len: 3 });
+  });
+  const inputs = () =>
+    server.sent
+      .filter((f) => f.header.type === FrameType.Input)
+      .map((f) => new TextDecoder().decode(f.payload));
 
   worker.to(1, { type: "wheel", rows: -2 });
   worker.to(1, { type: "wheel", rows: 1 });
   worker.to(1, { type: "key", input: key("PageUp", { shift: true }) });
-  await vi.waitFor(() => expect(inputs()).toEqual(["\x1b[A\x1b[A", "\x1b[B", "\x1b[5;2~"]));
+  await vi.waitFor(() => {
+    expect(inputs()).toEqual(["\x1B[A\x1B[A", "\x1B[B", "\x1B[5;2~"]);
+  });
   expect(worker.scrollbar()).toEqual({ total: 3, offset: 0, len: 3 });
 
-  server.pushRaw(encodeFrame(FrameType.Output, channel, output(0, "\x1b[?1007l")));
+  server.pushRaw(
+    encodeFrame(FrameType.Output, channel, output(0, "\x1B[?1007l"))
+  );
   worker.to(1, { type: "wheel", rows: -2 });
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 50);
+  });
   expect(inputs()).toHaveLength(3);
 });
 
@@ -926,56 +1554,221 @@ test("a drag selects and copies on release; a click, input or a new screen clear
   await server.serve([session("s")]);
   const channel = await server.opened("s");
   bootstrap(server, channel, session("s"), "one two\r\nthree four five");
-  await vi.waitFor(() => expect(worker.scrollbar()).toBeDefined());
-  const selections = () => worker.selections().filter((m) => m.text !== undefined || m.copy === undefined);
+  await vi.waitFor(() => {
+    expect(worker.scrollbar()).toBeDefined();
+  });
+  const selections = () =>
+    worker
+      .selections()
+      .filter((m) => m.text !== undefined || m.copy === undefined);
   const answer = () => worker.selections().at(-1);
   const selectedRows = () =>
-    worker.posted.flatMap((m) => (m.type === "frame" ? [m.frame.lines.map((l) => l.selection)] : [])).at(-1);
+    worker.posted
+      .flatMap((m) =>
+        m.type === "frame" ? [m.frame.lines.map((l) => l.selection)] : []
+      )
+      .at(-1);
 
-  worker.to(1, { type: "select", action: "press", at: { x: 4.2, y: 0.5 }, time: 1000 });
-  worker.to(1, { type: "select", action: "drag", at: { x: 2.6, y: 1.5 }, time: 0 });
+  worker.to(1, {
+    type: "select",
+    action: "press",
+    at: { x: 4.2, y: 0.5 },
+    time: 1000,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "drag",
+    at: { x: 2.6, y: 1.5 },
+    time: 0,
+  });
   expect(selectedRows()).toEqual([[4, 9], [0, 2], undefined]);
   expect(selections()).toEqual([]);
-  worker.to(1, { type: "select", action: "release", at: { x: 2.6, y: 1.5 }, time: 1100, copy: 1 });
-  expect(selections()).toEqual([{ type: "selection", mount: 1, text: "two\nthr", copy: 1 }]);
+  worker.to(1, {
+    type: "select",
+    action: "release",
+    at: { x: 2.6, y: 1.5 },
+    time: 1100,
+    copy: 1,
+  });
+  expect(selections()).toEqual([
+    { type: "selection", mount: 1, text: "two\nthr", copy: 1 },
+  ]);
 
   worker.to(1, { type: "key", input: key("KeyA", { key: "a" }) });
-  expect(selections().at(-1)).toEqual({ type: "selection", mount: 1, text: undefined });
+  expect(selections().at(-1)).toEqual({
+    type: "selection",
+    mount: 1,
+    text: undefined,
+  });
   expect(selectedRows()).toEqual([undefined, undefined, undefined]);
 
-  worker.to(1, { type: "select", action: "press", at: { x: 1, y: 1.5 }, time: 5000 });
-  worker.to(1, { type: "select", action: "release", at: { x: 1, y: 1.5 }, time: 5050, copy: 2 });
-  worker.to(1, { type: "select", action: "press", at: { x: 1, y: 1.5 }, time: 5100 });
-  worker.to(1, { type: "select", action: "release", at: { x: 1, y: 1.5 }, time: 5150, copy: 3 });
-  expect(selections().at(-1)).toEqual({ type: "selection", mount: 1, text: "three", copy: 3 });
-  worker.to(1, { type: "select", action: "press", at: { x: 1, y: 0.5 }, time: 9000 });
-  expect(selections().at(-1)).toEqual({ type: "selection", mount: 1, text: undefined });
-  worker.to(1, { type: "select", action: "release", at: { x: 1, y: 0.5 }, time: 9050, copy: 4 });
+  worker.to(1, {
+    type: "select",
+    action: "press",
+    at: { x: 1, y: 1.5 },
+    time: 5000,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "release",
+    at: { x: 1, y: 1.5 },
+    time: 5050,
+    copy: 2,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "press",
+    at: { x: 1, y: 1.5 },
+    time: 5100,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "release",
+    at: { x: 1, y: 1.5 },
+    time: 5150,
+    copy: 3,
+  });
+  expect(selections().at(-1)).toEqual({
+    type: "selection",
+    mount: 1,
+    text: "three",
+    copy: 3,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "press",
+    at: { x: 1, y: 0.5 },
+    time: 9000,
+  });
+  expect(selections().at(-1)).toEqual({
+    type: "selection",
+    mount: 1,
+    text: undefined,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "release",
+    at: { x: 1, y: 0.5 },
+    time: 9050,
+    copy: 4,
+  });
   expect(selections()).toHaveLength(4);
-  expect(answer()).toEqual({ type: "selection", mount: 1, text: undefined, copy: 4 });
+  expect(answer()).toEqual({
+    type: "selection",
+    mount: 1,
+    text: undefined,
+    copy: 4,
+  });
 
-  worker.to(1, { type: "select", action: "press", at: { x: 0, y: 0.5 }, time: 20000 });
-  worker.to(1, { type: "select", action: "drag", at: { x: 5, y: 0.5 }, time: 0 });
-  worker.to(1, { type: "select", action: "release", at: { x: 5, y: 0.5 }, time: 20100, copy: 5 });
-  expect(selections().at(-1)).toEqual({ type: "selection", mount: 1, text: "one t", copy: 5 });
+  worker.to(1, {
+    type: "select",
+    action: "press",
+    at: { x: 0, y: 0.5 },
+    time: 20_000,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "drag",
+    at: { x: 5, y: 0.5 },
+    time: 0,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "release",
+    at: { x: 5, y: 0.5 },
+    time: 20_100,
+    copy: 5,
+  });
+  expect(selections().at(-1)).toEqual({
+    type: "selection",
+    mount: 1,
+    text: "one t",
+    copy: 5,
+  });
   server.push(FrameType.Gap, channel, { from: 0, to: 10 });
-  expect(selections().at(-1)).toEqual({ type: "selection", mount: 1, text: undefined });
+  expect(selections().at(-1)).toEqual({
+    type: "selection",
+    mount: 1,
+    text: undefined,
+  });
 
-  worker.to(1, { type: "select", action: "press", at: { x: 0, y: 0.5 }, time: 30000 });
+  worker.to(1, {
+    type: "select",
+    action: "press",
+    at: { x: 0, y: 0.5 },
+    time: 30_000,
+  });
   bootstrap(server, channel, session("s"), "new screen");
-  await vi.waitFor(() => expect(worker.links().filter((l) => l.state === "connected")).toHaveLength(2));
-  worker.to(1, { type: "select", action: "drag", at: { x: 5, y: 0.5 }, time: 0 });
-  worker.to(1, { type: "select", action: "release", at: { x: 5, y: 0.5 }, time: 30100, copy: 6 });
-  expect(answer()).toEqual({ type: "selection", mount: 1, text: undefined, copy: 6 });
-  worker.to(1, { type: "select", action: "press", at: { x: 0, y: 0.5 }, time: 40000 });
-  worker.to(1, { type: "select", action: "drag", at: { x: 5, y: 0.5 }, time: 0 });
-  worker.to(1, { type: "select", action: "release", at: { x: 5, y: 0.5 }, time: 40100, copy: 7 });
-  expect(answer()).toEqual({ type: "selection", mount: 1, text: "new s", copy: 7 });
+  await vi.waitFor(() => {
+    expect(worker.links().filter((l) => l.state === "connected")).toHaveLength(
+      2
+    );
+  });
+  worker.to(1, {
+    type: "select",
+    action: "drag",
+    at: { x: 5, y: 0.5 },
+    time: 0,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "release",
+    at: { x: 5, y: 0.5 },
+    time: 30_100,
+    copy: 6,
+  });
+  expect(answer()).toEqual({
+    type: "selection",
+    mount: 1,
+    text: undefined,
+    copy: 6,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "press",
+    at: { x: 0, y: 0.5 },
+    time: 40_000,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "drag",
+    at: { x: 5, y: 0.5 },
+    time: 0,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "release",
+    at: { x: 5, y: 0.5 },
+    time: 40_100,
+    copy: 7,
+  });
+  expect(answer()).toEqual({
+    type: "selection",
+    mount: 1,
+    text: "new s",
+    copy: 7,
+  });
 
   worker.to(1, { type: "detach" });
-  worker.to(1, { type: "select", action: "press", at: { x: 0, y: 0.5 }, time: 50000 });
-  worker.to(1, { type: "select", action: "release", at: { x: 5, y: 0.5 }, time: 50100, copy: 8 });
-  expect(answer()).toEqual({ type: "selection", mount: 1, text: undefined, copy: 8 });
+  worker.to(1, {
+    type: "select",
+    action: "press",
+    at: { x: 0, y: 0.5 },
+    time: 50_000,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "release",
+    at: { x: 5, y: 0.5 },
+    time: 50_100,
+    copy: 8,
+  });
+  expect(answer()).toEqual({
+    type: "selection",
+    mount: 1,
+    text: undefined,
+    copy: 8,
+  });
 });
 
 test("a page still in use takes the size back at its next input after another client resized the session", async () => {
@@ -985,15 +1778,31 @@ test("a page still in use takes the size back at its next input after another cl
   await server.serve([session("s")]);
   const channel = await server.opened("s");
   bootstrap(server, channel, session("s"));
-  await vi.waitFor(() => expect(worker.scrollbar()).toBeDefined());
+  await vi.waitFor(() => {
+    expect(worker.scrollbar()).toBeDefined();
+  });
   const size = { cols: 10, rows: 3 };
   worker.to(1, { type: "viewport", size, profile: {}, active: true });
   expect(server.bodies(FrameType.Viewport)).toHaveLength(1);
-  server.push(FrameType.Resized, channel, { seq: 1, offset: 0, cols: 10, rows: 3 });
+  server.push(FrameType.Resized, channel, {
+    seq: 1,
+    offset: 0,
+    cols: 10,
+    rows: 3,
+  });
   worker.to(1, { type: "key", input: key("KeyA", { key: "a" }) });
-  await vi.waitFor(() => expect(server.sent.filter((f) => f.header.type === FrameType.Input)).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(
+      server.sent.filter((f) => f.header.type === FrameType.Input)
+    ).toHaveLength(1);
+  });
   expect(server.bodies(FrameType.Viewport)).toHaveLength(1);
-  server.push(FrameType.Resized, channel, { seq: 2, offset: 0, cols: 20, rows: 5 });
+  server.push(FrameType.Resized, channel, {
+    seq: 2,
+    offset: 0,
+    cols: 20,
+    rows: 5,
+  });
   worker.to(1, { type: "wheel", rows: -1 });
   worker.to(1, { type: "key", input: key("KeyB", { key: "b" }) });
   expect(server.bodies(FrameType.Viewport)).toEqual([
@@ -1011,7 +1820,10 @@ test("one frame per mount waits for paint while burst rows accumulate in the eng
   const channel = await server.opened("s");
   const other = await server.opened("t");
   const extracts = vi.spyOn(RenderState.prototype, "updatePacked");
-  const frames = (mount = 1) => worker.posted.flatMap((m) => m.type === "frame" && m.mount === mount ? [m.frame] : []);
+  const frames = (mount = 1) =>
+    worker.posted.flatMap((m) =>
+      m.type === "frame" && m.mount === mount ? [m.frame] : []
+    );
   const term = engine.terminalNew(10, 3);
   term.write(new TextEncoder().encode("hello"));
   try {
@@ -1020,11 +1832,18 @@ test("one frame per mount waits for paint while burst rows accumulate in the eng
     expect(extracts).toHaveBeenCalledTimes(2);
     let offset = 0;
     for (let i = 0; i < 40; i++) {
-      const text = `\x1b[${i % 3 + 1};1Hrow-${i}`;
+      const text = `\x1B[${(i % 3) + 1};1Hrow-${i}`;
       term.write(new TextEncoder().encode(text));
-      server.pushRaw(encodeFrame(FrameType.Output, channel, output(offset, text)));
+      server.pushRaw(
+        encodeFrame(FrameType.Output, channel, output(offset, text))
+      );
       offset += new TextEncoder().encode(text).length;
-      worker.to(1, { type: "viewport", size: { cols: 10, rows: 3 }, profile: {}, active: false });
+      worker.to(1, {
+        type: "viewport",
+        size: { cols: 10, rows: 3 },
+        profile: {},
+        active: false,
+      });
     }
     expect(frames()).toHaveLength(1);
     expect(extracts).toHaveBeenCalledTimes(2);
@@ -1036,13 +1855,22 @@ test("one frame per mount waits for paint while burst rows accumulate in the eng
     expect(frames()).toHaveLength(2);
     expect(frames()[1]!.full).toBe(false);
     const screen: PackedFrame["lines"] = [];
-    for (const frame of frames()) for (const row of frame.lines) screen[row.y] = row;
+    for (const frame of frames()) {
+      for (const row of frame.lines) {
+        screen[row.y] = row;
+      }
+    }
     const expected = new RenderState(engine);
     const final = expected.updatePacked(term);
     expect(screen).toEqual(final.lines);
     expect(frames().at(-1)!.cursor).toEqual(final.cursor);
     expected.free();
-    server.push(FrameType.Resized, channel, { seq: 1, offset, cols: 12, rows: 4 });
+    server.push(FrameType.Resized, channel, {
+      seq: 1,
+      offset,
+      cols: 12,
+      rows: 4,
+    });
     term.resize(12, 4);
     expect(frames()).toHaveLength(2);
     worker.to(1, { type: "painted" });
@@ -1067,12 +1895,34 @@ test("output clears an invalidated selection while a frame is still waiting for 
   worker.mount(1, "s");
   const channel = await server.opened("s");
   bootstrap(server, channel, session("s"));
-  worker.to(1, { type: "select", action: "press", at: { x: 0.2, y: 0.5 }, time: 1000 });
-  worker.to(1, { type: "select", action: "drag", at: { x: 2.6, y: 0.5 }, time: 0 });
-  worker.to(1, { type: "select", action: "release", at: { x: 2.6, y: 0.5 }, time: 1100, copy: 1 });
+  worker.to(1, {
+    type: "select",
+    action: "press",
+    at: { x: 0.2, y: 0.5 },
+    time: 1000,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "drag",
+    at: { x: 2.6, y: 0.5 },
+    time: 0,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "release",
+    at: { x: 2.6, y: 0.5 },
+    time: 1100,
+    copy: 1,
+  });
   expect(worker.selections().at(-1)?.text).toBe("hel");
-  server.pushRaw(encodeFrame(FrameType.Output, channel, output(0, "\x1b[?1049h")));
-  expect(worker.selections().at(-1)).toEqual({ type: "selection", mount: 1, text: undefined });
+  server.pushRaw(
+    encodeFrame(FrameType.Output, channel, output(0, "\x1B[?1049h"))
+  );
+  expect(worker.selections().at(-1)).toEqual({
+    type: "selection",
+    mount: 1,
+    text: undefined,
+  });
   expect(worker.posted.filter((m) => m.type === "frame")).toHaveLength(1);
   worker.send({ type: "unmount", mount: 1 });
 });
@@ -1083,7 +1933,8 @@ test("hidden mounts skip extraction and return with a full frame even without fo
   await server.serve([session("s")]);
   worker.mount(1, "s", { active: false, visible: false });
   const channel = await server.opened("s");
-  const frames = () => worker.posted.flatMap((m) => m.type === "frame" ? [m.frame] : []);
+  const frames = () =>
+    worker.posted.flatMap((m) => (m.type === "frame" ? [m.frame] : []));
   const extracts = vi.spyOn(RenderState.prototype, "updatePacked");
   try {
     bootstrap(server, channel, session("s"));
@@ -1094,17 +1945,28 @@ test("hidden mounts skip extraction and return with a full frame even without fo
     expect(frames()[0]!.full).toBe(true);
     worker.to(1, { type: "visibility", visible: false });
     worker.to(1, { type: "painted" });
-    server.pushRaw(encodeFrame(FrameType.Output, channel, output(0, "\r\nnew")));
+    server.pushRaw(
+      encodeFrame(FrameType.Output, channel, output(0, "\r\nnew"))
+    );
     worker.to(1, { type: "repaint" });
     expect(extracts).toHaveBeenCalledTimes(1);
     expect(frames()).toHaveLength(1);
     worker.to(1, { type: "visibility", visible: true });
     expect(frames()).toHaveLength(2);
     expect(frames()[1]!.full).toBe(true);
-    const cells = frames()[1]!.lines[1]!.cells;
-    expect(Array.from({ length: cells.data.length / PACKED_STRIDE }, (_, x) => packedText(cells, x)).join("")).toBe("new");
+    const { cells } = frames()[1]!.lines[1]!;
+    expect(
+      Array.from({ length: cells.data.length / PACKED_STRIDE }, (_, x) =>
+        packedText(cells, x)
+      ).join("")
+    ).toBe("new");
     worker.to(1, { type: "painted" });
-    worker.to(1, { type: "viewport", size: { cols: 10, rows: 3 }, profile: {}, active: false });
+    worker.to(1, {
+      type: "viewport",
+      size: { cols: 10, rows: 3 },
+      profile: {},
+      active: false,
+    });
     expect(frames()).toHaveLength(3);
     expect(server.bodies(FrameType.Viewport)).toHaveLength(0);
   } finally {
@@ -1119,25 +1981,51 @@ test("a retryable WebSocket close surfaces its code and reason on the link and r
   const server = await socket(0);
   await server.serve([session("s")]);
   bootstrap(server, await server.opened("s"), session("s"));
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
 
   server.close(1001, "going away");
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
     expect(worker.connectionLinks().slice(-2)).toEqual<Link[]>([
-      { state: "ended", reason: "closed", close: { code: 1001, reason: "going away" }, retry: true },
+      {
+        state: "ended",
+        reason: "closed",
+        close: { code: 1001, reason: "going away" },
+        retry: true,
+      },
       { state: "connecting", attempt: 1 },
-    ]),
-  );
+    ]);
+  });
   expect(worker.links().slice(-2)).toEqual<Link[]>([
-    { state: "ended", reason: "closed", close: { code: 1001, reason: "going away" }, retry: true },
+    {
+      state: "ended",
+      reason: "closed",
+      close: { code: 1001, reason: "going away" },
+      retry: true,
+    },
     { state: "connecting", attempt: 1 },
   ]);
 
   const next = await socket(1);
   await next.serve([session("s")]);
   const channel = await next.opened("s");
-  next.push(FrameType.Attached, channel, { offset: 0, marker: 0, cols: 10, rows: 3, session: session("s") });
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  next.push(FrameType.Attached, channel, {
+    offset: 0,
+    marker: 0,
+    cols: 10,
+    rows: 3,
+    session: session("s"),
+  });
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
 });
 
 test("a 4xxx WebSocket close stops retrying, surfaces code and reason, and reconnect resumes mounts", async () => {
@@ -1146,51 +2034,93 @@ test("a 4xxx WebSocket close stops retrying, surfaces code and reason, and recon
   const server = await socket(0);
   await server.serve([session("s")]);
   bootstrap(server, await server.opened("s"), session("s"));
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
 
   server.close(4001, "signed out");
-  const ended: Link = { state: "ended", reason: "closed", close: { code: 4001, reason: "signed out" }, retry: false };
-  await vi.waitFor(() => expect(worker.connectionLinks().at(-1)).toEqual(ended));
+  const ended: Link = {
+    state: "ended",
+    reason: "closed",
+    close: { code: 4001, reason: "signed out" },
+    retry: false,
+  };
+  await vi.waitFor(() => {
+    expect(worker.connectionLinks().at(-1)).toEqual(ended);
+  });
   expect(worker.links().at(-1)).toEqual(ended);
   expect(worker.screens().at(-1)).toBe("closed (4001): signed out");
 
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 400);
+  });
   expect(FakeSocket.all).toHaveLength(1);
 
   worker.send({ type: "reconnect" });
   const next = await socket(1);
   await next.serve([session("s")]);
   const channel = await next.opened("s");
-  next.push(FrameType.Attached, channel, { offset: 0, marker: 0, cols: 10, rows: 3, session: session("s") });
-  await vi.waitFor(() =>
+  next.push(FrameType.Attached, channel, {
+    offset: 0,
+    marker: 0,
+    cols: 10,
+    rows: 3,
+    session: session("s"),
+  });
+  await vi.waitFor(() => {
     expect(worker.links().slice(-2)).toEqual<Link[]>([
       { state: "connecting", attempt: 1 },
       { state: "connected", session: session("s") },
-    ]),
-  );
+    ]);
+  });
 });
 
 test("a 4xxx WebSocket close before WELCOME or before open stops retrying and surfaces code and reason", async () => {
   const beforeWelcome = await start();
   beforeWelcome.mount(1);
   const first = await socket(0);
-  await vi.waitFor(() => expect(first.bodies(FrameType.Hello)).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(first.bodies(FrameType.Hello)).toHaveLength(1);
+  });
   first.close(4003, "forbidden");
-  const forbidden: Link = { state: "ended", reason: "closed", close: { code: 4003, reason: "forbidden" }, retry: false };
-  await vi.waitFor(() => expect(beforeWelcome.connectionLinks().at(-1)).toEqual(forbidden));
+  const forbidden: Link = {
+    state: "ended",
+    reason: "closed",
+    close: { code: 4003, reason: "forbidden" },
+    retry: false,
+  };
+  await vi.waitFor(() => {
+    expect(beforeWelcome.connectionLinks().at(-1)).toEqual(forbidden);
+  });
   expect(beforeWelcome.links().at(-1)).toEqual(forbidden);
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 400);
+  });
   expect(FakeSocket.all).toHaveLength(1);
 
   FakeSocket.onCreate = (s) => {
-    queueMicrotask(() => s.close(4004, "archived"));
+    queueMicrotask(() => {
+      s.close(4004, "archived");
+    });
     return false;
   };
   const beforeOpen = await start();
   await socket(1);
-  const archived: Link = { state: "ended", reason: "closed", close: { code: 4004, reason: "archived" }, retry: false };
-  await vi.waitFor(() => expect(beforeOpen.connectionLinks().at(-1)).toEqual(archived));
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  const archived: Link = {
+    state: "ended",
+    reason: "closed",
+    close: { code: 4004, reason: "archived" },
+    retry: false,
+  };
+  await vi.waitFor(() => {
+    expect(beforeOpen.connectionLinks().at(-1)).toEqual(archived);
+  });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 400);
+  });
   expect(FakeSocket.all).toHaveLength(2);
 });
 
@@ -1198,78 +2128,130 @@ test("shouldReconnect protocol lets the page retry 4xxx closes and stop retryabl
   const worker = await start(true, { shouldReconnect: true });
   const first = await socket(0);
   await first.serve();
-  await vi.waitFor(() => expect(worker.connectionLinks().at(-1)).toEqual({ state: "connected", session: undefined }));
+  await vi.waitFor(() => {
+    expect(worker.connectionLinks().at(-1)).toEqual({
+      state: "connected",
+      session: undefined,
+    });
+  });
 
   first.close(4002, "ticket expired");
-  await vi.waitFor(() => expect(worker.of("shouldReconnect")).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(worker.of("shouldReconnect")).toHaveLength(1);
+  });
   expect(worker.of("shouldReconnect")[0]).toMatchObject({
     close: { code: 4002, reason: "ticket expired" },
     attempt: 0,
   });
-  worker.send({ type: "shouldReconnect", id: worker.of("shouldReconnect")[0]!.id, retry: true });
-  await vi.waitFor(() =>
+  worker.send({
+    type: "shouldReconnect",
+    id: worker.of("shouldReconnect")[0]!.id,
+    retry: true,
+  });
+  await vi.waitFor(() => {
     expect(worker.connectionLinks().slice(-2)).toEqual<Link[]>([
-      { state: "ended", reason: "closed", close: { code: 4002, reason: "ticket expired" }, retry: true },
+      {
+        state: "ended",
+        reason: "closed",
+        close: { code: 4002, reason: "ticket expired" },
+        retry: true,
+      },
       { state: "connecting", attempt: 1 },
-    ]),
-  );
+    ]);
+  });
 
   const second = await socket(1);
-  await vi.waitFor(() => expect(second.bodies(FrameType.Hello)).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(second.bodies(FrameType.Hello)).toHaveLength(1);
+  });
   second.close(1006, "");
-  await vi.waitFor(() => expect(worker.of("shouldReconnect")).toHaveLength(2));
+  await vi.waitFor(() => {
+    expect(worker.of("shouldReconnect")).toHaveLength(2);
+  });
   expect(worker.of("shouldReconnect")[1]).toMatchObject({
     close: { code: 1006, reason: "" },
     attempt: 1,
   });
-  worker.send({ type: "shouldReconnect", id: worker.of("shouldReconnect")[1]!.id, retry: false });
-  await vi.waitFor(() =>
+  worker.send({
+    type: "shouldReconnect",
+    id: worker.of("shouldReconnect")[1]!.id,
+    retry: false,
+  });
+  await vi.waitFor(() => {
     expect(worker.connectionLinks().at(-1)).toEqual<Link>({
       state: "ended",
       reason: "closed",
       close: { code: 1006, reason: "" },
       retry: false,
-    }),
-  );
-  await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+  });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 400);
+  });
   expect(FakeSocket.all).toHaveLength(2);
 });
 
 test("dynamic url protocol resolves a fresh URL on every attempt and stops on error", async () => {
   const worker = await start(true, { url: undefined });
-  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(1));
-  worker.send({ type: "url", id: worker.of("url")[0]!.id, url: "wss://proxy.test/?ticket=1" });
+  await vi.waitFor(() => {
+    expect(worker.of("url")).toHaveLength(1);
+  });
+  worker.send({
+    type: "url",
+    id: worker.of("url")[0]!.id,
+    url: "wss://proxy.test/?ticket=1",
+  });
   const first = await socket(0);
   expect(first.url).toBe("wss://proxy.test/?ticket=1");
   await first.serve();
 
   first.close(1006, "");
-  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(2));
-  worker.send({ type: "url", id: worker.of("url")[1]!.id, url: "wss://proxy.test/?ticket=2" });
+  await vi.waitFor(() => {
+    expect(worker.of("url")).toHaveLength(2);
+  });
+  worker.send({
+    type: "url",
+    id: worker.of("url")[1]!.id,
+    url: "wss://proxy.test/?ticket=2",
+  });
   const second = await socket(1);
   expect(second.url).toBe("wss://proxy.test/?ticket=2");
   await second.serve();
 
   worker.send({ type: "reconnect" });
-  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(3));
+  await vi.waitFor(() => {
+    expect(worker.of("url")).toHaveLength(3);
+  });
   expect(second.closed).toBe(true);
-  worker.send({ type: "url", id: worker.of("url")[2]!.id, url: "wss://proxy.test/?ticket=3" });
+  worker.send({
+    type: "url",
+    id: worker.of("url")[2]!.id,
+    url: "wss://proxy.test/?ticket=3",
+  });
   const third = await socket(2);
   expect(third.url).toBe("wss://proxy.test/?ticket=3");
   await third.serve();
 
   worker.send({ type: "reconnect" });
-  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(4));
-  worker.send({ type: "url", id: worker.of("url")[3]!.id, error: "ticket rejected" });
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
+    expect(worker.of("url")).toHaveLength(4);
+  });
+  worker.send({
+    type: "url",
+    id: worker.of("url")[3]!.id,
+    error: "ticket rejected",
+  });
+  await vi.waitFor(() => {
     expect(worker.connectionLinks().at(-1)).toEqual<Link>({
       state: "ended",
       reason: "error",
       message: "ticket rejected",
       retry: false,
-    }),
-  );
-  await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+  });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 400);
+  });
   expect(FakeSocket.all).toHaveLength(3);
 });
 
@@ -1279,11 +2261,18 @@ test("explicit reconnect cancels pending backoff and aborts an in-flight connect
   await first.serve();
 
   first.close(1006, "");
-  await vi.waitFor(() => expect(worker.connectionLinks().at(-1)).toMatchObject({ state: "ended", retry: true }));
+  await vi.waitFor(() => {
+    expect(worker.connectionLinks().at(-1)).toMatchObject({
+      state: "ended",
+      retry: true,
+    });
+  });
   worker.send({ type: "reconnect" });
   const second = await socket(1);
   await second.serve();
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 400);
+  });
   expect(FakeSocket.all).toHaveLength(2);
 
   let created = 0;
@@ -1294,7 +2283,12 @@ test("explicit reconnect cancels pending backoff and aborts an in-flight connect
   expect(stalled.closed).toBe(true);
   const recovered = await socket(3);
   await recovered.serve();
-  await vi.waitFor(() => expect(worker.connectionLinks().at(-1)).toEqual({ state: "connected", session: undefined }));
+  await vi.waitFor(() => {
+    expect(worker.connectionLinks().at(-1)).toEqual({
+      state: "connected",
+      session: undefined,
+    });
+  });
 });
 
 test("dynamic wasm keeps a single socket when WELCOME.engine matches the default HELLO.engine", async () => {
@@ -1312,15 +2306,29 @@ test("dynamic wasm keeps a single socket when WELCOME.engine matches the default
   await server.welcome("i", ENGINE);
   expect(server.bodies(FrameType.Hello)[0]!.body.engine).toBe(ENGINE);
 
-  await vi.waitFor(() => expect(worker.of("wasm")).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(worker.of("wasm")).toHaveLength(1);
+  });
   expect(worker.of("wasm")[0]!.engine).toBe(ENGINE);
-  worker.send({ type: "wasm", id: worker.of("wasm")[0]!.id, wasm: "http://cdn.test/current.wasm" });
+  worker.send({
+    type: "wasm",
+    id: worker.of("wasm")[0]!.id,
+    wasm: "http://cdn.test/current.wasm",
+  });
 
   const subscribe = await server.request("subscribe");
-  server.push(FrameType.Reply, 0, { id: subscribe.id, result: { sessions: [session("s")], oldest: 1, latest: 0 } });
+  server.push(FrameType.Reply, 0, {
+    id: subscribe.id,
+    result: { sessions: [session("s")], oldest: 1, latest: 0 },
+  });
   const channel = await server.opened("s");
   bootstrap(server, channel, session("s"), "one-step");
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
 
   expect(FakeSocket.all).toHaveLength(1);
   expect(fetched).toEqual(["http://cdn.test/current.wasm"]);
@@ -1340,36 +2348,75 @@ test("dynamic wasm re-handshakes with a fresh dynamic URL when WELCOME.engine di
   const worker = await start(true, { url: undefined, wasm: undefined });
   worker.mount(1, "s");
 
-  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(1));
-  worker.send({ type: "url", id: worker.of("url")[0]!.id, url: "wss://proxy.test/?ticket=1" });
+  await vi.waitFor(() => {
+    expect(worker.of("url")).toHaveLength(1);
+  });
+  worker.send({
+    type: "url",
+    id: worker.of("url")[0]!.id,
+    url: "wss://proxy.test/?ticket=1",
+  });
   const probe = await socket(0);
   await probe.welcome("alt-1", ALT_ENGINE);
   expect(probe.bodies(FrameType.Hello)[0]!.body.engine).toBe(ENGINE);
 
-  await vi.waitFor(() => expect(worker.of("wasm")).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(worker.of("wasm")).toHaveLength(1);
+  });
   expect(worker.of("wasm")[0]!.engine).toBe(ALT_ENGINE);
-  worker.send({ type: "wasm", id: worker.of("wasm")[0]!.id, wasm: "http://cdn.test/alt.wasm" });
+  worker.send({
+    type: "wasm",
+    id: worker.of("wasm")[0]!.id,
+    wasm: "http://cdn.test/alt.wasm",
+  });
 
-  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(2));
+  await vi.waitFor(() => {
+    expect(worker.of("url")).toHaveLength(2);
+  });
   expect(probe.closed).toBe(true);
-  worker.send({ type: "url", id: worker.of("url")[1]!.id, url: "wss://proxy.test/?ticket=2" });
+  worker.send({
+    type: "url",
+    id: worker.of("url")[1]!.id,
+    url: "wss://proxy.test/?ticket=2",
+  });
 
   const matched = await socket(1);
   expect(matched.url).toBe("wss://proxy.test/?ticket=2");
-  await matched.serve([session("s")], { incarnation: "alt-1", engine: ALT_ENGINE });
+  await matched.serve([session("s")], {
+    incarnation: "alt-1",
+    engine: ALT_ENGINE,
+  });
   expect(matched.bodies(FrameType.Hello)[0]!.body.engine).toBe(ALT_ENGINE);
   const channel = await matched.opened("s");
   bootstrap(matched, channel, session("s"), "alt-screen");
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
 
   matched.close(1006, "");
-  await vi.waitFor(() => expect(worker.of("url")).toHaveLength(3));
-  worker.send({ type: "url", id: worker.of("url")[2]!.id, url: "wss://proxy.test/?ticket=3" });
+  await vi.waitFor(() => {
+    expect(worker.of("url")).toHaveLength(3);
+  });
+  worker.send({
+    type: "url",
+    id: worker.of("url")[2]!.id,
+    url: "wss://proxy.test/?ticket=3",
+  });
   const reconnected = await socket(2);
-  await reconnected.serve([session("s")], { incarnation: "alt-1", engine: ALT_ENGINE });
+  await reconnected.serve([session("s")], {
+    incarnation: "alt-1",
+    engine: ALT_ENGINE,
+  });
   expect(reconnected.bodies(FrameType.Hello)[0]!.body.engine).toBe(ALT_ENGINE);
   const resumedChannel = await reconnected.opened("s");
-  expect(reconnected.bodies(FrameType.Open).find((o) => o.channel === resumedChannel)!.body.resume).toBeDefined();
+  expect(
+    reconnected
+      .bodies(FrameType.Open)
+      .find((o) => o.channel === resumedChannel)!.body.resume
+  ).toBeDefined();
   expect(worker.of("wasm")).toHaveLength(1);
   expect(fetched).toEqual(["http://cdn.test/alt.wasm"]);
 });
@@ -1390,120 +2437,226 @@ test("switching engines across reconnects discards the old attachment and recrea
 
   const first = await socket(0);
   await first.welcome("a", ENGINE);
-  await vi.waitFor(() => expect(worker.of("wasm")).toHaveLength(1));
-  worker.send({ type: "wasm", id: worker.of("wasm")[0]!.id, wasm: "http://cdn.test/current.wasm" });
+  await vi.waitFor(() => {
+    expect(worker.of("wasm")).toHaveLength(1);
+  });
+  worker.send({
+    type: "wasm",
+    id: worker.of("wasm")[0]!.id,
+    wasm: "http://cdn.test/current.wasm",
+  });
   const sub1 = await first.request("subscribe");
-  first.push(FrameType.Reply, 0, { id: sub1.id, result: { sessions: [session("s")], oldest: 1, latest: 0 } });
+  first.push(FrameType.Reply, 0, {
+    id: sub1.id,
+    result: { sessions: [session("s")], oldest: 1, latest: 0 },
+  });
   bootstrap(first, await first.opened("s"), session("s"), "engine-one");
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
-  worker.to(1, { type: "select", action: "press", at: { x: 0, y: 0 }, time: 0 });
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
+  worker.to(1, {
+    type: "select",
+    action: "press",
+    at: { x: 0, y: 0 },
+    time: 0,
+  });
   worker.to(1, { type: "select", action: "drag", at: { x: 6, y: 0 }, time: 1 });
-  worker.to(1, { type: "select", action: "release", at: { x: 6, y: 0 }, time: 2, copy: 1 });
+  worker.to(1, {
+    type: "select",
+    action: "release",
+    at: { x: 6, y: 0 },
+    time: 2,
+    copy: 1,
+  });
   expect(worker.selections().at(-1)?.text).toBe("engine");
 
   worker.send({ type: "reconnect" });
   const probe = await socket(1);
   await probe.welcome("b", ALT_ENGINE);
-  await vi.waitFor(() => expect(worker.of("wasm")).toHaveLength(2));
-  worker.send({ type: "wasm", id: worker.of("wasm")[1]!.id, wasm: "http://cdn.test/alt.wasm" });
+  await vi.waitFor(() => {
+    expect(worker.of("wasm")).toHaveLength(2);
+  });
+  worker.send({
+    type: "wasm",
+    id: worker.of("wasm")[1]!.id,
+    wasm: "http://cdn.test/alt.wasm",
+  });
 
   const second = await socket(2);
-  await second.serve([session("s")], { incarnation: "b", latest: 0, gap: true, engine: ALT_ENGINE });
+  await second.serve([session("s")], {
+    incarnation: "b",
+    latest: 0,
+    gap: true,
+    engine: ALT_ENGINE,
+  });
   expect(second.bodies(FrameType.Hello)[0]!.body.engine).toBe(ALT_ENGINE);
   const secondChannel = await second.opened("s");
-  expect(second.bodies(FrameType.Open).find((o) => o.channel === secondChannel)!.body.resume).toBeUndefined();
+  expect(
+    second.bodies(FrameType.Open).find((o) => o.channel === secondChannel)!.body
+      .resume
+  ).toBeUndefined();
   bootstrap(second, secondChannel, session("s"), "engine-two");
-  await vi.waitFor(() => expect(worker.links().at(-1)).toEqual({ state: "connected", session: session("s") }));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("s"),
+    });
+  });
 
-  worker.to(1, { type: "select", action: "press", at: { x: 0, y: 0 }, time: 10 });
-  worker.to(1, { type: "select", action: "drag", at: { x: 10, y: 0 }, time: 11 });
-  worker.to(1, { type: "select", action: "release", at: { x: 10, y: 0 }, time: 12, copy: 2 });
+  worker.to(1, {
+    type: "select",
+    action: "press",
+    at: { x: 0, y: 0 },
+    time: 10,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "drag",
+    at: { x: 10, y: 0 },
+    time: 11,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "release",
+    at: { x: 10, y: 0 },
+    time: 12,
+    copy: 2,
+  });
   expect(worker.selections().at(-1)?.text).toBe("engine-two");
 
   worker.to(1, { type: "key", input: key("KeyA", { key: "a" }) });
-  await vi.waitFor(() =>
-    expect(second.sent.filter((f) => f.header.type === FrameType.Input && f.header.channel === secondChannel)).toHaveLength(1),
-  );
+  await vi.waitFor(() => {
+    expect(
+      second.sent.filter(
+        (f) =>
+          f.header.type === FrameType.Input &&
+          f.header.channel === secondChannel
+      )
+    ).toHaveLength(1);
+  });
 
   worker.send({ type: "reconnect" });
   const backProbe = await socket(3);
   await backProbe.welcome("a", ENGINE);
   const back = await socket(4);
-  await back.serve([session("s")], { incarnation: "a", latest: 0, gap: true, engine: ENGINE });
+  await back.serve([session("s")], {
+    incarnation: "a",
+    latest: 0,
+    gap: true,
+    engine: ENGINE,
+  });
   expect(back.bodies(FrameType.Hello)[0]!.body.engine).toBe(ENGINE);
   expect(worker.of("wasm")).toHaveLength(2);
-  expect(fetched).toEqual(["http://cdn.test/current.wasm", "http://cdn.test/alt.wasm"]);
+  expect(fetched).toEqual([
+    "http://cdn.test/current.wasm",
+    "http://cdn.test/alt.wasm",
+  ]);
 });
 
 test("dynamic wasm reports engine_mismatch or load error without retrying, and retries if the socket drops mid-fetch", async () => {
   const missing = await start(true, { wasm: undefined });
   const s0 = await socket(0);
   await s0.welcome("i", "ghostty-vt@0.0.1");
-  await vi.waitFor(() => expect(missing.of("wasm")).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(missing.of("wasm")).toHaveLength(1);
+  });
   missing.send({ type: "wasm", id: missing.of("wasm")[0]!.id });
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
     expect(missing.connectionLinks().at(-1)).toEqual<Link>({
       state: "ended",
       reason: "engine_mismatch",
       code: "engine_mismatch",
       message: "no ghostty-vt.wasm provided for engine ghostty-vt@0.0.1",
       retry: false,
-    }),
-  );
+    });
+  });
   expect(s0.closed).toBe(true);
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 400);
+  });
   expect(FakeSocket.all).toHaveLength(1);
 
   const wrong = await start(true, { wasm: undefined });
   const s1 = await socket(1);
   await s1.welcome("i", ALT_ENGINE);
-  await vi.waitFor(() => expect(wrong.of("wasm")).toHaveLength(1));
-  wrong.send({ type: "wasm", id: wrong.of("wasm")[0]!.id, wasm: "http://cdn.test/wrong.wasm" });
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
+    expect(wrong.of("wasm")).toHaveLength(1);
+  });
+  wrong.send({
+    type: "wasm",
+    id: wrong.of("wasm")[0]!.id,
+    wasm: "http://cdn.test/wrong.wasm",
+  });
+  await vi.waitFor(() => {
     expect(wrong.connectionLinks().at(-1)).toEqual<Link>({
       state: "ended",
       reason: "engine_mismatch",
       code: "engine_mismatch",
       message: `loaded wasm engine ${ENGINE} does not match server engine ${ALT_ENGINE}`,
       retry: false,
-    }),
-  );
+    });
+  });
   expect(s1.closed).toBe(true);
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 400);
+  });
   expect(FakeSocket.all).toHaveLength(2);
 
-  vi.stubGlobal("fetch", async () => ({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }));
+  vi.stubGlobal("fetch", async () => ({
+    ok: false,
+    status: 404,
+    arrayBuffer: async () => new ArrayBuffer(0),
+  }));
   const broken = await start(true, { wasm: undefined });
   const s2 = await socket(2);
   await s2.welcome("i", ENGINE);
-  await vi.waitFor(() => expect(broken.of("wasm")).toHaveLength(1));
-  broken.send({ type: "wasm", id: broken.of("wasm")[0]!.id, wasm: "http://cdn.test/missing.wasm" });
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
+    expect(broken.of("wasm")).toHaveLength(1);
+  });
+  broken.send({
+    type: "wasm",
+    id: broken.of("wasm")[0]!.id,
+    wasm: "http://cdn.test/missing.wasm",
+  });
+  await vi.waitFor(() => {
     expect(broken.connectionLinks().at(-1)).toMatchObject({
       state: "ended",
       reason: "error",
       retry: false,
-    }),
-  );
+    });
+  });
   expect(s2.closed).toBe(true);
 
-  vi.stubGlobal("fetch", async () => ({ ok: true, status: 200, arrayBuffer: async () => altWasm }));
+  vi.stubGlobal("fetch", async () => ({
+    ok: true,
+    status: 200,
+    arrayBuffer: async () => altWasm,
+  }));
   const flapping = await start(true, { wasm: undefined });
   const s3 = await socket(3);
   await s3.welcome("i", ALT_ENGINE);
-  await vi.waitFor(() => expect(flapping.of("wasm")).toHaveLength(1));
-  flapping.send({ type: "wasm", id: flapping.of("wasm")[0]!.id, wasm: "http://cdn.test/alt.wasm" });
+  await vi.waitFor(() => {
+    expect(flapping.of("wasm")).toHaveLength(1);
+  });
+  flapping.send({
+    type: "wasm",
+    id: flapping.of("wasm")[0]!.id,
+    wasm: "http://cdn.test/alt.wasm",
+  });
   const s4 = await socket(4);
   await s4.welcome("i", ENGINE);
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
     expect(flapping.connectionLinks().at(-1)).toEqual<Link>({
       state: "ended",
       reason: "engine_mismatch",
       code: "engine_mismatch",
       message: `server engine changed from ${ALT_ENGINE} to ${ENGINE} during handshake`,
       retry: false,
-    }),
-  );
+    });
+  });
   expect(s4.closed).toBe(true);
 
   let releaseFetch!: () => void;
@@ -1518,15 +2671,28 @@ test("dynamic wasm reports engine_mismatch or load error without retrying, and r
   const dropped = await start(true, { wasm: undefined });
   const s5 = await socket(5);
   await s5.welcome("i", ENGINE);
-  await vi.waitFor(() => expect(dropped.of("wasm")).toHaveLength(1));
-  dropped.send({ type: "wasm", id: dropped.of("wasm")[0]!.id, wasm: "http://cdn.test/current.wasm" });
-  await vi.waitFor(() => expect(releaseFetch).toBeDefined());
+  await vi.waitFor(() => {
+    expect(dropped.of("wasm")).toHaveLength(1);
+  });
+  dropped.send({
+    type: "wasm",
+    id: dropped.of("wasm")[0]!.id,
+    wasm: "http://cdn.test/current.wasm",
+  });
+  await vi.waitFor(() => {
+    expect(releaseFetch).toBeDefined();
+  });
   s5.close(1006, "");
   releaseFetch();
 
   const s6 = await socket(6);
   await s6.serve([], { incarnation: "i", engine: ENGINE });
-  await vi.waitFor(() => expect(dropped.connectionLinks().at(-1)).toEqual({ state: "connected", session: undefined }));
+  await vi.waitFor(() => {
+    expect(dropped.connectionLinks().at(-1)).toEqual({
+      state: "connected",
+      session: undefined,
+    });
+  });
   expect(fetches).toBe(1);
 });
 
@@ -1538,16 +2704,22 @@ test("mouse tracking transitions notify the page and forward SGR events instead 
 
   worker.mount(1, "s1");
   const channel = await server.opened("s1");
-  bootstrap(server, channel, s, "\x1b[?1000h\x1b[?1006hhello world");
+  bootstrap(server, channel, s, "\x1B[?1000h\x1B[?1006hhello world");
 
   const mouse = (
     action: "press" | "release" | "motion",
     x: number,
     y: number,
-    extra: { button?: "left" | "middle" | "right"; shift?: boolean; ctrl?: boolean; alt?: boolean; anyButtonPressed?: boolean } = {},
+    extra: {
+      button?: "left" | "middle" | "right";
+      shift?: boolean;
+      ctrl?: boolean;
+      alt?: boolean;
+      anyButtonPressed?: boolean;
+    } = {}
   ) => ({
     action,
-    ...(extra.button !== undefined ? { button: extra.button } : {}),
+    ...(extra.button === undefined ? {} : { button: extra.button }),
     x,
     y,
     shift: extra.shift ?? false,
@@ -1559,79 +2731,166 @@ test("mouse tracking transitions notify the page and forward SGR events instead 
     worker.posted
       .filter((m): m is Message<"mouse"> => m.type === "mouse" && m.mount === 1)
       .map((m) => m.tracking);
-  const frames = () => worker.posted.filter((m): m is Message<"frame"> => m.type === "frame" && m.mount === 1);
+  const frames = () =>
+    worker.posted.filter(
+      (m): m is Message<"frame"> => m.type === "frame" && m.mount === 1
+    );
   const inputs = () =>
     server.sent
-      .filter((f) => f.header.type === FrameType.Input && f.header.channel === channel)
+      .filter(
+        (f) => f.header.type === FrameType.Input && f.header.channel === channel
+      )
       .map((f) => new TextDecoder().decode(f.payload));
 
   let offset = 0;
   const pushOutput = (text: string) => {
-    server.pushRaw(encodeFrame(FrameType.Output, channel, output(offset, text)));
+    server.pushRaw(
+      encodeFrame(FrameType.Output, channel, output(offset, text))
+    );
     offset += new TextEncoder().encode(text).length;
   };
 
   expect(tracking()).toEqual(["click"]);
 
-  worker.to(1, { type: "mouse", input: mouse("press", 2.2, 1.4, { button: "left" }) });
-  worker.to(1, { type: "mouse", input: mouse("motion", 3.2, 1.4, { button: "left", anyButtonPressed: true }) });
-  worker.to(1, { type: "mouse", input: mouse("release", 3.2, 1.4, { button: "left" }) });
-  await vi.waitFor(() => expect(inputs()).toEqual(["\x1b[<0;3;2M", "\x1b[<0;4;2m"]));
+  worker.to(1, {
+    type: "mouse",
+    input: mouse("press", 2.2, 1.4, { button: "left" }),
+  });
+  worker.to(1, {
+    type: "mouse",
+    input: mouse("motion", 3.2, 1.4, {
+      button: "left",
+      anyButtonPressed: true,
+    }),
+  });
+  worker.to(1, {
+    type: "mouse",
+    input: mouse("release", 3.2, 1.4, { button: "left" }),
+  });
+  await vi.waitFor(() => {
+    expect(inputs()).toEqual(["\x1B[<0;3;2M", "\x1B[<0;4;2m"]);
+  });
 
   pushOutput("unchanged");
   expect(tracking()).toEqual(["click"]);
 
-  pushOutput("\x1b[?1002h");
+  pushOutput("\x1B[?1002h");
   expect(tracking()).toEqual(["click", "drag"]);
 
-  worker.to(1, { type: "mouse", input: mouse("press", 1.2, 0.4, { button: "left" }) });
-  worker.to(1, { type: "mouse", input: mouse("motion", 2.2, 0.4, { button: "left", anyButtonPressed: true }) });
-  worker.to(1, { type: "mouse", input: mouse("motion", 2.9, 0.8, { button: "left", anyButtonPressed: true }) });
-  worker.to(1, { type: "mouse", input: mouse("motion", 3.1, 0.4, { button: "left", anyButtonPressed: true }) });
-  worker.to(1, { type: "mouse", input: mouse("release", 3.1, 0.4, { button: "left" }) });
-  await vi.waitFor(() =>
-    expect(inputs().slice(2)).toEqual(["\x1b[<0;2;1M", "\x1b[<32;3;1M", "\x1b[<32;4;1M", "\x1b[<0;4;1m"]),
-  );
+  worker.to(1, {
+    type: "mouse",
+    input: mouse("press", 1.2, 0.4, { button: "left" }),
+  });
+  worker.to(1, {
+    type: "mouse",
+    input: mouse("motion", 2.2, 0.4, {
+      button: "left",
+      anyButtonPressed: true,
+    }),
+  });
+  worker.to(1, {
+    type: "mouse",
+    input: mouse("motion", 2.9, 0.8, {
+      button: "left",
+      anyButtonPressed: true,
+    }),
+  });
+  worker.to(1, {
+    type: "mouse",
+    input: mouse("motion", 3.1, 0.4, {
+      button: "left",
+      anyButtonPressed: true,
+    }),
+  });
+  worker.to(1, {
+    type: "mouse",
+    input: mouse("release", 3.1, 0.4, { button: "left" }),
+  });
+  await vi.waitFor(() => {
+    expect(inputs().slice(2)).toEqual([
+      "\x1B[<0;2;1M",
+      "\x1B[<32;3;1M",
+      "\x1B[<32;4;1M",
+      "\x1B[<0;4;1m",
+    ]);
+  });
 
-  pushOutput("\x1b[?1003h");
+  pushOutput("\x1B[?1003h");
   expect(tracking()).toEqual(["click", "drag", "any"]);
 
-  worker.to(1, { type: "select", action: "press", at: { x: 0.2, y: 0.4 }, time: 100 });
-  worker.to(1, { type: "select", action: "drag", at: { x: 4.8, y: 0.4 }, time: 110 });
-  worker.to(1, { type: "select", action: "release", at: { x: 4.8, y: 0.4 }, time: 120, copy: 1 });
+  worker.to(1, {
+    type: "select",
+    action: "press",
+    at: { x: 0.2, y: 0.4 },
+    time: 100,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "drag",
+    at: { x: 4.8, y: 0.4 },
+    time: 110,
+  });
+  worker.to(1, {
+    type: "select",
+    action: "release",
+    at: { x: 4.8, y: 0.4 },
+    time: 120,
+    copy: 1,
+  });
   const beforeHover = frames().length;
   worker.to(1, { type: "mouse", input: mouse("motion", 6.2, 0.4) });
-  await vi.waitFor(() => expect(inputs().at(-1)).toBe("\x1b[<35;7;1M"));
+  await vi.waitFor(() => {
+    expect(inputs().at(-1)).toBe("\x1B[<35;7;1M");
+  });
   expect(frames()).toHaveLength(beforeHover);
 
   worker.to(1, { type: "wheel", rows: 2, cols: -1, at: { x: 4.2, y: 1.4 } });
-  await vi.waitFor(() => expect(inputs().at(-1)).toBe("\x1b[<65;5;2M\x1b[<65;5;2M\x1b[<66;5;2M"));
+  await vi.waitFor(() => {
+    expect(inputs().at(-1)).toBe("\x1B[<65;5;2M\x1B[<65;5;2M\x1B[<66;5;2M");
+  });
 
   const beforeShiftWheel = inputs().length;
-  worker.to(1, { type: "wheel", rows: -1, at: { x: 4.2, y: 1.4 }, shift: true });
+  worker.to(1, {
+    type: "wheel",
+    rows: -1,
+    at: { x: 4.2, y: 1.4 },
+    shift: true,
+  });
   await Promise.resolve();
   expect(inputs()).toHaveLength(beforeShiftWheel);
 
-  pushOutput("\x1b[?1049h\x1b[?1007h");
+  pushOutput("\x1B[?1049h\x1B[?1007h");
   const beforeAltWheel = inputs().length;
   worker.to(1, { type: "wheel", rows: -1, at: { x: 1.2, y: 0.4 } });
-  await vi.waitFor(() => expect(inputs().slice(beforeAltWheel)).toEqual(["\x1b[<64;2;1M"]));
-  worker.to(1, { type: "wheel", rows: -1, at: { x: 1.2, y: 0.4 }, shift: true });
+  await vi.waitFor(() => {
+    expect(inputs().slice(beforeAltWheel)).toEqual(["\x1B[<64;2;1M"]);
+  });
+  worker.to(1, {
+    type: "wheel",
+    rows: -1,
+    at: { x: 1.2, y: 0.4 },
+    shift: true,
+  });
   await Promise.resolve();
-  expect(inputs().slice(beforeAltWheel)).toEqual(["\x1b[<64;2;1M"]);
+  expect(inputs().slice(beforeAltWheel)).toEqual(["\x1B[<64;2;1M"]);
 
-  pushOutput("\x1b[?1003l\x1b[?1006l");
+  pushOutput("\x1B[?1003l\x1B[?1006l");
   expect(tracking()).toEqual(["click", "drag", "any", "none"]);
 
   const afterDisable = inputs().length;
-  worker.to(1, { type: "mouse", input: mouse("press", 1.2, 0.4, { button: "left" }) });
+  worker.to(1, {
+    type: "mouse",
+    input: mouse("press", 1.2, 0.4, { button: "left" }),
+  });
   await Promise.resolve();
   expect(inputs()).toHaveLength(afterDisable);
 
   worker.to(1, { type: "wheel", rows: -1, at: { x: 1.2, y: 0.4 } });
-  await vi.waitFor(() => expect(inputs().slice(afterDisable)).toEqual(["\x1b[A"]));
+  await vi.waitFor(() => {
+    expect(inputs().slice(afterDisable)).toEqual(["\x1B[A"]);
+  });
 
-  pushOutput("\x1b[?1000h\x1b[?1006h");
+  pushOutput("\x1B[?1000h\x1B[?1006h");
   expect(tracking()).toEqual(["click", "drag", "any", "none", "click"]);
   server.push(FrameType.Exited, channel, { code: 0 });
   expect(tracking()).toEqual(["click", "drag", "any", "none", "click", "none"]);
@@ -1647,15 +2906,28 @@ test("readOnly mounts suppress mouse tracking notifications and mouse input", as
 
   worker.mount(1, "s1", { readOnly: true });
   const channel = await server.opened("s1");
-  bootstrap(server, channel, s, "\x1b[?1003h\x1b[?1006hreadonly");
+  bootstrap(server, channel, s, "\x1B[?1003h\x1B[?1006hreadonly");
 
-  expect(worker.posted.filter((m) => m.type === "mouse" && m.mount === 1)).toEqual([]);
+  expect(
+    worker.posted.filter((m) => m.type === "mouse" && m.mount === 1)
+  ).toEqual([]);
   worker.to(1, {
     type: "mouse",
-    input: { action: "press", button: "left", x: 1.2, y: 0.4, shift: false, ctrl: false, alt: false, anyButtonPressed: false },
+    input: {
+      action: "press",
+      button: "left",
+      x: 1.2,
+      y: 0.4,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      anyButtonPressed: false,
+    },
   });
   worker.to(1, { type: "wheel", rows: 1, at: { x: 1.2, y: 0.4 } });
-  expect(server.sent.filter((f) => f.header.type === FrameType.Input)).toEqual([]);
+  expect(server.sent.filter((f) => f.header.type === FrameType.Input)).toEqual(
+    []
+  );
 
   worker.send({ type: "unmount", mount: 1 });
 });

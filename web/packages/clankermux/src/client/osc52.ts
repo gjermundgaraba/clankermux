@@ -26,17 +26,24 @@ export class Osc52Scanner {
     for (let at = 0; at < bytes.length; at++) {
       const b = bytes[at]!;
       switch (this.state) {
-        case "text":
+        case "text": {
           at = bytes.indexOf(ESC, at);
-          if (at < 0) return writes;
+          if (at < 0) {
+            return writes;
+          }
           this.state = "esc";
           break;
-        case "esc":
-          if (b === 0x5d) this.state = "maybeOsc52";
-          else this.state = b === ESC ? "esc" : "text";
+        }
+        case "esc": {
+          if (b === 0x5d) {
+            this.state = "maybeOsc52";
+          } else {
+            this.state = b === ESC ? "esc" : "text";
+          }
           break;
+        }
         case "maybeOsc52":
-        case "otherOsc":
+        case "otherOsc": {
           if (b === BEL) {
             this.finish(writes);
           } else if (b === ESC) {
@@ -45,8 +52,11 @@ export class Osc52Scanner {
           } else if (b === CAN || b === SUB) {
             this.reset();
           } else if (this.state === "maybeOsc52") {
-            const length = this.payload.length;
-            if ((length < PREFIX.length && b !== PREFIX.charCodeAt(length)) || length === MAX_OSC) {
+            const { length } = this.payload;
+            if (
+              (length < PREFIX.length && b !== PREFIX.codePointAt(length)) ||
+              length === MAX_OSC
+            ) {
               this.state = "otherOsc";
               this.payload = [];
             } else {
@@ -54,6 +64,7 @@ export class Osc52Scanner {
             }
           }
           break;
+        }
       }
     }
     return writes;
@@ -63,12 +74,21 @@ export class Osc52Scanner {
     const collected = this.state === "maybeOsc52";
     const payload = new TextDecoder().decode(Uint8Array.from(this.payload));
     this.reset();
-    if (!collected) return;
-    const match = /^52;([^;]*);(.*)$/s.exec(payload);
-    if (!match || match[2] === "?") return;
+    if (!collected) {
+      return;
+    }
+    const match = /^52;([^;]*);(.*)$/su.exec(payload);
+    if (!match || match[2] === "?") {
+      return;
+    }
     const bytes = base64(match[2]!);
-    if (bytes === undefined) return;
-    writes.push({ toClipboard: isClipboardSelection(match[1]!), text: new TextDecoder().decode(bytes) });
+    if (bytes === undefined) {
+      return;
+    }
+    writes.push({
+      toClipboard: isClipboardSelection(match[1]!),
+      text: new TextDecoder().decode(bytes),
+    });
   }
 }
 
@@ -79,9 +99,9 @@ function isClipboardSelection(selection: string): boolean {
 function base64(text: string): Uint8Array | undefined {
   let binary: string;
   try {
-    binary = atob(text.replace(/\s+/g, ""));
+    binary = atob(text.replaceAll(/\s+/gu, ""));
   } catch {
     return undefined;
   }
-  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return Uint8Array.from(binary, (c) => c.codePointAt(0)!);
 }

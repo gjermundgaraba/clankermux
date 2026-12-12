@@ -1,4 +1,5 @@
-import { type KeyInput, isText } from "../engine/index.ts";
+import { isText } from "../engine/index.ts";
+import type { KeyInput } from "../engine/index.ts";
 
 export interface KeyEventLike {
   type: string;
@@ -37,41 +38,67 @@ export function browserKeeps(e: KeyEventLike): boolean {
 }
 
 export function composing(e: KeyEventLike): boolean {
-  return e.isComposing || e.keyCode === IME_PROCESSING_KEY_CODE || e.key === "Process" || e.key === "Dead";
+  return (
+    e.isComposing ||
+    e.keyCode === IME_PROCESSING_KEY_CODE ||
+    e.key === "Process" ||
+    e.key === "Dead"
+  );
 }
 
 function pressed(code: string): KeyInput {
-  return { code, key: code, action: "press", shift: false, ctrl: false, alt: false, meta: false };
+  return {
+    code,
+    key: code,
+    action: "press",
+    shift: false,
+    ctrl: false,
+    alt: false,
+    meta: false,
+  };
 }
 
 export class Typing {
   private readonly pressesSent = new Set<string>();
 
-  constructor(private readonly keyboard: Keyboard) {}
+  private readonly keyboard: Keyboard;
+  constructor(keyboard: Keyboard) {
+    this.keyboard = keyboard;
+  }
 
   keydown(e: KeyEventLike): KeyInput | undefined {
-    if (browserKeeps(e) || composing(e)) return undefined;
+    if (browserKeeps(e) || composing(e)) {
+      return undefined;
+    }
     this.pressesSent.add(e.code);
     return keyInput(e, this.keyboard);
   }
 
   keyup(e: KeyEventLike): KeyInput | undefined {
-    if (!this.pressesSent.delete(e.code)) return undefined;
+    if (!this.pressesSent.delete(e.code)) {
+      return undefined;
+    }
     return keyInput(e, this.keyboard);
   }
 
   beforeinput(e: InputEventLike): Typed | undefined {
-    if (e.isComposing) return undefined;
+    if (e.isComposing) {
+      return undefined;
+    }
     switch (e.inputType) {
-      case "insertText":
+      case "insertText": {
         return e.data ? { text: e.data } : undefined;
+      }
       case "insertLineBreak":
-      case "insertParagraph":
+      case "insertParagraph": {
         return { key: pressed("Enter") };
-      case "deleteContentBackward":
+      }
+      case "deleteContentBackward": {
         return { key: pressed("Backspace") };
-      default:
+      }
+      default: {
         return undefined;
+      }
     }
   }
 
@@ -90,15 +117,29 @@ export function keyInput(e: KeyEventLike, keyboard: Keyboard): KeyInput {
     alt: e.altKey,
     meta: e.metaKey,
   };
-  if (e.isComposing) input.composing = true;
+  if (e.isComposing) {
+    input.composing = true;
+  }
   const unshifted = keyboard.layout?.get(e.code);
-  if (unshifted !== undefined) input.unshifted = unshifted;
-  if (altComposedText(e, unshifted, keyboard)) input.altComposed = true;
+  if (unshifted !== undefined) {
+    input.unshifted = unshifted;
+  }
+  if (altComposedText(e, unshifted, keyboard)) {
+    input.altComposed = true;
+  }
   return input;
 }
 
-function altComposedText(e: KeyEventLike, unshifted: string | undefined, keyboard: Keyboard): boolean {
-  if (!e.altKey || !isText(e.key)) return false;
-  if (unshifted === undefined) return keyboard.mac;
+function altComposedText(
+  e: KeyEventLike,
+  unshifted: string | undefined,
+  keyboard: Keyboard
+): boolean {
+  if (!e.altKey || !isText(e.key)) {
+    return false;
+  }
+  if (unshifted === undefined) {
+    return keyboard.mac;
+  }
   return e.key.toLowerCase() !== unshifted.toLowerCase();
 }

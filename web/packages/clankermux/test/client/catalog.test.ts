@@ -3,14 +3,19 @@ import { readFileSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, beforeAll, expect, expectTypeOf, test } from "vitest";
 
-import type { OutputMatch, SendInput } from "../../src/control/index.ts";
-import { type Catalog, VERSION } from "../../src/proto/index.ts";
 import { Connection, hello } from "../../src/client/connection.ts";
+import type { OutputMatch, SendInput } from "../../src/control/index.ts";
+import { VERSION } from "../../src/proto/index.ts";
+import type { Catalog } from "../../src/proto/index.ts";
 import { vectors } from "../proto/messages.ts";
-import { type Served, StreamTransport, serve } from "./server.ts";
+import { StreamTransport, serve } from "./server.ts";
+import type { Served } from "./server.ts";
 
-const manifest = readFileSync(new URL("../../../../../crates/clankermux/Cargo.toml", import.meta.url), "utf8");
-const serverRelease = /^version = "(.+)"$/m.exec(manifest)?.[1];
+const manifest = readFileSync(
+  new URL("../../../../../crates/clankermux/Cargo.toml", import.meta.url),
+  "utf-8"
+);
+const serverRelease = /^version = "(.+)"$/mu.exec(manifest)?.[1];
 
 let served: Served;
 let conn: Connection;
@@ -18,7 +23,10 @@ let catalog: Catalog;
 
 beforeAll(async () => {
   served = await serve();
-  conn = await Connection.connect(await StreamTransport.connect(served.socket), hello("test"));
+  conn = await Connection.connect(
+    await StreamTransport.connect(served.socket),
+    hello("test")
+  );
   catalog = await conn.describe();
 });
 
@@ -30,9 +38,12 @@ afterAll(async () => {
 function validator(schema: unknown): (value: unknown) => boolean {
   // `uint64` and the like are schemars' notes on Rust's integer types.
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
-  const root = typeof schema === "boolean" ? schema : { ...(schema as object), $defs: catalog.$defs };
+  const root =
+    typeof schema === "boolean"
+      ? schema
+      : { ...(schema as object), $defs: catalog.$defs };
   const validate = ajv.compile(root);
-  return (value) => validate(value) as boolean;
+  return (value) => validate(value);
 }
 
 test("describe answers this protocol and the server's release", async () => {
@@ -40,7 +51,9 @@ test("describe answers this protocol and the server's release", async () => {
   expect(catalog.version).toBe(serverRelease);
   const one = await conn.describe("send");
   expect(one.method).toEqual(catalog.methods.find((m) => m.name === "send"));
-  await expect(conn.describe("write")).rejects.toMatchObject({ server: { code: "invalid_request" } });
+  await expect(conn.describe("write")).rejects.toMatchObject({
+    server: { code: "invalid_request" },
+  });
 });
 
 test("every method's examples pass its schemas, and an undefined field fails", () => {
@@ -50,33 +63,53 @@ test("every method's examples pass its schemas, and an undefined field fails", (
     for (const example of method.examples) {
       expect(params(example.params), `${method.name} params`).toBe(true);
       expect(result(example.result), `${method.name} result`).toBe(true);
-      expect(params({ ...(example.params as object), extra: 1 }), `${method.name} strict`).toBe(false);
-      expect(result({ ...(example.result as object), extra: 1 }), `${method.name} open`).toBe(true);
+      expect(
+        params({ ...(example.params as object), extra: 1 }),
+        `${method.name} strict`
+      ).toBe(false);
+      expect(
+        result({ ...(example.result as object), extra: 1 }),
+        `${method.name} open`
+      ).toBe(true);
     }
   }
 });
 
 function schemaOf(name: string): unknown {
   const [kind, variant] = name.split("/") as [string, string];
-  if (kind === "params") return catalog.methods.find((m) => m.name === variant.split("-")[0])?.params;
+  if (kind === "params") {
+    return catalog.methods.find((m) => m.name === variant.split("-")[0])
+      ?.params;
+  }
   const frame = catalog.frames.find((f) => f.name.toLowerCase() === kind);
-  if (frame) return frame.schema;
+  if (frame) {
+    return frame.schema;
+  }
   const type = kind.charAt(0).toUpperCase() + kind.slice(1);
-  return Object.hasOwn(catalog.$defs, type) ? { $ref: `#/$defs/${type}` } : undefined;
+  return Object.hasOwn(catalog.$defs, type)
+    ? { $ref: `#/$defs/${type}` }
+    : undefined;
 }
 
 test("send and output conditions agree on exclusive inputs across types, schemas and server", async () => {
   const send = validator(schemaOf("params/send"));
   const output = validator(catalog.$defs.OutputMatch);
   const session = "s";
-  for (const input of [{ text: "" }, { keys: ["enter"], paste: false }, { data: "YQ==", paste: true }] satisfies SendInput[]) {
+  for (const input of [
+    { text: "" },
+    { keys: ["enter"], paste: false },
+    { data: "YQ==", paste: true },
+  ] satisfies SendInput[]) {
     expect(send({ session, ...input })).toBe(true);
   }
-  for (const match of [{ text: "ok" }, { regex: "ok" }] satisfies OutputMatch[]) {
+  for (const match of [
+    { text: "ok" },
+    { regex: "ok" },
+  ] satisfies OutputMatch[]) {
     expect(output(match)).toBe(true);
   }
 
-  expectTypeOf<{}>().not.toExtend<SendInput>();
+  expectTypeOf({}).not.toExtend<SendInput>();
   expectTypeOf<{ text: string; keys: string[] }>().not.toExtend<SendInput>();
   expectTypeOf<{ keys: string[]; paste: true }>().not.toExtend<SendInput>();
   expectTypeOf<{ text: string; regex: string }>().not.toExtend<OutputMatch>();
@@ -90,11 +123,19 @@ test("send and output conditions agree on exclusive inputs across types, schemas
   ]) {
     const params = { session, ...input };
     expect(send(params)).toBe(false);
-    await expect(conn.call("send", params)).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(conn.call("send", params)).rejects.toMatchObject({
+      code: "invalid_request",
+    });
   }
-  for (const match of [{}, { text: "ok", regex: "ok" }, { text: "ok", unknown: true }]) {
+  for (const match of [
+    {},
+    { text: "ok", regex: "ok" },
+    { text: "ok", unknown: true },
+  ]) {
     expect(output(match)).toBe(false);
-    await expect(conn.call("wait", { session, until: { output: match } })).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(
+      conn.call("wait", { session, until: { output: match } })
+    ).rejects.toMatchObject({ code: "invalid_request" });
   }
 });
 

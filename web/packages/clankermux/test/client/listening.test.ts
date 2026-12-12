@@ -1,9 +1,13 @@
 import { PassThrough } from "node:stream";
+
 import { expect, test } from "vitest";
 
 import { listeningOn } from "./listening.ts";
 
-const delivered = () => new Promise((resolve) => setImmediate(resolve));
+const delivered = () =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 
 test("the address is read from the whole line when the server's writes split it", async () => {
   const stderr = new PassThrough();
@@ -18,5 +22,5 @@ test("a server that ends its stderr without listening fails the wait", async () 
   const stderr = new PassThrough();
   const url = listeningOn(stderr);
   stderr.end("error: address in use\n");
-  await expect(url).rejects.toThrow(/exited before it listened/);
+  await expect(url).rejects.toThrow(/exited before it listened/u);
 });

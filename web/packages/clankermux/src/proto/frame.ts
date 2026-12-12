@@ -14,7 +14,11 @@ export interface Header {
   length: number;
 }
 
-export type FrameErrorKind = "unknown_type" | "too_long" | "short" | "length_mismatch";
+export type FrameErrorKind =
+  | "unknown_type"
+  | "too_long"
+  | "short"
+  | "length_mismatch";
 
 export class FrameError extends Error {
   readonly kind: FrameErrorKind;
@@ -29,19 +33,33 @@ export class FrameError extends Error {
 
 /** Parses a header, ignoring `flags`. */
 export function parseHeader(bytes: Uint8Array, maxFrame: number): Header {
-  if (bytes.length < HEADER_LEN) throw new FrameError("short", "message shorter than a frame header");
+  if (bytes.length < HEADER_LEN) {
+    throw new FrameError("short", "message shorter than a frame header");
+  }
   const type = bytes[0]!;
   if (!isFrameType(type)) {
-    throw new FrameError("unknown_type", `unknown frame type 0x${type.toString(16).padStart(2, "0")}`);
+    throw new FrameError(
+      "unknown_type",
+      `unknown frame type 0x${type.toString(16).padStart(2, "0")}`
+    );
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, HEADER_LEN);
   const channel = view.getUint32(2, true);
   const length = view.getUint32(6, true);
-  if (length > maxFrame) throw new FrameError("too_long", `frame length ${length} exceeds max_frame ${maxFrame}`);
+  if (length > maxFrame) {
+    throw new FrameError(
+      "too_long",
+      `frame length ${length} exceeds max_frame ${maxFrame}`
+    );
+  }
   return { type, channel, length };
 }
 
-export function encodeFrame(type: FrameType, channel: number, payload: Uint8Array): Uint8Array<ArrayBuffer> {
+export function encodeFrame(
+  type: FrameType,
+  channel: number,
+  payload: Uint8Array
+): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(HEADER_LEN + payload.length);
   const view = new DataView(out.buffer);
   out[0] = type;
@@ -61,16 +79,25 @@ export function parseFrame(message: Uint8Array, maxFrame: number): Frame {
   const header = parseHeader(message, maxFrame);
   const payload = message.subarray(HEADER_LEN);
   if (header.length !== payload.length) {
-    throw new FrameError("length_mismatch", `frame length ${header.length} with ${payload.length} payload bytes`);
+    throw new FrameError(
+      "length_mismatch",
+      `frame length ${header.length} with ${payload.length} payload bytes`
+    );
   }
   return { header, payload };
 }
 
 /** `OUTPUT` payload: the stream offset of the first byte (u64 LE), then the bytes. */
-export function parseOutput(payload: Uint8Array): { offset: number; bytes: Uint8Array } | undefined {
-  if (payload.length < 8) return undefined;
+export function parseOutput(
+  payload: Uint8Array
+): { offset: number; bytes: Uint8Array } | undefined {
+  if (payload.length < 8) {
+    return undefined;
+  }
   const view = new DataView(payload.buffer, payload.byteOffset, 8);
   const offset = view.getUint32(4, true) * 2 ** 32 + view.getUint32(0, true);
-  if (!Number.isSafeInteger(offset)) return undefined;
+  if (!Number.isSafeInteger(offset)) {
+    return undefined;
+  }
   return { offset, bytes: payload.subarray(8) };
 }

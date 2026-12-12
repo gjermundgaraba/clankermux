@@ -19,12 +19,18 @@ runWorker(self);
 import { connect } from "@gjermundgaraba/clankermux";
 import wasm from "@gjermundgaraba/clankermux/ghostty-vt.wasm?url";
 const client = await connect({
-  worker: new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }),
-  wasm, url: "wss://127.0.0.1:7438/",
+  worker: new Worker(new URL("./worker.ts", import.meta.url), {
+    type: "module",
+  }),
+  wasm,
+  url: "wss://127.0.0.1:7438/",
 });
 const terminal = client.mount({
-  canvas, container, session,
-  font: "14px monospace", colors: () => ({ fg: "#d8dee9", bg: "#282c34", cursor: "#ffffff" }),
+  canvas,
+  container,
+  session,
+  font: "14px monospace",
+  colors: () => ({ fg: "#d8dee9", bg: "#282c34", cursor: "#ffffff" }),
 });
 terminal.onLink((link) => console.log(link));
 // Requests need the connection: once the client's link is connected.
@@ -135,8 +141,24 @@ A session's `attention`, when present, is the program status record that most wa
 type Link =
   | { state: "connecting"; attempt: number }
   | { state: "connected"; session: Session | undefined }
-  | { state: "ended"; reason: LinkEnd; code?: ErrorCode; message?: string; exit?: Exit; close?: SocketClose; retry: boolean };
-type LinkEnd = "closed" | "removed" | "stopping" | "detached" | "exited" | "no_such_session" | "engine_mismatch" | "error";
+  | {
+      state: "ended";
+      reason: LinkEnd;
+      code?: ErrorCode;
+      message?: string;
+      exit?: Exit;
+      close?: SocketClose;
+      retry: boolean;
+    };
+type LinkEnd =
+  | "closed"
+  | "removed"
+  | "stopping"
+  | "detached"
+  | "exited"
+  | "no_such_session"
+  | "engine_mismatch"
+  | "error";
 type SocketClose = { code: number; reason: string };
 ```
 
@@ -212,7 +234,13 @@ The copy on release starts within `mouseup`, as Safari requires: `navigator.clip
 ```ts
 type Copy =
   | { ok: true; source: CopySource; chars: number }
-  | { ok: false; source: CopySource; reason: "refused" | "timeout" | "unavailable"; chars?: number; message?: string };
+  | {
+      ok: false;
+      source: CopySource;
+      reason: "refused" | "timeout" | "unavailable";
+      chars?: number;
+      message?: string;
+    };
 type CopySource = "release" | "keys" | "browser" | "program";
 ```
 

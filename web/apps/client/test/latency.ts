@@ -18,19 +18,27 @@ while True:
 
 export async function latency(page: Page, workload: string): Promise<void> {
   const probe = await page.evaluateHandle((animate) => {
-    const ctx = document.querySelector<HTMLCanvasElement>("#echo")!.getContext("2d")!;
+    const ctx = document
+      .querySelector<HTMLCanvasElement>("#echo")!
+      .getContext("2d")!;
     let expected: string | undefined;
     let start = 0;
     let complete: (ms: number) => void;
     let result: Promise<number>;
-    window.addEventListener("keydown", (event) => {
-      expected = event.key;
-      start = performance.now();
-      result = new Promise((resolve) => (complete = resolve));
-    }, true);
-    const fill = ctx.fillText;
-    ctx.fillText = function (...args) {
-      fill.apply(this, args);
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        expected = event.key;
+        start = performance.now();
+        result = new Promise((resolve) => {
+          complete = resolve;
+        });
+      },
+      true
+    );
+    const fill = ctx.fillText.bind(ctx);
+    ctx.fillText = (...args) => {
+      fill(...args);
       if (args[0] === expected && args[1] === 0) {
         expected = undefined;
         complete(performance.now() - start);
@@ -41,30 +49,43 @@ export async function latency(page: Page, workload: string): Promise<void> {
       ticks++;
       requestAnimationFrame(tick);
     };
-    if (animate) requestAnimationFrame(tick);
+    if (animate) {
+      requestAnimationFrame(tick);
+    }
     return {
       sample: () => result,
-      counts: () => ({ frames: harness().frames().length, ticks, time: performance.now() }),
+      counts: () => ({
+        frames: harness().frames().length,
+        ticks,
+        time: performance.now(),
+      }),
     };
   }, workload !== "idle");
   await page.focus("#echo");
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Performance.enable");
-  const taskSeconds = async () => (await cdp.send("Performance.getMetrics")).metrics.find((m) => m.name === "TaskDuration")!.value;
+  const taskSeconds = async () =>
+    (await cdp.send("Performance.getMetrics")).metrics.find(
+      (m) => m.name === "TaskDuration"
+    )!.value;
   const counts = () => probe.evaluate((p) => p.counts());
   const key = async (i: number) => {
-    await page.waitForTimeout(20 + (i * 17) % 29);
-    await page.keyboard.press(String.fromCharCode(97 + i % 26));
-    return probe.evaluate((p) => p.sample());
+    await page.waitForTimeout(20 + ((i * 17) % 29));
+    await page.keyboard.press(String.fromCodePoint(97 + (i % 26)));
+    return await probe.evaluate((p) => p.sample());
   };
-  for (let i = 0; i < 5; i++) await key(i);
+  for (let i = 0; i < 5; i++) {
+    await key(i);
+  }
   const start = await counts();
   const cpu = await taskSeconds();
   const samples = [];
-  for (let i = 5; i < 105; i++) samples.push(await key(i));
+  for (let i = 5; i < 105; i++) {
+    samples.push(await key(i));
+  }
   const end = await counts();
   const seconds = (end.time - start.time) / 1000;
-  const taskMs = 1000 * (await taskSeconds() - cpu) / seconds;
+  const taskMs = (1000 * ((await taskSeconds()) - cpu)) / seconds;
   samples.sort((a, b) => a - b);
   console.log({
     workload,

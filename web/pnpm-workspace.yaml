@@ -3,3 +3,6 @@ packages:
   - apps/*
 allowBuilds:
   esbuild: true
+skills:
+  dirs: []
+optimisticRepeatInstall: false

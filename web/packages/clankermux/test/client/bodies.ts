@@ -5,7 +5,12 @@ import { ENGINE } from "../../src/engine/index.ts";
 import type { Limits, Session, Welcome } from "../../src/proto/index.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-export const limits: Limits = JSON.parse(readFileSync(`${here}../../../../../crates/proto/vectors/limits.json`, "utf8"));
+export const limits = JSON.parse(
+  readFileSync(
+    `${here}../../../../../crates/proto/vectors/limits.json`,
+    "utf-8"
+  )
+) as Limits;
 
 export function welcome(incarnation: string, engine = "x"): Welcome {
   return {
@@ -24,10 +29,16 @@ export function alternateEngine(base = ENGINE): string {
   return `ghostty-vt@${version.slice(0, -1)}${last === "0" ? "1" : "0"}`;
 }
 
-export function wasmWithEngine(wasm: Uint8Array, engine: string, base = ENGINE): Uint8Array<ArrayBuffer> {
+export function wasmWithEngine(
+  wasm: Uint8Array,
+  engine: string,
+  base = ENGINE
+): Uint8Array<ArrayBuffer> {
   const from = new TextEncoder().encode(base.slice("ghostty-vt@".length));
   const to = new TextEncoder().encode(engine.slice("ghostty-vt@".length));
-  if (from.length !== to.length) throw new Error("replacement engine version must match length");
+  if (from.length !== to.length) {
+    throw new Error("replacement engine version must match length");
+  }
   const copy = new Uint8Array(new ArrayBuffer(wasm.byteLength));
   copy.set(wasm);
   for (let i = 0; i <= copy.length - from.length; i++) {

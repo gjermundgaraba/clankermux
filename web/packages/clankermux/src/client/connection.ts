@@ -1,22 +1,23 @@
+import pkg from "../../package.json" with { type: "json" };
 import {
-  type Catalog,
-  type Description,
-  type ErrorCode,
-  type ErrorMessage,
-  type Event,
-  type Frame,
   FrameError,
   FrameType,
-  type Hello,
-  type Peer,
-  type Reply,
-  type Welcome,
   encodeFrame,
   parseFrame,
   VERSION,
 } from "../proto/index.ts";
-
-import pkg from "../../package.json" with { type: "json" };
+import type {
+  Catalog,
+  Description,
+  ErrorCode,
+  ErrorMessage,
+  Event,
+  Frame,
+  Hello,
+  Peer,
+  Reply,
+  Welcome,
+} from "../proto/index.ts";
 
 /** A WebSocket close event's status code and reason. */
 export interface SocketClose {
@@ -41,13 +42,20 @@ export class ClientError extends Error {
   /** The protocol's error code, when the server sent one. */
   readonly code: ErrorCode | undefined;
 
+  readonly kind: ErrorKind;
+  readonly server?: ErrorMessage | undefined;
+  readonly close?: SocketClose | undefined;
   constructor(
-    readonly kind: ErrorKind,
+    kind: ErrorKind,
     message: string,
-    readonly server?: ErrorMessage,
-    readonly close?: SocketClose,
+    server?: ErrorMessage,
+    close?: SocketClose
   ) {
     super(message);
+    this.kind = kind;
+    this.server = server;
+    this.close = close;
+
     this.name = "ClientError";
     this.code = server?.code;
   }
@@ -72,34 +80,50 @@ export class ClientError extends Error {
 const HELLO_MAX_FRAME = 1024 * 1024;
 
 export function hello(client: string | Peer, engine?: string): Hello {
-  const peer = typeof client === "string" ? { name: client, version: pkg.version } : client;
+  const peer =
+    typeof client === "string"
+      ? { name: client, version: pkg.version }
+      : client;
   const h: Hello = { version: VERSION, client: peer, capabilities: [] };
-  if (engine !== undefined) h.engine = engine;
+  if (engine !== undefined) {
+    h.engine = engine;
+  }
   return h;
 }
 
 export class Connection {
   private nextId = 1;
-  private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: ClientError) => void }>();
+  private readonly pending = new Map<
+    number,
+    { resolve: (v: unknown) => void; reject: (e: ClientError) => void }
+  >();
   private readonly channels = new Map<number, (frame: Frame) => void>();
   private ended: ClientError | undefined;
   onEvent: ((event: Event) => void) | undefined;
   onEnd: ((error: ClientError) => void) | undefined;
 
-  private constructor(
-    private readonly transport: Transport,
-    readonly welcome: Welcome,
-  ) {
-    transport.onMessage = (bytes) => this.route(bytes);
-    transport.onClose = (close) => this.end(ClientError.closed("connection closed", close));
+  private readonly transport: Transport;
+  readonly welcome: Welcome;
+  private constructor(transport: Transport, welcome: Welcome) {
+    this.transport = transport;
+    this.welcome = welcome;
+
+    transport.onMessage = (bytes) => {
+      this.route(bytes);
+    };
+    transport.onClose = (close) => {
+      this.end(ClientError.closed("connection closed", close));
+    };
   }
 
-  static connect(transport: Transport, hello: Hello): Promise<Connection> {
+  static connect(transport: Transport, handshake: Hello): Promise<Connection> {
     return new Promise((resolve, reject) => {
       transport.onMessage = (bytes) => {
         try {
           const frame = parseFrame(bytes, HELLO_MAX_FRAME);
-          const body = JSON.parse(new TextDecoder().decode(frame.payload));
+          const body: unknown = JSON.parse(
+            new TextDecoder().decode(frame.payload)
+          );
           if (frame.header.type === FrameType.Welcome) {
             resolve(new Connection(transport, body as Welcome));
           } else if (frame.header.type === FrameType.Error) {
@@ -107,17 +131,27 @@ export class Connection {
           } else {
             reject(ClientError.protocol(`${frame.header.type} before WELCOME`));
           }
-        } catch (err) {
-          reject(ClientError.protocol(String(err)));
+        } catch (error) {
+          reject(ClientError.protocol(String(error)));
         }
       };
-      transport.onClose = (close) => reject(ClientError.closed("closed before WELCOME", close));
-      transport.send(encodeFrame(FrameType.Hello, 0, new TextEncoder().encode(JSON.stringify(hello))));
+      transport.onClose = (close) => {
+        reject(ClientError.closed("closed before WELCOME", close));
+      };
+      transport.send(
+        encodeFrame(
+          FrameType.Hello,
+          0,
+          new TextEncoder().encode(JSON.stringify(handshake))
+        )
+      );
     });
   }
 
   send(type: FrameType, channel: number, payload: Uint8Array): void {
-    if (this.ended) throw this.ended;
+    if (this.ended) {
+      throw this.ended;
+    }
     this.transport.send(encodeFrame(type, channel, payload));
   }
 
@@ -129,15 +163,21 @@ export class Connection {
     return this.request<R>(method, params).reply;
   }
 
-  request<R>(method: string, params: unknown): { id: number; reply: Promise<R> } {
+  request<R>(
+    method: string,
+    params: unknown
+  ): { id: number; reply: Promise<R> } {
     const id = this.nextId++;
     const reply = new Promise<R>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+      this.pending.set(id, {
+        resolve: resolve as (v: unknown) => void,
+        reject,
+      });
       try {
         this.sendJson(FrameType.Request, 0, { id, method, params });
-      } catch (err) {
+      } catch (error) {
         this.pending.delete(id);
-        reject(err);
+        throw error;
       }
     });
     return { id, reply };
@@ -150,7 +190,9 @@ export class Connection {
   }
 
   open(channel: number, open: unknown, receive: (frame: Frame) => void): void {
-    if (this.ended) throw this.ended;
+    if (this.ended) {
+      throw this.ended;
+    }
     this.channels.set(channel, receive);
     this.sendJson(FrameType.Open, channel, open);
   }
@@ -171,8 +213,12 @@ export class Connection {
     let frame: Frame;
     try {
       frame = parseFrame(bytes, this.welcome.limits.max_frame);
-    } catch (err) {
-      this.end(ClientError.protocol(err instanceof FrameError ? err.message : String(err)));
+    } catch (error) {
+      this.end(
+        ClientError.protocol(
+          error instanceof FrameError ? error.message : String(error)
+        )
+      );
       return;
     }
     if (frame.header.channel !== 0) {
@@ -182,8 +228,10 @@ export class Connection {
     let body: unknown;
     try {
       body = JSON.parse(new TextDecoder().decode(frame.payload));
-    } catch (err) {
-      this.end(ClientError.protocol(`malformed ${frame.header.type}: ${err}`));
+    } catch (error) {
+      this.end(
+        ClientError.protocol(`malformed ${frame.header.type}: ${String(error)}`)
+      );
       return;
     }
     switch (frame.header.type) {
@@ -203,18 +251,24 @@ export class Connection {
         }
         break;
       }
-      case FrameType.Event:
+      case FrameType.Event: {
         this.onEvent?.(body as Event);
         break;
-      default:
+      }
+      default: {
         this.end(ClientError.protocol(`${frame.header.type} on channel 0`));
+      }
     }
   }
 
   private end(error: ClientError): void {
-    if (this.ended) return;
+    if (this.ended) {
+      return;
+    }
     this.ended = error;
-    for (const waiter of this.pending.values()) waiter.reject(error);
+    for (const waiter of this.pending.values()) {
+      waiter.reject(error);
+    }
     this.pending.clear();
     this.channels.clear();
     this.transport.close();

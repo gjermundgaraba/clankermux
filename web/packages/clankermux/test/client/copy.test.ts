@@ -1,15 +1,27 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { type ClipboardLike, type Copy, Copier, type CopyHost } from "../../src/client/copy.ts";
+import { Copier } from "../../src/client/copy.ts";
+import type { ClipboardLike, Copy, CopyHost } from "../../src/client/copy.ts";
 
-beforeEach(() => void vi.useFakeTimers());
-afterEach(() => void vi.useRealTimers());
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
-function clipboard(refuse?: Error | "hang"): ClipboardLike & { written: string[] } {
+function clipboard(
+  refuse?: Error | "hang"
+): ClipboardLike & { written: string[] } {
   const written: string[] = [];
   const settle = async (text: string) => {
-    if (refuse === "hang") return new Promise<void>(() => {});
-    if (refuse) throw refuse;
+    if (refuse === "hang") {
+      await new Promise<void>(() => {});
+      return;
+    }
+    if (refuse) {
+      throw refuse;
+    }
     written.push(text);
   };
   return {
@@ -22,25 +34,32 @@ function clipboard(refuse?: Error | "hang"): ClipboardLike & { written: string[]
   };
 }
 
-function copier(board: ClipboardLike | undefined, item = true): { copier: Copier; copies: Copy[] } {
+function copier(
+  board: ClipboardLike | undefined,
+  item = true
+): { copier: Copier; copies: Copy[] } {
   const copies: Copy[] = [];
   const host: CopyHost = {
     clipboard: () => board,
     item: item ? (text) => ({ text }) as unknown as ClipboardItem : undefined,
-    report: (copy) => copies.push(copy),
+    report: (copy) => {
+      copies.push(copy);
+    },
   };
   return { copier: new Copier(host), copies };
 }
 
 const settled = () => vi.advanceTimersByTimeAsync(0);
-const refused = Object.assign(new Error("Document is not focused."), { name: "NotAllowedError" });
+const refused = Object.assign(new Error("Document is not focused."), {
+  name: "NotAllowedError",
+});
 
 test("a release's copy is told once the write is done, with the text's length", async () => {
   const board = clipboard();
   const { copier: c, copies } = copier(board);
-  c.answer(c.start(), "héllo \u{1f389}\n");
+  c.answer(c.start(), "héllo \u{1F389}\n");
   await settled();
-  expect(board.written).toEqual(["héllo \u{1f389}\n"]);
+  expect(board.written).toEqual(["héllo \u{1F389}\n"]);
   expect(copies).toEqual([{ ok: true, source: "release", chars: 8 }]);
 });
 
@@ -61,7 +80,13 @@ test("a refused write is told with the browser's reason, once the text's length 
   c.answer(id, "abc");
   await settled();
   expect(copies).toEqual([
-    { ok: false, source: "release", reason: "refused", chars: 3, message: "NotAllowedError: Document is not focused." },
+    {
+      ok: false,
+      source: "release",
+      reason: "refused",
+      chars: 3,
+      message: "NotAllowedError: Document is not focused.",
+    },
   ]);
   c.answer(c.start(), undefined);
   await vi.advanceTimersByTimeAsync(5000);
@@ -110,7 +135,9 @@ test("an answered release that times out leaves a later one waiting for its answ
   await vi.advanceTimersByTimeAsync(1000);
   const second = c.start();
   await vi.advanceTimersByTimeAsync(1000);
-  expect(copies).toEqual([{ ok: false, source: "release", reason: "timeout", chars: 5 }]);
+  expect(copies).toEqual([
+    { ok: false, source: "release", reason: "timeout", chars: 5 },
+  ]);
   c.answer(second, "second");
   await vi.advanceTimersByTimeAsync(2000);
   expect(copies).toEqual([
@@ -134,7 +161,9 @@ test("without ClipboardItem the text is written once it arrives; without a clipb
     item: () => {
       throw new TypeError("not a string or blob");
     },
-    report: (copy) => copies.push(copy),
+    report: (copy) => {
+      copies.push(copy);
+    },
   });
   c.answer(c.start(), "abc");
   await settled();
@@ -168,7 +197,15 @@ test("copies of text known at once: the keys, the program's, and the browser's o
   const no = copier(clipboard(refused));
   no.copier.write("ab", "keys");
   await settled();
-  expect(no.copies).toEqual([{ ok: false, source: "keys", reason: "refused", chars: 2, message: "NotAllowedError: Document is not focused." }]);
+  expect(no.copies).toEqual([
+    {
+      ok: false,
+      source: "keys",
+      reason: "refused",
+      chars: 2,
+      message: "NotAllowedError: Document is not focused.",
+    },
+  ]);
 });
 
 test("a release never answered costs only its own copy", async () => {

@@ -11,22 +11,28 @@ export class Listeners<T> {
 
   add(listener: (value: T) => void): () => void {
     this.all.add(listener);
-    if (this.latest) listener(this.latest.value);
-    return () => void this.all.delete(listener);
+    if (this.latest) {
+      listener(this.latest.value);
+    }
+    return () => {
+      this.all.delete(listener);
+    };
   }
 
   emit(value: T): void {
     if (this.mode === "replayLatest") {
       this.latest = { value };
-      for (const listener of this.all) listener(value);
+      for (const listener of this.all) {
+        listener(value);
+      }
       return;
     }
     for (const listener of this.all) {
       try {
         listener(value);
-      } catch (err) {
+      } catch (error) {
         queueMicrotask(() => {
-          throw err;
+          throw error;
         });
       }
     }

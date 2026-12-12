@@ -1,10 +1,13 @@
 import { expect, test } from "vitest";
 
-import { type Cell, FLAG, type Frame, NO_COLOR, type PackedFrame } from "../../src/engine/index.ts";
+import { FLAG, NO_COLOR } from "../../src/engine/index.ts";
+import type { Cell, Frame, PackedFrame } from "../../src/engine/index.ts";
+import { CanvasRenderer } from "../../src/renderer/index.ts";
+import type { Context2D, Metrics } from "../../src/renderer/index.ts";
 
-import { CanvasRenderer, type Context2D, type Metrics } from "../../src/renderer/index.ts";
-
-type Op = ["rect", string, number, number, number, number] | ["text", string, string, number, number];
+type Op =
+  | ["rect", string, number, number, number, number]
+  | ["text", string, string, number, number];
 
 class Recording implements Context2D {
   fillStyle = "";
@@ -18,7 +21,7 @@ class Recording implements Context2D {
     this.ops.push(["text", this.font, text, x, y]);
   }
   texts(): string[] {
-    return this.ops.filter((op) => op[0] === "text").map((op) => op[2] as string);
+    return this.ops.filter((op) => op[0] === "text").map((op) => op[2]);
   }
 }
 
@@ -33,15 +36,30 @@ const metrics: Metrics = {
 };
 const palette = { cursor: "#0f0" };
 
-const blank = (): Cell => ({ text: "", fg: NO_COLOR, bg: NO_COLOR, flags: 0, underline: 0 });
-const cell = (text: string, extra: Partial<Cell> = {}): Cell => ({ ...blank(), text, ...extra });
+const blank = (): Cell => ({
+  text: "",
+  fg: NO_COLOR,
+  bg: NO_COLOR,
+  flags: 0,
+  underline: 0,
+});
+const cell = (text: string, extra: Partial<Cell> = {}): Cell => ({
+  ...blank(),
+  text,
+  ...extra,
+});
 const live = { total: 2, offset: 0, len: 2 };
-const frame = (lines: Frame["lines"], cursor: Frame["cursor"], full = false, scrollbar = live): Frame => ({
+const frame = (
+  lines: Frame["lines"],
+  cursor: Frame["cursor"],
+  full = false,
+  scrollbar = live
+): Frame => ({
   cols: 3,
   rows: 2,
   full,
-  background: 0x000000,
-  foreground: 0xffffff,
+  background: 0x00_00_00,
+  foreground: 0xff_ff_ff,
   cursor,
   lines,
   scrollbar,
@@ -53,12 +71,26 @@ test("a full frame clears, rows draw their cells, and the cursor moves between f
   r.draw(
     frame(
       [
-        { y: 0, cells: [cell("a", { flags: FLAG.BOLD, fg: 0xff0000 }), cell("漢", { flags: FLAG.WIDE }), cell("", { flags: FLAG.SPACER })] },
-        { y: 1, cells: [cell("b", { bg: 0x0000ff }), cell(" "), blank()] },
+        {
+          y: 0,
+          cells: [
+            cell("a", { flags: FLAG.BOLD, fg: 0xff_00_00 }),
+            cell("漢", { flags: FLAG.WIDE }),
+            cell("", { flags: FLAG.SPACER }),
+          ],
+        },
+        { y: 1, cells: [cell("b", { bg: 0x00_00_ff }), cell(" "), blank()] },
       ],
-      { x: 0, y: 1, visible: true, blinking: false, style: "block", color: NO_COLOR },
-      true,
-    ),
+      {
+        x: 0,
+        y: 1,
+        visible: true,
+        blinking: false,
+        style: "block",
+        color: NO_COLOR,
+      },
+      true
+    )
   );
   expect(ctx.ops[0]).toEqual(["rect", "#000000", 0, 0, 30, 40]);
   expect(ctx.ops).toContainEqual(["text", "b", "a", 0, 15]);
@@ -71,18 +103,50 @@ test("a full frame clears, rows draw their cells, and the cursor moves between f
   expect(ctx.texts().filter((t) => t === " ")).toEqual([]);
 
   ctx.ops = [];
-  r.draw(frame([{ y: 0, cells: [cell("c"), blank(), blank()] }], { x: 2, y: 0, visible: true, blinking: false, style: "bar", color: 0x00ff00 }));
+  r.draw(
+    frame([{ y: 0, cells: [cell("c"), blank(), blank()] }], {
+      x: 2,
+      y: 0,
+      visible: true,
+      blinking: false,
+      style: "bar",
+      color: 0x00_ff_00,
+    })
+  );
   expect(ctx.ops[0]).toEqual(["rect", "#000000", 0, 0, 30, 20]);
   expect(ctx.texts()).toEqual(["c", "b"]);
   expect(ctx.ops.at(-1)).toEqual(["rect", "#00ff00", 20, 0, 2, 20]);
 
   ctx.ops = [];
-  r.draw(frame([{ y: 1, cells: [cell("x", { flags: FLAG.INVERSE }), blank(), blank()] }], { x: 2, y: 0, visible: false, blinking: false, style: "bar", color: 0x00ff00 }));
+  r.draw(
+    frame(
+      [{ y: 1, cells: [cell("x", { flags: FLAG.INVERSE }), blank(), blank()] }],
+      {
+        x: 2,
+        y: 0,
+        visible: false,
+        blinking: false,
+        style: "bar",
+        color: 0x00_ff_00,
+      }
+    )
+  );
   expect(ctx.ops).toContainEqual(["rect", "#ffffff", 0, 20, 10, 20]);
   expect(ctx.texts()).toEqual(["x", "c"]);
-  expect(ctx.ops.filter((op) => op[1] === "#0f0" || op[1] === "#00ff00")).toEqual([]);
+  expect(
+    ctx.ops.filter((op) => op[1] === "#0f0" || op[1] === "#00ff00")
+  ).toEqual([]);
   ctx.ops = [];
-  r.draw(frame([], { x: 2, y: 0, visible: false, blinking: false, style: "bar", color: 0x00ff00 }));
+  r.draw(
+    frame([], {
+      x: 2,
+      y: 0,
+      visible: false,
+      blinking: false,
+      style: "bar",
+      color: 0x00_ff_00,
+    })
+  );
   expect(ctx.ops).toEqual([]);
 });
 
@@ -103,7 +167,13 @@ test("a view scrolled back has a mark at the right edge, moved and erased with t
   expect(ctx.ops.at(-1)).toEqual(["rect", "#ffffff", 27, 20, 3, 20]);
 
   ctx.ops = [];
-  r.draw(frame([{ y: 1, cells: [cell("c"), blank(), blank()] }], undefined, false, { total: 16, offset: 8, len: 2 }));
+  r.draw(
+    frame([{ y: 1, cells: [cell("c"), blank(), blank()] }], undefined, false, {
+      total: 16,
+      offset: 8,
+      len: 2,
+    })
+  );
   expect(ctx.texts()).toEqual(["c"]);
   expect(ctx.ops.at(-1)).toEqual(["rect", "#ffffff", 27, 20, 3, 20]);
 
@@ -121,12 +191,38 @@ test("a view scrolled back has a mark at the right edge, moved and erased with t
 test("selected cells are drawn inverted, and stay so when the cursor leaves their row", () => {
   const ctx = new Recording();
   const r = new CanvasRenderer(ctx, metrics, palette);
-  const selected = { y: 0, cells: [cell("a"), cell("b", { flags: FLAG.INVERSE }), blank()], selection: [0, 1] as [number, number] };
-  r.draw(frame([selected, { y: 1, cells: [blank(), blank(), blank()] }], { x: 2, y: 0, visible: true, blinking: false, style: "bar", color: NO_COLOR }, true));
+  const selected = {
+    y: 0,
+    cells: [cell("a"), cell("b", { flags: FLAG.INVERSE }), blank()],
+    selection: [0, 1] as [number, number],
+  };
+  r.draw(
+    frame(
+      [selected, { y: 1, cells: [blank(), blank(), blank()] }],
+      {
+        x: 2,
+        y: 0,
+        visible: true,
+        blinking: false,
+        style: "bar",
+        color: NO_COLOR,
+      },
+      true
+    )
+  );
   expect(ctx.ops).toContainEqual(["rect", "#ffffff", 0, 0, 10, 20]);
   expect(ctx.ops).not.toContainEqual(["rect", "#ffffff", 10, 0, 10, 20]);
   ctx.ops = [];
-  r.draw(frame([], { x: 0, y: 1, visible: true, blinking: false, style: "bar", color: NO_COLOR }));
+  r.draw(
+    frame([], {
+      x: 0,
+      y: 1,
+      visible: true,
+      blinking: false,
+      style: "bar",
+      color: NO_COLOR,
+    })
+  );
   expect(ctx.ops).toContainEqual(["rect", "#ffffff", 0, 0, 10, 20]);
 });
 
@@ -135,35 +231,137 @@ test("transferred rows preserve canvas operations and stay cached for cursor and
   const compact = new Recording();
   const objectRenderer = new CanvasRenderer(normal, metrics, palette);
   const packedRenderer = new CanvasRenderer(compact, metrics, palette);
-  const cursor = { x: 0, y: 1, visible: true, blinking: false, style: "block" as const, color: NO_COLOR };
+  const cursor = {
+    x: 0,
+    y: 1,
+    visible: true,
+    blinking: false,
+    style: "block" as const,
+    color: NO_COLOR,
+  };
   const rows = [
-    { y: 0, selection: [0, 2] as [number, number], cells: [
-      cell("漢", { flags: FLAG.WIDE }), cell("", { flags: FLAG.SPACER }),
-      cell("e\u0301", { fg: 0xff0000, flags: FLAG.ITALIC, underline: 2 }),
-    ] },
-    { y: 1, cells: [cell("b", { bg: 0x0000ff, flags: FLAG.BOLD }), blank(), blank()] },
+    {
+      y: 0,
+      selection: [0, 2] as [number, number],
+      cells: [
+        cell("漢", { flags: FLAG.WIDE }),
+        cell("", { flags: FLAG.SPACER }),
+        cell("e\u0301", { fg: 0xff_00_00, flags: FLAG.ITALIC, underline: 2 }),
+      ],
+    },
+    {
+      y: 1,
+      cells: [
+        cell("b", { bg: 0x00_00_ff, flags: FLAG.BOLD }),
+        blank(),
+        blank(),
+      ],
+    },
   ];
   const first = frame(rows, cursor, true);
-  const next = frame([{ y: 1, cells: [cell("c", { flags: FLAG.INVERSE | FLAG.FAINT }), blank(), blank()] }], { ...cursor, x: 2, y: 0 });
-  const scrolled = frame([], undefined, false, { total: 10, offset: 1, len: 2 });
+  const next = frame(
+    [
+      {
+        y: 1,
+        cells: [
+          cell("c", { flags: FLAG.INVERSE | FLAG.FAINT }),
+          blank(),
+          blank(),
+        ],
+      },
+    ],
+    { ...cursor, x: 2, y: 0 }
+  );
+  const scrolled = frame([], undefined, false, {
+    total: 10,
+    offset: 1,
+    len: 2,
+  });
   const steps: [Frame, PackedFrame][] = [
-    [first, { ...first, lines: [
-      { y: 0, selection: [0, 2], cells: { data: new Int32Array([
-        0x6f22, -1, -1, FLAG.WIDE, 0, -1, -1, FLAG.SPACER,
-        -1, 0xff0000, -1, FLAG.ITALIC | (2 << 16),
-      ]), graphemes: ["e\u0301"] } },
-      { y: 1, cells: { data: new Int32Array([
-        98, -1, 0x0000ff, FLAG.BOLD, 0, -1, -1, 0, 0, -1, -1, 0,
-      ]), graphemes: [] } },
-    ] }],
-    [next, { ...next, lines: [{ y: 1, cells: { data: new Int32Array([
-      99, -1, -1, FLAG.INVERSE | FLAG.FAINT, 0, -1, -1, 0, 0, -1, -1, 0,
-    ]), graphemes: [] } }] }],
+    [
+      first,
+      {
+        ...first,
+        lines: [
+          {
+            y: 0,
+            selection: [0, 2],
+            cells: {
+              data: new Int32Array([
+                0x6f_22,
+                -1,
+                -1,
+                FLAG.WIDE,
+                0,
+                -1,
+                -1,
+                FLAG.SPACER,
+                -1,
+                0xff_00_00,
+                -1,
+                FLAG.ITALIC | (2 << 16),
+              ]),
+              graphemes: ["e\u0301"],
+            },
+          },
+          {
+            y: 1,
+            cells: {
+              data: new Int32Array([
+                98,
+                -1,
+                0x00_00_ff,
+                FLAG.BOLD,
+                0,
+                -1,
+                -1,
+                0,
+                0,
+                -1,
+                -1,
+                0,
+              ]),
+              graphemes: [],
+            },
+          },
+        ],
+      },
+    ],
+    [
+      next,
+      {
+        ...next,
+        lines: [
+          {
+            y: 1,
+            cells: {
+              data: new Int32Array([
+                99,
+                -1,
+                -1,
+                FLAG.INVERSE | FLAG.FAINT,
+                0,
+                -1,
+                -1,
+                0,
+                0,
+                -1,
+                -1,
+                0,
+              ]),
+              graphemes: [],
+            },
+          },
+        ],
+      },
+    ],
     [scrolled, { ...scrolled, lines: [] }],
   ];
   for (const [objects, packed] of steps) {
     objectRenderer.draw(objects);
-    const transferred = structuredClone(packed, { transfer: packed.lines.map((row) => row.cells.data.buffer) });
+    const transferred = structuredClone(packed, {
+      transfer: packed.lines.map((row) => row.cells.data.buffer),
+    });
     packedRenderer.draw(transferred);
     expect(compact.ops).toEqual(normal.ops);
     normal.ops = [];

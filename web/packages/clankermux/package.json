@@ -7,6 +7,10 @@
     "url": "git+https://github.com/gjermundgaraba/clankermux.git",
     "directory": "web/packages/clankermux"
   },
+  "files": [
+    "dist",
+    "ghostty-vt.wasm"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -17,12 +21,7 @@
     "./renderer": "./src/renderer/index.ts",
     "./ghostty-vt.wasm": "./ghostty-vt.wasm"
   },
-  "files": [
-    "dist",
-    "ghostty-vt.wasm"
-  ],
   "publishConfig": {
-    "access": "public",
     "exports": {
       ".": {
         "types": "./dist/client/index.d.ts",
@@ -45,7 +44,8 @@
         "default": "./dist/renderer/index.js"
       },
       "./ghostty-vt.wasm": "./ghostty-vt.wasm"
-    }
+    },
+    "access": "public"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.control.json",
