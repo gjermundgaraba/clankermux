@@ -429,3 +429,20 @@ test("mouse encoder classifies tracking modes and encodes SGR events", () => {
   mouse.free();
   term.free();
 });
+
+test("row styles preserve wide flags, graphemes and independent blank backgrounds", () => {
+  const term = engine.terminalNew(12, 2);
+  const state = new RenderState(engine);
+  try {
+    term.write(utf8("\x1b[1;38;2;10;20;30ma漢e\u0301b\x1b[0m\x1b[48;2;1;2;3m\x1b[2X\x1b[2C\x1b[48;2;4;5;6m\x1b[2X\x1b[0m\x1b[2Cz"));
+    const row = state.update(term).lines[0]!.cells;
+    expect(row.slice(0, 5).map((c) => c.text)).toEqual(["a", "漢", "", "e\u0301", "b"]);
+    expect(row[1]!.flags).toBe(FLAG.BOLD | FLAG.WIDE);
+    expect(row[2]!.flags & FLAG.SPACER).toBe(FLAG.SPACER);
+    expect(row[3]).toMatchObject({ flags: FLAG.BOLD, fg: 0x0a141e });
+    expect(row.slice(5, 10).map((c) => c.bg)).toEqual([0x010203, 0x010203, 0x040506, 0x040506, NO_COLOR]);
+  } finally {
+    state.free();
+    term.free();
+  }
+});

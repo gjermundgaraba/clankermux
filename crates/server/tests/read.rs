@@ -562,3 +562,29 @@ async fn text_regions_keep_wrapped_lines_trailing_blanks_and_alternate_screen() 
         check(&mut c, &id, expected, Status::Restored).await;
     }
 }
+
+#[tokio::test]
+async fn repeated_reads_track_output_resize_and_exit_without_mixing_sessions() {
+    let server = start(fast_limits());
+    let mut c = client(&server).await;
+    let params = json!({"argv": ["/bin/cat"], "cols": 30, "rows": 5, "on_exit": "keep"});
+    let a = c.create(params.clone()).await.id;
+    let b = c.create(params).await.id;
+    let blank = c.read(&a, 0).await;
+    assert_eq!(blank, c.read(&a, 0).await);
+    for (session, text) in [(&a, "first\n"), (&b, "other\n")] {
+        c.ok("send", json!({"session":session, "text":text})).await;
+        wait_text(&mut c, session, &text.repeat(2)).await;
+    }
+    let filled = c.read(&a, 0).await;
+    assert_eq!(filled.text, "first\nfirst\n");
+    assert_eq!(filled, c.read(&a, 0).await);
+    c.ok("resize", json!({"session":a, "cols":40})).await;
+    let resized = c.read(&a, 0).await;
+    assert_eq!(resized.cols, 40);
+    assert_eq!(resized.offset, filled.offset);
+    c.ok("end", json!({"session":a})).await;
+    inspect_until(&mut c, &a, |s| s.status == Status::Exited).await;
+    assert_eq!(c.read(&a, 0).await.status, Status::Exited);
+    assert_eq!(c.read(&b, 0).await.text, "other\nother\n");
+}

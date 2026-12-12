@@ -17,6 +17,7 @@ proto = { path = "crates/proto" }
 server = { path = "crates/server" }
 testkit = { path = "crates/testkit" }
 proptest = "1"
+memchr = "2"
 regex = "1"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 tempfile = "3"

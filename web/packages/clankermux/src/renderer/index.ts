@@ -146,6 +146,13 @@ export class CanvasRenderer {
     this.ctx.globalAlpha = 1;
     this.ctx.fillStyle = this.background;
     this.ctx.fillRect(0, y, this.cols * cellWidth, cellHeight);
+    let font: string | undefined;
+    let fill = this.background;
+    let alpha = 1;
+    let lastForeground = NO_COLOR;
+    let lastBackground = NO_COLOR;
+    let fgColor = this.foreground;
+    let bgColor = this.background;
     const cells = row.cells;
     const count = Array.isArray(cells) ? cells.length : cells.data.length / PACKED_STRIDE;
     for (let x = 0; x < count; x++) {
@@ -163,20 +170,29 @@ export class CanvasRenderer {
       }
       if (flags & FLAG.SPACER) continue;
       const width = flags & FLAG.WIDE ? 2 : 1;
-      let fg = css(foreground, this.foreground);
-      let bg = css(background, this.background);
+      if (foreground !== lastForeground) {
+        fgColor = css(foreground, this.foreground);
+        lastForeground = foreground;
+      }
+      if (background !== lastBackground) {
+        bgColor = css(background, this.background);
+        lastBackground = background;
+      }
       const selected = row.selection !== undefined && x >= row.selection[0] && x <= row.selection[1];
       const inverted = ((flags & FLAG.INVERSE) !== 0) !== selected;
-      if (inverted) [fg, bg] = [bg, fg];
+      const fg = inverted ? bgColor : fgColor;
+      const bg = inverted ? fgColor : bgColor;
       if (bg !== this.background) {
-        this.ctx.fillStyle = bg;
+        this.ctx.fillStyle = fill = bg;
         this.ctx.fillRect(x * cellWidth, y, width * cellWidth, cellHeight);
       }
       if (flags & FLAG.INVISIBLE) continue;
-      this.ctx.globalAlpha = flags & FLAG.FAINT ? 0.6 : 1;
-      this.ctx.fillStyle = fg;
+      const opacity = flags & FLAG.FAINT ? 0.6 : 1;
+      if (alpha !== opacity) this.ctx.globalAlpha = alpha = opacity;
+      if (fill !== fg) this.ctx.fillStyle = fill = fg;
       if (text !== "" && text !== " ") {
-        this.ctx.font = this.font(flags);
+        const next = this.font(flags);
+        if (font !== next) this.ctx.font = font = next;
         this.ctx.fillText(text, x * cellWidth, y + baseline);
       }
       if (underline !== 0) {

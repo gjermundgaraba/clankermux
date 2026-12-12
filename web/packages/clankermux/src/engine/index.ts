@@ -231,9 +231,10 @@ export class Engine {
   }
 
   readBits(ptr: number, field: BitField): number {
-    const bit = field.lsb % 32;
-    if (bit + field.width <= 32) {
-      const word = this.view.getUint32(ptr + 4 * Math.floor(field.lsb / 32), true) >>> bit;
+    const offset = Math.max(0, Math.ceil((field.lsb + field.width) / 8) - 4);
+    const bit = field.lsb - 8 * offset;
+    if (bit >= 0) {
+      const word = this.view.getUint32(ptr + offset, true) >>> bit;
       // A 32-bit mask would be signed; preserve the unsigned full word.
       return field.width === 32 ? word : word & (2 ** field.width - 1);
     }

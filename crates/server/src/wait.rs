@@ -7,7 +7,7 @@ use tokio::time::Instant;
 use crate::records::STATES;
 use crate::registry::Fail;
 use crate::session::{Body, Session, Shared};
-use crate::vt::{Feed, Vt};
+use crate::vt::{Feed, Vt, prefix_len};
 
 const MAX_PLAIN: usize = 256 * 1024;
 
@@ -115,17 +115,24 @@ impl Plain {
             self.vt = Vt::Ground;
         }
         self.next_seen = Some(offset + chunk.len() as u64);
-        for (i, &b) in chunk.iter().enumerate() {
-            if self.vt.feed(b) == Feed::Text
-                && matches!(b, b'\n' | b'\t' | 0x20..=0x7e | 0x80..=0xff)
-            {
-                let at = offset + i as u64;
-                if self.next_kept != Some(at) {
-                    self.runs.push((self.bytes.len(), at));
-                }
-                self.bytes.push(b);
-                self.next_kept = Some(at + 1);
+        self.bytes.reserve(chunk.len());
+        let keep = |b| matches!(b, b'\n' | b'\t' | 0x20..=0x7e | 0x80..=0xff);
+        let mut i = 0;
+        while let Some(&b) = chunk.get(i) {
+            let start = i;
+            i += 1;
+            if self.vt.feed(b) != Feed::Text || !keep(b) {
+                continue;
             }
+            if self.vt == Vt::Ground {
+                i += prefix_len(&chunk[i..], keep);
+            }
+            let at = offset + start as u64;
+            if self.next_kept != Some(at) {
+                self.runs.push((self.bytes.len(), at));
+            }
+            self.bytes.extend_from_slice(&chunk[start..i]);
+            self.next_kept = Some(offset + i as u64);
         }
     }
 
@@ -155,9 +162,7 @@ impl Plain {
     fn find(&mut self, needle: &Needle, new: usize) -> Option<(usize, usize)> {
         match needle {
             Needle::Text(text) => {
-                let found = self.bytes[self.searched..]
-                    .windows(text.len())
-                    .position(|w| w == text.as_slice())
+                let found = memchr::memmem::find(&self.bytes[self.searched..], text)
                     .map(|at| (self.searched + at, self.searched + at + text.len()));
                 self.searched = (self.bytes.len() + 1).saturating_sub(text.len());
                 found

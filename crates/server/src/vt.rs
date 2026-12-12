@@ -60,3 +60,35 @@ impl Vt {
         feed
     }
 }
+
+pub(crate) fn prefix_len(bytes: &[u8], keep: impl Fn(u8) -> bool) -> usize {
+    let mut offset = 0;
+    while let Some(block) = bytes[offset..].first_chunk::<16>() {
+        if !block.iter().fold(true, |all, &b| all & keep(b)) {
+            break;
+        }
+        offset += block.len();
+    }
+    while offset < bytes.len() && keep(bytes[offset]) {
+        offset += 1;
+    }
+    offset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_runs_stop_at_the_first_rejected_byte_in_every_block() {
+        for n in 0..=65 {
+            let mut bytes = vec![b'x'; n];
+            assert_eq!(prefix_len(&bytes, |b| b == b'x'), n);
+            for i in 0..n {
+                bytes[i] = 0;
+                assert_eq!(prefix_len(&bytes, |b| b == b'x'), i);
+                bytes[i] = b'x';
+            }
+        }
+    }
+}

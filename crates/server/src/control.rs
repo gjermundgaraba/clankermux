@@ -146,7 +146,7 @@ pub fn dispatch(
                 }
             }
         }
-        Call::Read(p) => writer.reply(id, read::read(registry, &p)?),
+        Call::Read(p) => writer.reply(id, read::read(registry, p)?.as_ref()),
         Call::Tail(p) => writer.reply(id, read::tail(registry, &p)?),
     }
     Ok(())

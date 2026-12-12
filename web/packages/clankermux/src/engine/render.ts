@@ -99,7 +99,7 @@ export class RenderState {
   private readonly keys: { data: Record<string, number>; row: Record<string, number>; cell: Record<string, number> };
   private readonly tags: { codepoint: number; grapheme: number };
   private readonly wide: { wide: number; tail: number };
-  private readonly cell: { tag: BitField; codepoint: BitField; wide: BitField };
+  private readonly cell: { tag: BitField; codepoint: BitField; wide: BitField; styleId: BitField };
   private readonly style: Record<(typeof STYLE_FLAGS)[number] | "underline", BitField>;
   private readonly cursorStyles: Map<number, CursorStyle>;
 
@@ -117,7 +117,6 @@ export class RenderState {
         "STYLE",
         "BG_COLOR",
         "FG_COLOR",
-        "HAS_STYLING",
         "GRAPHEMES_UTF8",
       ]),
     };
@@ -133,6 +132,7 @@ export class RenderState {
       tag: engine.bits("GhosttyCell", "content_tag"),
       codepoint: engine.bits("GhosttyCell", "content", "CODEPOINT", "codepoint"),
       wide: engine.bits("GhosttyCell", "wide"),
+      styleId: engine.bits("GhosttyCell", "style_id"),
     };
     this.style = Object.fromEntries(
       [...STYLE_FLAGS, "underline" as const].map((key) => [key, engine.bits("GhosttyStyleFlags", key)]),
@@ -259,6 +259,11 @@ export class RenderState {
     e.scratch(layout.size + utf8Cap, (scratch) => {
       const [raw, color, style, buffer] = layout.offsets.map((offset) => scratch + offset) as [number, number, number, number];
       const utf8 = scratch + layout.size;
+      let previousStyle = -1;
+      let fg = NO_COLOR;
+      let bg = NO_COLOR;
+      let styleFlags = 0;
+      let underline = 0;
       while (e.call("ghostty_render_state_row_cells_next", this.cells) && count < cols) {
         e.check("ghostty_render_state_row_cells_get", this.cells, this.keys.cell["RAW"]!, raw);
         const tag = e.readBits(raw, this.cell.tag);
@@ -270,21 +275,26 @@ export class RenderState {
         } else if (tag === this.tags.grapheme) {
           text = this.graphemes(buffer, utf8, utf8Cap);
         }
-        let flags = 0;
-        let underline = 0;
+        const styleId = e.readBits(raw, this.cell.styleId);
+        const textCell = tag === this.tags.codepoint || tag === this.tags.grapheme;
+        if (!textCell || styleId !== previousStyle) {
+          previousStyle = textCell ? styleId : -1;
+          fg = this.color(this.keys.cell["FG_COLOR"]!, color);
+          bg = this.color(this.keys.cell["BG_COLOR"]!, color);
+          styleFlags = 0;
+          underline = 0;
+          if (styleId !== 0) {
+            e.check("ghostty_render_state_row_cells_get", this.cells, this.keys.cell["STYLE"]!, style);
+            const at = style + e.offsetOf("GhosttyStyle", "flags");
+            for (const key of STYLE_FLAGS) {
+              if (e.readBits(at, this.style[key])) styleFlags |= FLAG[key.toUpperCase() as Uppercase<typeof key>];
+            }
+            underline = e.readBits(at, this.style.underline);
+          }
+        }
+        let flags = styleFlags;
         if (wide === this.wide.wide) flags |= FLAG.WIDE;
         if (wide === this.wide.tail) flags |= FLAG.SPACER;
-        const fg = this.color(this.keys.cell["FG_COLOR"]!, color);
-        const bg = this.color(this.keys.cell["BG_COLOR"]!, color);
-        e.check("ghostty_render_state_row_cells_get", this.cells, this.keys.cell["HAS_STYLING"]!, raw);
-        if (e.memory[raw]) {
-          e.check("ghostty_render_state_row_cells_get", this.cells, this.keys.cell["STYLE"]!, style);
-          const styleFlags = style + e.offsetOf("GhosttyStyle", "flags");
-          for (const key of STYLE_FLAGS) {
-            if (e.readBits(styleFlags, this.style[key])) flags |= FLAG[key.toUpperCase() as Uppercase<typeof key>];
-          }
-          underline = e.readBits(styleFlags, this.style.underline);
-        }
         write(codepoint, text, fg, bg, flags, underline);
         count++;
       }

@@ -18,6 +18,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::cache::Recent;
 use crate::commands::Commands;
 use crate::connection::Writer;
 use crate::park;
@@ -101,6 +102,8 @@ pub struct Registry {
     pub(crate) connections: TaskTracker,
     lock: File,
     catalog: OnceLock<proto::catalog::Catalog>,
+    pub(crate) reads: Recent<crate::read::ReadKey, proto::Read>,
+    pub(crate) snapshots: Recent<String, Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -168,6 +171,8 @@ impl Registry {
             connections: TaskTracker::new(),
             lock,
             catalog: OnceLock::new(),
+            reads: Recent::new(),
+            snapshots: Recent::new(),
         });
         for loaded in park::load(&registry.sessions_dir()) {
             registry.restore(loaded);
@@ -281,8 +286,10 @@ impl Registry {
             s.id.clone()
         };
         let at = jiff::Timestamp::now();
-        let taken =
-            snapshot_with_retry(session, SNAPSHOT_RETRY, |s, bytes| (bytes, s.park_file(at))).await;
+        let taken = snapshot_with_retry(self, session, SNAPSHOT_RETRY, |s, bytes| {
+            (bytes, s.park_file(at))
+        })
+        .await;
         let result = match taken {
             Ok(None) => return,
             Ok(Some((bytes, file))) => {
