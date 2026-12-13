@@ -365,9 +365,10 @@ async fn following_pages(conn: &Connection, mut page: Page) -> Result<Vec<Sessio
 }
 
 fn matching<'a>(sessions: &'a [Session], needle: &str) -> Vec<&'a Session> {
+    let label = needle.to_lowercase();
     let rules: [&dyn Fn(&Session) -> bool; 3] = [
         &|s| s.id == needle,
-        &|s| s.label.to_lowercase() == needle.to_lowercase(),
+        &|s| s.label.to_lowercase() == label,
         &|s| needle.chars().count() >= 4 && (s.id.starts_with(needle) || s.id.ends_with(needle)),
     ];
     rules
@@ -382,7 +383,7 @@ struct Target {
     here: bool,
 }
 
-async fn resolve(conn: &Connection, target: &Target) -> Result<String, Fail> {
+async fn resolve(conn: &Connection, target: &Target) -> Result<Session, Fail> {
     let inside = std::env::var(SESSION_ENV).ok().filter(|v| !v.is_empty());
     let needle = match (target.session.clone(), inside) {
         (Some(needle), _) => needle,
@@ -402,13 +403,15 @@ async fn resolve(conn: &Connection, target: &Target) -> Result<String, Fail> {
     let exact = SessionParams {
         session: needle.clone(),
     };
-    if conn.call::<_, Session>("inspect", &exact).await.is_ok() {
-        return Ok(needle);
+    match conn.call("inspect", exact).await {
+        Ok(session) => return Ok(session),
+        Err(Error::Server(e)) if e.code == proto::ErrorCode::NoSuchSession => {}
+        Err(err) => return Err(err.into()),
     }
     let sessions = all_sessions(conn).await?;
     let found = matching(&sessions, &needle);
     let (what, candidates) = match found.as_slice() {
-        [s] => return Ok(s.id.clone()),
+        [s] => return Ok((*s).clone()),
         [] => ("no session matches", sessions.iter().collect()),
         _ => ("several sessions match", found),
     };
@@ -549,8 +552,7 @@ async fn serve(socket: PathBuf, args: ServeArgs) -> Result<(), Fail> {
         || matches!(ws_bind, Some(WsBind::Port(_)))
         || (ws_bind.is_some() && tls_files.is_none());
     let tailnet = if needs_tailnet {
-        let api = server::tailscale::LocalApi::discover()
-            .map_err(|e| Error::from(std::io::Error::other(e.to_string())))?;
+        let api = server::tailscale::LocalApi::discover()?;
         let status = api.status().await?;
         Some((api, status))
     } else {
@@ -853,12 +855,6 @@ async fn relay(socket: PathBuf) -> Result<i32, Fail> {
     Ok(0)
 }
 
-enum Chunk {
-    Text(String),
-    Data(Vec<u8>),
-    Keys(Vec<String>),
-}
-
 fn text_chunks(text: &str, budget: usize) -> Vec<String> {
     let mut chunks = vec![String::new()];
     let mut size = 0;
@@ -880,62 +876,30 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 async fn send_chunks(
     conn: &Connection,
     session: &str,
-    chunks: Vec<Chunk>,
-    paste: bool,
-    wait: Option<SendWait>,
+    requests: impl IntoIterator<Item = SendParams>,
+    mut wait: Option<SendWait>,
 ) -> Result<Option<client::connection::Reply>, Error> {
-    let limits = &conn.welcome.limits;
-    let bracket = if paste {
-        PASTE_START.len() + PASTE_END.len()
-    } else {
-        0
-    };
-    let budget = proto::cap(limits.control_body)
-        .saturating_sub(1024)
-        .min(proto::cap(limits.input_queue).saturating_sub(bracket))
-        .max(1);
-    let mut requests = Vec::new();
-    for chunk in chunks {
-        match chunk {
-            Chunk::Text(text) => {
-                for text in text_chunks(&text, budget) {
-                    requests.push(SendParams {
-                        text: Some(text),
-                        paste,
-                        ..Default::default()
-                    });
-                }
-            }
-            Chunk::Data(data) => {
-                let pieces: Vec<&[u8]> = if data.is_empty() {
-                    vec![&[]]
-                } else {
-                    data.chunks((budget / 4 * 3).max(1)).collect()
-                };
-                for piece in pieces {
-                    requests.push(SendParams {
-                        data: Some(base64::engine::general_purpose::STANDARD.encode(piece)),
-                        paste,
-                        ..Default::default()
-                    });
-                }
-            }
-            Chunk::Keys(keys) => requests.push(SendParams {
-                keys: Some(keys),
-                ..Default::default()
-            }),
-        }
-    }
-    let last = requests.len() - 1;
-    for (i, mut params) in requests.into_iter().enumerate() {
+    let mut requests = requests.into_iter().peekable();
+    let mut pending = None;
+    while let Some(mut params) = requests.next() {
         params.session = session.to_string();
-        if i == last && wait.is_some() {
-            params.wait = wait;
-            return conn.begin("send", params).map(Some);
+        if let Some(wait) = wait.take() {
+            if requests.peek().is_some() {
+                server::WaitFacts::new(wait.until.clone()).map_err(|(code, message)| {
+                    proto::ErrorMessage {
+                        id: None,
+                        code,
+                        message,
+                    }
+                })?;
+            }
+            params.wait = Some(wait);
+            pending = Some(conn.begin("send", params)?);
+        } else {
+            conn.request("send", params).await?;
         }
-        conn.request("send", params).await?;
     }
-    Ok(None)
+    Ok(pending)
 }
 
 async fn finish_wait(
@@ -1005,27 +969,16 @@ async fn wait_request(
 
 async fn tail(
     conn: &Connection,
-    session: String,
+    session: Session,
     after: Option<u64>,
     follow: bool,
     json: bool,
 ) -> Result<(), Error> {
-    let inspect = || {
-        conn.call::<_, Session>(
-            "inspect",
-            SessionParams {
-                session: session.clone(),
-            },
-        )
-    };
+    let stop_at = (!follow).then_some(session.offset);
+    let session = session.id;
     let ctrl_c = tokio::signal::ctrl_c();
     tokio::pin!(ctrl_c);
-    let stop_at = if follow {
-        None
-    } else {
-        Some(inspect().await?.offset)
-    };
-    let warn = after.is_some();
+    let mut warn = after.is_some();
     let mut after = after.unwrap_or(0);
     let mut ended = false;
     let mut first = true;
@@ -1042,7 +995,7 @@ async fn tail(
             page = request => page?,
             _ = &mut ctrl_c => return Ok(()),
         };
-        if first && warn && page.truncated {
+        if warn && page.truncated {
             eprintln!(
                 "clankermux: the stream before offset {} is no longer kept",
                 page.start_offset
@@ -1056,6 +1009,7 @@ async fn tail(
             emit(&page.text);
         }
         first = false;
+        warn = true;
         after = page.next_offset;
         if stop_at.is_some_and(|end| after >= end) {
             return Ok(());
@@ -1219,15 +1173,24 @@ async fn dispatch(
             });
         }
         Command::Inspect => {
-            let session = resolve(&conn, target).await?;
-            let value = conn.request("inspect", SessionParams { session }).await?;
-            emit_json(&value);
+            let mut session = resolve(&conn, target).await?;
+            if session.program_status.is_none() {
+                session = conn
+                    .call(
+                        "inspect",
+                        SessionParams {
+                            session: session.id,
+                        },
+                    )
+                    .await?;
+            }
+            emit_json(&session);
         }
         Command::Attach {
             read_only,
             detach_key,
         } => {
-            let session = resolve(&conn, target).await?;
+            let session = resolve(&conn, target).await?.id;
             let code = attach::run(
                 attach::Options {
                     endpoint,
@@ -1241,26 +1204,26 @@ async fn dispatch(
             return Ok(code);
         }
         Command::End => {
-            let session = resolve(&conn, target).await?;
+            let session = resolve(&conn, target).await?.id;
             conn.request("end", SessionParams { session }).await?;
         }
         Command::Signal { signal } => {
-            let session = resolve(&conn, target).await?;
+            let session = resolve(&conn, target).await?.id;
             conn.request("signal", SignalParams { session, signal })
                 .await?;
         }
         Command::Remove => {
-            let session = resolve(&conn, target).await?;
+            let session = resolve(&conn, target).await?.id;
             conn.request("remove", SessionParams { session }).await?;
         }
         Command::Label { label } => {
-            let session = resolve(&conn, target).await?;
+            let session = resolve(&conn, target).await?.id;
             let updated: Session = conn.call("label", LabelParams { session, label }).await?;
             print(json, &updated, |_| {});
         }
         Command::Resize { size, policy } => resize(&conn, target, size, policy).await?,
         Command::Detach { channel, reason } => {
-            let session = resolve(&conn, target).await?;
+            let session = resolve(&conn, target).await?.id;
             let params = DetachParams {
                 session,
                 channel,
@@ -1273,7 +1236,7 @@ async fn dispatch(
             format,
             scope,
         } => {
-            let session = resolve(&conn, target).await?;
+            let session = resolve(&conn, target).await?.id;
             let params = ReadParams {
                 session,
                 scrollback,
@@ -1301,7 +1264,7 @@ async fn resize(
     size: Option<Sides>,
     policy: Option<SizePolicy>,
 ) -> Result<(), Fail> {
-    let session = resolve(conn, target).await?;
+    let session = resolve(conn, target).await?.id;
     let (cols, rows) = size.unwrap_or_default();
     let params = ResizeParams {
         session,
@@ -1314,7 +1277,7 @@ async fn resize(
 }
 
 async fn ack(conn: &Connection, target: &Target, json: bool, ids: Vec<String>) -> Result<(), Fail> {
-    let session = resolve(conn, target).await?;
+    let session = resolve(conn, target).await?.id;
     let params = AckParams {
         session,
         record_ids: (!ids.is_empty()).then_some(ids),
@@ -1401,29 +1364,64 @@ async fn send(conn: &Connection, target: &Target, json: bool, args: SendArgs) ->
         bytes,
         wait,
     } = args;
-    let mut chunks = match text {
-        _ if bytes => {
-            let mut data = Vec::new();
-            std::io::stdin().read_to_end(&mut data)?;
-            vec![Chunk::Data(data)]
-        }
-        _ if !keys.is_empty() => vec![Chunk::Keys(keys)],
-        Some(text) => vec![Chunk::Text(text)],
-        None => Vec::new(),
-    };
-    if enter {
-        match chunks.last_mut() {
-            Some(Chunk::Text(text)) if !paste => text.push('\r'),
-            _ => chunks.push(Chunk::Keys(vec!["enter".into()])),
-        }
-    }
-    let session = resolve(conn, target).await?;
+    let session = resolve(conn, target).await?.id;
     let until = wait.conditions.until();
     let wait = (until != Until::default()).then_some(SendWait {
         until,
         timeout_ms: wait.timeout,
     });
-    if let Some(reply) = send_chunks(conn, &session, chunks, paste, wait).await? {
+    let limits = &conn.welcome.limits;
+    let bracket = if paste {
+        PASTE_START.len() + PASTE_END.len()
+    } else {
+        0
+    };
+    let mut queue = proto::cap(limits.input_queue);
+    let mut budget = proto::cap(limits.control_body.min(limits.max_frame)).saturating_sub(1024);
+    if let Some(wait) = &wait {
+        queue /= 2;
+        budget = budget.saturating_sub(serde_json::to_vec(wait).unwrap().len());
+        if budget < proto::json_char_len('\0') {
+            return Err(Fail::Usage("wait leaves no room for input".into()));
+        }
+    }
+    let budget = budget.min(queue.saturating_sub(bracket)).max(1);
+    let pending = if bytes {
+        let mut data = Vec::new();
+        std::io::stdin().read_to_end(&mut data)?;
+        let requests = data
+            .chunks((budget / 4 * 3).max(1))
+            .chain(data.is_empty().then_some(&[][..]))
+            .map(|piece| SendParams {
+                data: Some(base64::engine::general_purpose::STANDARD.encode(piece)),
+                paste,
+                ..Default::default()
+            });
+        send_chunks(conn, &session, requests, wait).await?
+    } else {
+        let mut keys = keys;
+        let mut text = text;
+        if enter {
+            match &mut text {
+                Some(text) if !paste => text.push('\r'),
+                _ => keys.push("enter".into()),
+            }
+        }
+        let requests = text
+            .into_iter()
+            .flat_map(|text| text_chunks(&text, budget))
+            .map(|text| SendParams {
+                text: Some(text),
+                paste,
+                ..Default::default()
+            })
+            .chain((!keys.is_empty()).then_some(SendParams {
+                keys: Some(keys),
+                ..Default::default()
+            }));
+        send_chunks(conn, &session, requests, wait).await?
+    };
+    if let Some(reply) = pending {
         let reply = finish_wait(conn, reply).await?;
         let sent: Sent = serde_json::from_value(reply.clone())
             .map_err(|e| Error::Protocol(format!("send reply: {e}")))?;
@@ -1441,7 +1439,7 @@ async fn wait_for(
     json: bool,
     wait: &WaitArgs,
 ) -> Result<i32, Fail> {
-    let session = resolve(conn, target).await?;
+    let session = resolve(conn, target).await?.id;
     let (reply, waited) = wait_request(
         conn,
         WaitParams {
@@ -1537,18 +1535,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_exit_code_tables_are_the_cli_s() {
-        let table = |doc: &'static str| -> Vec<&'static str> {
-            doc.lines()
-                .skip_while(|line| !line.ends_with("| Meaning |"))
-                .skip(2)
-                .take_while(|line| line.starts_with('|'))
-                .collect()
-        };
-        let readme = table(include_str!("../../../README.md"));
-        assert_eq!(readme, table(SKILL), "skill.md's table is README.md's");
-        let codes: Vec<&str> = readme
-            .iter()
+    fn the_skill_lists_the_cli_exit_codes() {
+        let codes: Vec<&str> = SKILL
+            .lines()
+            .skip_while(|line| !line.ends_with("| Meaning |"))
+            .skip(2)
+            .take_while(|line| line.starts_with('|'))
             .map(|row| row.split('|').nth(1).unwrap().trim())
             .collect();
         let expected = [

@@ -21,7 +21,7 @@ Run `"$verify" restore`. Only this run's daemon and synthetic `saved` session ar
 - **Write.** The runner sends `restore-42` to `/bin/cat` and waits for a match followed by quiet. Save the running session's history.
 - **Stop.** Check that shutdown finishes and a nonempty `snapshot.ghostsnp` and companion `session.json` exist under the session ID in the private state tree. Capture the generation path before restarting.
 - **Reopen.** The new daemon must list exactly that ID. Read twice, compare the text with the live history, require `restored` and verify there is no PID. Sending input must fail with exit code 1. Remove the session and confirm its absence.
-- **Check other paths.** Run `cargo test -p server --test park --test read` for saved screen, history, bad files and version checks. Run `cargo test -p clankermux --test cli a_killed_server_restores_what_was_parked_after_a_change` for abrupt loss. Run `pnpm -C web/apps/client exec vitest run test/browser.test.ts -t 'server restart'` for browser recovery and gap reporting.
+- **Check other paths.** Run `cargo test -p server --test park --test read` for saved screen, history, bad files and version checks. Rename a restored session and restart immediately. Verify that both the new label and original screen survive. Run `cargo test -p clankermux --test cli a_killed_server_restores_what_was_parked_after_a_change` for abrupt loss. Run `pnpm -C web/apps/client exec vitest run test/browser.test.ts -t 'server restart'` for browser recovery and gap reporting.
 
 ## Gotchas
 

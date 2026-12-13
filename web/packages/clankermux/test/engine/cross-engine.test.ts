@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { beforeAll, expect, test } from "vitest";
 
-import { Decoder, ENGINE, Engine } from "../../src/engine/index.ts";
+import { Decoder, Engine } from "../../src/engine/index.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const fixtures = `${here}fixtures/`;
@@ -21,27 +21,11 @@ const EXPECTED_SIZE: Record<string, [number, number]> = {
 };
 
 test.each(names)(
-  "wasm decoder accepts the native encoder's %s snapshot",
-  (name) => {
-    const term = engine.decodeSnapshot(
-      readFileSync(`${fixtures}${name}.ghostsnp`)
-    );
-    expect([term.cols, term.rows]).toEqual(EXPECTED_SIZE[name] ?? [20, 5]);
-    expect(term.formatPlain()).toBe(
-      readFileSync(`${fixtures}${name}.txt`, "utf-8")
-    );
-    if (name === "basic") {
-      expect(term.title).toBe("fixture");
-    }
-    term.free();
-  }
-);
-
-test.each(names)(
-  "wasm decoder streams the native encoder's %s snapshot as small pieces arrive",
+  "wasm restores the native encoder's %s snapshot at arbitrary splits",
   (name) => {
     const bytes = readFileSync(`${fixtures}${name}.ghostsnp`);
-    for (const piece of [1, 7]) {
+    const expected = readFileSync(`${fixtures}${name}.txt`, "utf-8");
+    for (const piece of [1, 7, bytes.length]) {
       const decoder = new Decoder(engine, bytes.length);
       decoder.setMaxContinuationBytes(1 << 20);
       for (let pos = 0; pos < bytes.length; pos += piece) {
@@ -51,22 +35,19 @@ test.each(names)(
         }
       }
       expect(decoder.finished(), `${piece}-byte pieces`).toBe(true);
-      const restored = decoder.release()!;
-      expect(restored.formatPlain()).toBe(
-        readFileSync(`${fixtures}${name}.txt`, "utf-8")
-      );
-      restored.free();
+      const term = decoder.release()!;
+      expect([term.cols, term.rows]).toEqual(EXPECTED_SIZE[name] ?? [20, 5]);
+      expect(term.formatPlain()).toBe(expected);
+      if (name === "basic") {
+        expect(term.title).toBe("fixture");
+        expect(term.scrollbackMaxBytes).toBe(10_000);
+      } else if (name === "history") {
+        expect(term.scrollbackMaxBytes).toBe(10 * 1024 * 1024);
+      } else if (name === "continuation") {
+        term.write(new TextEncoder().encode("1mred"));
+        expect(term.formatPlain()).toBe("partialred");
+      }
+      term.free();
     }
   }
 );
-
-test("the wasm build reports the engine id", () => {
-  engine.scratch(engine.sizeOf("GhosttyString"), (out) => {
-    engine.check(
-      "ghostty_build_info",
-      engine.enumValue("GhosttyBuildInfo", "VERSION_STRING"),
-      out
-    );
-    expect(`ghostty-vt@${engine.readString(out)}`).toBe(ENGINE);
-  });
-});

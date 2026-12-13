@@ -25,7 +25,7 @@ Require both tests below to pass. They also run in `just check`. Rust can enumer
 Read [Stream, offsets and markers](../../../PROTOCOL.md#stream-offsets-and-markers). Each event is one exclusive call to `Stream::append` or `Stream::add_marker`.
 
 - `offset` counts all bytes. `retained_start` identifies the oldest byte that fits. `read` through `read_slices` must deliver each retained suffix exactly, including the empty suffix at the end. The test also queries one position beyond each boundary when possible.
-- `latest_seq` counts every marker. `markers_after` must return the retained sequence numbers and offsets in order for every marker cursor from zero to the latest. Markers at the first retained offset count, even when several resizes share that offset. `markers_retained_after` must reject any gap missing a marker.
+- `latest_seq` counts every marker. `markers_after` must return the retained sequence numbers and offsets in order for every marker cursor from zero to the latest. Markers at the first retained offset count, even when several resizes share that offset. At each queried byte offset, `seq_at` must count markers through that offset, with the last evicted sequence as its lower bound. `markers_retained_after` must reject any gap missing a marker.
 
 This checks sequential retention at the stated bounds. It omits exit ordering, marker payloads, counter overflow, concurrent clients, snapshot choice and delivery over the wire. Run [attach-resume](../verify-clankermux/features/attachments.md) for the viewer's outcome.
 

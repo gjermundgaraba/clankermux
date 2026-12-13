@@ -91,7 +91,7 @@ describe.each([
           gesture.press(term, { x: 0.2, y: 0.5 }, 1000);
           term.select(gesture.drag(term, { x: 5.6, y: 1.5 }));
           gesture.release(term, { x: 5.6, y: 1.5 });
-          gesture.free();
+          gesture.free(term);
         }
         expect(compare().lines.some((row) => row.selection !== undefined)).toBe(
           true

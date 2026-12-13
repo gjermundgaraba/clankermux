@@ -145,6 +145,30 @@ test("render state reports changed rows, styles, wide cells and the cursor", () 
   term.free();
 });
 
+test("individual SGR attributes and underline styles survive changes within a row", () => {
+  const term = engine.terminalNew(16, 2);
+  const state = new RenderState(engine);
+  try {
+    const attrs = [1, 2, 3, 5, 7, 8, 9, 53, 4, 21, "4:3", "4:4", "4:5"];
+    term.write(utf8(attrs.map((attr) => `\x1B[0;${attr}mx`).join("")));
+    const { cells } = state.update(term).lines[0]!;
+    expect(cells.slice(0, 8).map((c) => c.flags)).toEqual([
+      FLAG.BOLD,
+      FLAG.FAINT,
+      FLAG.ITALIC,
+      FLAG.BLINK,
+      FLAG.INVERSE,
+      FLAG.INVISIBLE,
+      FLAG.STRIKETHROUGH,
+      FLAG.OVERLINE,
+    ]);
+    expect(cells.slice(8, 13).map((c) => c.underline)).toEqual([1, 2, 3, 4, 5]);
+  } finally {
+    state.free();
+    term.free();
+  }
+});
+
 test("key names follow KeyboardEvent.code", () => {
   expect(keyName("KeyA")).toBe("A");
   expect(keyName("Digit0")).toBe("DIGIT_0");
@@ -410,7 +434,7 @@ test("a selection drags by cells, words and lines, copies wrapped lines whole, a
   expect(
     render.update(term).lines.every((l) => l.selection === undefined)
   ).toBe(true);
-  gesture.free();
+  gesture.free(term);
   render.free();
   term.free();
 });
@@ -426,20 +450,12 @@ test("scrollback budget lifts for cross-target page growth and stays bounded aft
   expect(fresh.scrollbackMaxBytes).toBe(1_234_567);
   fresh.free();
 
-  const basic = engine.decodeSnapshot(
-    readFileSync(`${here}fixtures/basic.ghostsnp`)
-  );
-  expect(basic.scrollbackMaxBytes).toBe(10_000);
-  basic.free();
-
-  const history = engine.decodeSnapshot(
-    readFileSync(`${here}fixtures/history.ghostsnp`)
-  );
-  expect(history.scrollbackMaxBytes).toBe(10 * 1024 * 1024);
-  history.free();
-
   const bytes = readFileSync(`${here}fixtures/scrollback-small.ghostsnp`);
-  const oneShot = engine.decodeSnapshot(bytes);
+  const decoder = new Decoder(engine, bytes.length);
+  decoder.push(bytes);
+  decoder.ready();
+  decoder.drainPages();
+  const oneShot = decoder.release()!;
   const oneShotBudget = oneShot.scrollbackMaxBytes!;
   expect(oneShotBudget).toBeGreaterThan(3 * 409_600);
   expect(oneShotBudget).toBeGreaterThanOrEqual(oneShot.primaryResidentBytes);

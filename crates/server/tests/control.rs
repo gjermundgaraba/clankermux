@@ -487,6 +487,32 @@ async fn malformed_requests_pipelining_and_the_hello_deadline() {
 }
 
 #[tokio::test]
+async fn closing_the_pty_rejects_blocked_input_and_keeps_the_screen() {
+    let server = start(fast_limits());
+    let mut c = client(&server).await;
+    let session = c
+        .create(json!({"argv": ["/bin/sh", "-c", "stty raw -echo; echo ready; exec sleep 60"], "on_exit": "keep"}))
+        .await;
+    wait_text(&mut c, &session.id, "ready").await;
+    let shared = server.registry.get(&session.id).unwrap();
+    let master = {
+        let s = shared.lock().unwrap();
+        std::sync::Arc::downgrade(&s.running().unwrap().pty.as_ref().unwrap().master)
+    };
+    c.send_json(FrameType::Request, 0, &json!({"id": 100, "method": "send", "params": {"session": session.id, "text": "x".repeat(60000)}})).await;
+    c.inspect(&session.id).await;
+    let mut ctl = client(&server).await;
+    ctl.ok("end", json!({"session": session.id})).await;
+    let (header, error) = c.recv_json().await;
+    assert_eq!(header.frame_type, FrameType::Error);
+    assert_eq!(error["id"], 100);
+    assert_eq!(error["code"], "internal");
+    inspect_until(&mut c, &session.id, |s| s.status == Status::Exited).await;
+    assert_eq!(c.read(&session.id, 0).await.text, "ready\n");
+    assert!(master.upgrade().is_none());
+}
+
+#[tokio::test]
 async fn write_replies_come_in_request_order() {
     let server = start(fast_limits());
     let mut c = client(&server).await;

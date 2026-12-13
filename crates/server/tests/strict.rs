@@ -25,6 +25,49 @@ async fn assert_untouched(c: &mut Client, id: &str) {
 }
 
 #[tokio::test]
+async fn positional_arrays_cannot_stand_in_for_client_objects() {
+    let server = start(fast_limits());
+    let mut c = Client::connect(&server).await;
+    c.send_json(
+        FrameType::Hello,
+        0,
+        &json!({"version":VERSION, "client":["t", "0"]}),
+    )
+    .await;
+    assert_eq!(c.expect_error(0).await, ErrorCode::InvalidRequest);
+    assert!(c.recv().await.is_none());
+
+    let mut c = client(&server).await;
+    c.send_json(FrameType::Request, 0, &json!([7, "list", {}]))
+        .await;
+    assert_eq!(c.expect_error(0).await, ErrorCode::InvalidRequest);
+    assert!(c.recv().await.is_none());
+
+    let mut c = client(&server).await;
+    let s = c.create(json!({"argv":["/bin/cat"]})).await;
+    assert_eq!(
+        c.err("label", json!([s.id, "changed"])).await,
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        c.err(
+            "wait",
+            json!({"session":s.id, "until":[true], "timeout_ms":0})
+        )
+        .await,
+        ErrorCode::InvalidRequest
+    );
+    c.open(1, json!({"session":s.id, "viewport":[120, 30]}))
+        .await;
+    assert_eq!(c.expect_error(1).await, ErrorCode::InvalidRequest);
+    c.open(1, json!({"session":s.id})).await;
+    c.bootstrap(1).await;
+    c.send_json(FrameType::Viewport, 1, &json!([120, 30])).await;
+    assert_eq!(c.expect_error(1).await, ErrorCode::InvalidRequest);
+    assert_untouched(&mut c, &s.id).await;
+}
+
+#[tokio::test]
 async fn an_unknown_field_in_hello_closes_the_connection() {
     let server = start(fast_limits());
     let hello =

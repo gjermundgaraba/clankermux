@@ -201,7 +201,7 @@ macro_rules! methods {
             /// for a method the protocol does not define.
             pub fn parse(method: &str, params: Value) -> Option<Result<Call, serde_json::Error>> {
                 Some(match method {
-                    $($name => serde_json::from_value(params).map(Call::$variant),)*
+                    $($name => crate::message::object(params).map(Call::$variant),)*
                     _ => return None,
                 })
             }
@@ -253,7 +253,7 @@ methods! {
         examples [("params/read", "read/running"), ("params/read-scoped", "read/truncated")],
         "The session's screen, history or last command, as text, VT or HTML.";
     Tail "tail" Read Watch (TailParams) -> Tail,
-        errors [InvalidRequest, NoSuchSession, Internal],
+        errors [InvalidRequest, NoSuchSession, Internal, LimitExceeded],
         examples [("params/tail", "tail/basic"), ("params/tail-from", "tail/truncated")],
         "The output stream as plain text, from a stream offset.";
     Record "record" Read Control (RecordParams) -> Recorded,
@@ -261,11 +261,11 @@ methods! {
         examples [("params/record", "recorded/basic")],
         "Returns the exit and newest output from a completed session's log, even after removal.";
     Send "send" Mutation Interact (SendParams) -> Sent,
-        errors [InvalidRequest, NoSuchSession, NotRunning, InputOverflow, Cancelled, Internal],
+        errors [InvalidRequest, NoSuchSession, NotRunning, InputOverflow, Cancelled, Internal, LimitExceeded],
         examples [("params/send", "sent/plain"), ("params/send-text", "sent/wait")],
         "Writes text, named keys or bytes to the PTY; with `wait`, answers when it ends.";
     Wait "wait" Read Control (WaitParams) -> Waited,
-        errors [InvalidRequest, NoSuchSession, NotRunning, Cancelled],
+        errors [InvalidRequest, NoSuchSession, NotRunning, Cancelled, LimitExceeded],
         examples [("params/wait", "waited/status-done"), ("params/wait-output", "waited/timeout")],
         "Answers when the session exits, its output matches, a record is in a state, a prompt shows or output stops.";
     Cancel "cancel" Mutation Control (CancelParams) -> Cancelled,

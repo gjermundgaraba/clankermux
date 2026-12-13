@@ -15,13 +15,13 @@ pub struct Completion {
     pub offset: u64,
 }
 
-pub fn create(dir: Option<&Path>, id: &str) -> io::Result<Option<File>> {
+pub fn create(dir: Option<&Path>, id: &str) -> io::Result<Option<tempfile::NamedTempFile>> {
     dir.map(|dir| {
-        File::options()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(dir.join(format!("{id}.log")))
+        tempfile::Builder::new()
+            .prefix(id)
+            .suffix(".log")
+            .rand_bytes(0)
+            .tempfile_in(dir)
     })
     .transpose()
 }

@@ -8,6 +8,7 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | --- | --- |
 | [mise](https://mise.jdx.dev) | installs zig, just and minisign from `mise.toml` (`mise install`) |
 | Rust | `rust-toolchain.toml`, which rustup installs on first use |
+| libclang | 18 or newer for the C23 headers in the bindings check |
 | pnpm | `packageManager` in `web/package.json`, Node from `.node-version` |
 | Playwright Chromium | run `just browsers` for the browser tests and smoke check |
 
@@ -17,9 +18,9 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | --- | --- |
 | `pnpm -C web check` | check formatting, type-aware lint rules and TypeScript across the web workspace |
 | `pnpm -C web format` | format the web workspace in place |
-| `just check` | rustfmt, bindings, PROTOCOL.md's generated tables, Clippy, the web checks, Rust and web tests (the demo page's in Playwright's Chromium among them; `CHROME` names another browser binary), web builds; required for every commit |
+| `just check` | check formatting, bindings, generated files, Clippy and the web workspace, run Rust and web tests including Playwright Chromium (`CHROME` selects a browser binary), and build the web packages. Required for every commit. |
 | `just measure` | benchmark a release build with the native clients and Playwright Chromium (also requires Python 3) |
-| `just protocol` | renders PROTOCOL.md's tables (between `generated` marks) from the protocol types in `crates/proto` |
+| `just protocol` | regenerate the tables in PROTOCOL.md, TypeScript wire types and typed examples from `crates/proto` |
 | `just release-build` | `target/release/clankermux` |
 | `just dev-serve` | release server: state and socket in `target/dev/`, `wss://127.0.0.1:7438/` with a self-signed certificate, origins `http://app.clankerspace-dev.localhost:10094` and `http://127.0.0.1:8787` |
 | `cd web/apps/client && pnpm build && pnpm serve` | demo page on `http://127.0.0.1:8787/?ws=wss://127.0.0.1:7438/`; after `just check`, which installs `web/` and builds the wasm |
@@ -32,13 +33,13 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 
 After `pnpm -C web install`, the [pre-commit hook](.githooks/pre-commit) runs `pnpm -C web check` on the entire workspace, including unstaged edits. In a regular clone the installer sets the local Git hooks path only if no path or custom hooks are present. If you manage your own hooks, add that command to your pre-commit checks.
 
-[Vite+](web/vite.config.ts) runs Ultracite's Oxfmt and Oxlint presets. Warnings, unused disable directives, import cycles and type errors fail the check. Run `pnpm -C web format` for formatting fixes, then review the diff before staging it. The protocol generator owns `src/proto/messages.ts` and the engine pin script owns `src/engine/pin.ts` in the package. Both stay out of the formatter and linter.
+[Vite+](web/vite.config.ts) runs Ultracite's Oxfmt and Oxlint presets. Warnings, unused disable directives, import cycles and type errors fail the check. Run `pnpm -C web format` for formatting fixes, then review the diff before staging it. The formatter and linter skip the generated files. In the web package, `just protocol` writes `src/proto/messages.ts` and `test/proto/messages.ts`. Edit the [shared message examples](crates/proto/vectors/messages.json) to change the typed examples. The engine pin script writes `src/engine/pin.ts`.
 
 The terminal client uses bit masks, ordered input writes and callbacks for browser and socket events. The config keeps these idioms and limits exceptions for type assertions to tests and code that crosses API boundaries. `just check` also checks the worker and control client with their own TypeScript environments.
 
 ### Measurements
 
-Run `just measure` on an otherwise idle machine. It reports a gap instead of a rate for an incomplete stream. The read timings include the Unix socket round trip and decoding the reply, before and after a server restart.
+Run `just measure` on an otherwise idle machine. Idle CPU covers the benchmark process, including the server and clients. The benchmark reports a gap for an incomplete stream. The read timings include the Unix socket round trip and decoding the reply, before and after a server restart.
 
 The browser test measures keydown to drawing the echoed glyph on the canvas over a local TLS WebSocket. It runs with an idle page, a continuous animation loop, and that loop plus 80 PTY updates per second. Each case reports 100 keys after five warmups, with p50, p95 and p99 in milliseconds. The task time covers the page main thread only. Physical display latency is outside the measurement.
 
@@ -46,16 +47,7 @@ The browser test measures keydown to drawing the echoed glyph on the canvas over
 
 `clankermux --help` lists the commands and `clankermux <command> --help` their flags. `clankermux skill show` prints a guide for agents, and `clankermux api list` and `clankermux api describe METHOD` describe the server's methods.
 
-| Exit code | Meaning |
-| --- | --- |
-| 0 | Done |
-| 1 | Failed: the server refused the request, or the connection broke |
-| 2 | Usage: arguments clap or the command cannot use, or no session given outside a session |
-| 3 | The session named no session, or several |
-| 4 | The server cannot be reached |
-| 124 | A wait timed out |
-| 130 | A wait was cancelled with Ctrl-C |
-| child's | A wait that ended with the session's exit (`wait --exit`, `send --exit`, `create --wait`): its code, or 128 plus the signal's number; 1 for a `restored` session, which has none |
+See the [exit codes](crates/clankermux/src/skill.md#exit-codes) for timeouts, cancellation and child status.
 
 ## Completed output
 

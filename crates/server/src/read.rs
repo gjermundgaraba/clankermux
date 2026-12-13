@@ -61,20 +61,6 @@ fn unavailable(message: &str) -> Fail {
     (ErrorCode::ScopeUnavailable, message.into())
 }
 
-fn text_lines(text: &str, skip: usize) -> String {
-    let mut out = String::with_capacity(text.len() + 1);
-    for (i, line) in text.lines().skip(skip).enumerate() {
-        if i > 0 {
-            out.push('\n');
-        }
-        out.push_str(line);
-    }
-    if !out.is_empty() {
-        out.push('\n');
-    }
-    out
-}
-
 struct Text {
     text: String,
     truncated: bool,
@@ -102,6 +88,14 @@ impl Rows {
             (ReadScope::Alternate, None) => Rows::Alternate,
             (ReadScope::LastCommand, None) => Rows::LastCommand,
         })
+    }
+}
+
+fn newest_lines(mut history: String, lines: usize) -> String {
+    let body = history.strip_suffix('\n').unwrap_or(&history);
+    match body.rmatch_indices('\n').nth(lines - 1) {
+        Some((end, _)) => history.split_off(end + 1),
+        None => history,
     }
 }
 
@@ -144,11 +138,13 @@ fn from_terminal(term: &Term, rows: Rows, format: ReadFormat, budget: usize) -> 
             && from.0 > 0
             && run(term.history_start(0).map_err(internal)?)?.is_empty()
         {
-            let history = run(ScrollbackRow(0))?;
-            text_lines(&history, history.lines().count().saturating_sub(lines))
+            newest_lines(run(ScrollbackRow(0))?, lines)
         } else {
-            text_lines(&run(from)?, 0)
+            run(from)?
         };
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
         let truncated = fit_json(&mut text, budget);
         return Ok(Text { text, truncated });
     }
@@ -231,7 +227,9 @@ fn replay(
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct ReadKey {
-    params: ReadParams,
+    session: String,
+    rows: Rows,
+    format: ReadFormat,
     file: Option<FileStamp>,
 }
 
@@ -262,6 +260,18 @@ pub fn read(registry: &Registry, p: ReadParams) -> Result<Arc<proto::Read>, Fail
     let budget = proto::cap(limits.max_frame).saturating_sub(REPLY_MARGIN);
     let session = registry.get(&p.session)?;
     let s = session.lock().unwrap();
+    let revision = s.revision;
+    let mut key = ReadKey {
+        session: p.session,
+        rows,
+        format,
+        file: None,
+    };
+    if (rows == Rows::LastCommand || s.live().is_some())
+        && let Some(read) = registry.reads.get(&key, revision)
+    {
+        return Ok(read);
+    }
     let size = s.size();
     let status = s.status();
     let offset = s.cursor().offset;
@@ -272,16 +282,6 @@ pub fn read(registry: &Registry, p: ReadParams) -> Result<Arc<proto::Read>, Fail
             y: at.row,
         }
     });
-    let revision = s.revision;
-    let mut key = ReadKey {
-        params: p,
-        file: None,
-    };
-    if (rows == Rows::LastCommand || s.live().is_some())
-        && let Some(read) = registry.reads.get(&key, revision)
-    {
-        return Ok(read);
-    }
     let Text { text, truncated } = match (rows, &s.body) {
         (Rows::LastCommand, _) => {
             let (bytes, gone) = last_command_bytes(&s)?;
@@ -422,6 +422,12 @@ pub fn tail(registry: &Registry, p: &TailParams) -> Result<proto::Tail, Fail> {
             s.exited_at.is_some(),
         )
     });
+    if consumed == 0 && !unfinished && start < end {
+        return Err((
+            ErrorCode::LimitExceeded,
+            "sequence exceeds max_frame".into(),
+        ));
+    }
     let next = start + consumed as u64;
     Ok(proto::Tail {
         text: filter.out,
@@ -470,16 +476,19 @@ impl Filter {
             consumed,
             unfinished: false,
         };
-        let mut boundary = 0;
+        let mut boundary = (0, 0);
         let mut consumed = 0;
         for mut bytes in chunks {
             while let Some((&byte, rest)) = bytes.split_first() {
                 if self.vt == Vt::Ground && self.utf8.is_empty() {
-                    boundary = consumed;
-                    if consumed >= max {
+                    let continuing_crlf = self.previous == Some(b'\r')
+                        && consumed > boundary.0 + 1
+                        && matches!(byte, b'\n' | 0x1b);
+                    boundary = (consumed, self.out.len());
+                    if consumed >= max && !self.skip_cut && !continuing_crlf {
                         return done(consumed);
                     }
-                    if !self.skip_cut {
+                    if !self.skip_cut && consumed < max {
                         let limit = bytes.len().min(max - consumed).min(budget - self.json);
                         let n = self.plain(&bytes[..limit]);
                         if n > 0 {
@@ -489,16 +498,14 @@ impl Filter {
                         }
                     }
                 }
-                let mark = (self.out.len(), self.json);
                 match self.vt.feed(byte) {
                     Feed::Text => self.ground(byte),
                     Feed::Escape => self.interrupt(),
                     Feed::Sequence => {}
                 }
                 if self.json > budget {
-                    self.out.truncate(mark.0);
-                    self.json = mark.1;
-                    return done(boundary);
+                    self.out.truncate(boundary.1);
+                    return done(boundary.0);
                 }
                 consumed += 1;
                 bytes = rest;
@@ -508,15 +515,17 @@ impl Filter {
             return done(consumed);
         }
         if !ended {
+            self.out.truncate(boundary.1);
             return Ran {
-                consumed: boundary,
+                consumed: boundary.0,
                 unfinished: true,
             };
         }
         if !self.utf8.is_empty() {
             self.utf8.clear();
             if self.json + 3 > budget {
-                return done(boundary);
+                self.out.truncate(boundary.1);
+                return done(boundary.0);
             }
             self.emit('\u{fffd}');
         }
@@ -599,6 +608,7 @@ impl Filter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn fitting_keeps_the_newest_lines_or_the_tail_of_one() {
@@ -699,6 +709,43 @@ mod tests {
             let mut f = Filter::new(None, true);
             f.run([cut], 99, usize::MAX, false);
             assert_eq!(f.out, text);
+        }
+    }
+
+    #[test]
+    fn pages_commit_only_the_text_before_the_returned_cursor() {
+        assert_eq!(filter(b"a\x1b[\n1", 99, false), ("a".into(), 1, true));
+        let mut f = Filter::new(None, false);
+        let page = f.run([b"a\x1b[\n\t1m".as_slice()], 99, 3, false);
+        assert_eq!((f.out.as_str(), page.consumed), ("a", 1));
+        let mut f = Filter::new(None, true);
+        let page = f.run([b"cut\nnext".as_slice()], 1, 99, false);
+        assert_eq!((f.out.as_str(), page.consumed), ("", 4));
+    }
+
+    proptest! {
+        #[test]
+        fn tail_pages_reassemble_across_control_sequences(
+            tokens in prop::collection::vec(prop::sample::select(vec![
+                "a", "é", "🦀", "\t", "\n", "\r", "\r\x1b[K\n", "\x1b[31m",
+                "\x1b[1\n2m", "\x1b]0;title\x07", "\x1b[m", "\\", "\"",
+            ]), 1..64),
+            max in 1..32usize,
+            split in 0..128usize,
+        ) {
+            let text = tokens.concat();
+            let bytes = text.as_bytes();
+            let mut at = 0;
+            let mut joined = String::new();
+            while at < bytes.len() {
+                let mut page = Filter::new(bytes[..at].last().copied(), false);
+                let mid = split.clamp(at, bytes.len());
+                let result = page.run([&bytes[at..mid], &bytes[mid..]], max, usize::MAX, false);
+                prop_assert!(result.consumed > 0);
+                at += result.consumed;
+                joined.push_str(&page.out);
+            }
+            prop_assert_eq!(joined, filter(bytes, usize::MAX, false).0);
         }
     }
 }

@@ -547,6 +547,56 @@ test("after a restart the events cannot be replayed: the gap is posted and the s
   });
 });
 
+test.each(["initial", "gap"])(
+  "a disconnect during %s paging retries the session refresh without repeating events",
+  async (refresh) => {
+    const worker = await start();
+    if (refresh === "gap") {
+      await (await socket(0)).serve([session("old")]);
+      await vi.waitFor(() => {
+        expect(worker.sessions()).toEqual([session("old")]);
+      });
+      worker.send({ type: "reconnect" });
+    }
+    const index = refresh === "gap" ? 1 : 0;
+    const interrupted = await socket(index);
+    await interrupted.welcome("j");
+    const subscribe = await interrupted.request("subscribe");
+    interrupted.push(FrameType.Reply, 0, {
+      id: subscribe.id,
+      result: {
+        oldest: 1,
+        latest: 2,
+        ...(refresh === "gap"
+          ? { gap: true }
+          : { sessions: [session("a")], next: "a" }),
+      },
+    });
+    await interrupted.request("list");
+    const bell = { seq: 3, event: "bell", id: "a" };
+    interrupted.push(FrameType.Event, 0, bell);
+    interrupted.close();
+    const retry = await socket(index + 1);
+    await retry.serve([], { incarnation: "j", latest: 3 });
+    expect((await retry.request("subscribe")).params).toEqual({
+      after: 3,
+      incarnation: "j",
+    });
+    const list = await retry.request("list");
+    expect(list.params).toEqual({});
+    const sessions = [session("b"), session("c")];
+    retry.push(FrameType.Reply, 0, { id: list.id, result: { sessions } });
+    await vi.waitFor(() => {
+      expect(worker.connectionLinks().at(-1)?.state).toBe("connected");
+    });
+    expect(worker.sessions()).toEqual(sessions);
+    expect(worker.events()).toEqual([bell]);
+    expect(worker.of("gap")).toEqual(
+      refresh === "gap" ? [{ type: "gap", incarnation: "j" }] : []
+    );
+  }
+);
+
 test("ack on focus: only when the page opted in, the terminal has the focus and its session wants the user with done or error", async () => {
   const worker = await start();
   worker.mount(1, "s", { ackOnFocus: true });
@@ -633,6 +683,19 @@ test("ack on focus: only when the page opted in, the terminal has the focus and 
     setTimeout(resolve, 20);
   });
   expect(acks()).toHaveLength(2);
+
+  server.close();
+  worker.to(1, { type: "focus", focused: true });
+  const next = await socket(1);
+  await next.serve([], { latest: 5 });
+  next.push(FrameType.Attached, await next.opened("s"), {
+    offset: 0,
+    marker: 0,
+    cols: 10,
+    rows: 3,
+    session: done,
+  });
+  expect((await next.request("ack")).params).toEqual({ session: "s" });
 });
 
 test("a read-only terminal repaints locally without reporting its viewport or sending input", async () => {
@@ -1647,6 +1710,32 @@ test("on the alternate screen the wheel is arrow keys and Shift+PageUp is a key"
     setTimeout(resolve, 50);
   });
   expect(inputs()).toHaveLength(3);
+});
+
+test("unmounting after a click releases the gesture and all its WASM event handles", async () => {
+  const worker = await start();
+  worker.mount(1, "s");
+  const server = await socket(0);
+  await server.serve([session("s")]);
+  bootstrap(server, await server.opened("s"), session("s"));
+  const calls = vi.spyOn(Engine.prototype, "call");
+  try {
+    const at = { x: 1, y: 0 };
+    worker.to(1, { type: "select", action: "press", at, time: 0 });
+    worker.to(1, { type: "select", action: "release", at, time: 1, copy: 1 });
+    worker.send({ type: "unmount", mount: 1 });
+    const count = (name: string) =>
+      calls.mock.calls.filter(([call]) => call === name).length;
+    for (const handle of [
+      "ghostty_selection_gesture",
+      "ghostty_selection_gesture_event",
+    ]) {
+      expect(count(`${handle}_new`)).toBeGreaterThan(0);
+      expect(count(`${handle}_free`)).toBe(count(`${handle}_new`));
+    }
+  } finally {
+    calls.mockRestore();
+  }
 });
 
 test("a drag selects and copies on release; a click, input or a new screen clears it", async () => {
@@ -2994,7 +3083,7 @@ test("mouse tracking transitions notify the page and forward SGR events instead 
 
   pushOutput("\x1B[?1000h\x1B[?1006h");
   expect(tracking()).toEqual(["click", "drag", "any", "none", "click"]);
-  server.push(FrameType.Exited, channel, { code: 0 });
+  server.push(FrameType.Exited, channel, { seq: 1, offset, exit: { code: 0 } });
   expect(tracking()).toEqual(["click", "drag", "any", "none", "click", "none"]);
 
   worker.send({ type: "unmount", mount: 1 });

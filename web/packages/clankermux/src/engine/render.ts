@@ -1,7 +1,7 @@
 import { EngineError } from "./terminal.ts";
 import type { BitField, Engine, Scrollbar, Terminal } from "./terminal.ts";
 
-export const FLAG = {
+const STYLE_FLAGS = {
   BOLD: 1,
   ITALIC: 2,
   FAINT: 4,
@@ -10,6 +10,10 @@ export const FLAG = {
   INVISIBLE: 32,
   STRIKETHROUGH: 64,
   OVERLINE: 128,
+} as const;
+
+export const FLAG = {
+  ...STYLE_FLAGS,
   WIDE: 256,
   SPACER: 512,
 } as const;
@@ -28,16 +32,6 @@ export interface Cell {
 }
 
 const CURSOR_STYLES = ["bar", "block", "underline", "block_hollow"] as const;
-const STYLE_FLAGS = [
-  "bold",
-  "italic",
-  "faint",
-  "blink",
-  "inverse",
-  "invisible",
-  "strikethrough",
-  "overline",
-] as const;
 type CursorStyle = (typeof CURSOR_STYLES)[number];
 
 export interface FrameRow<Cells = Cell[]> {
@@ -85,20 +79,35 @@ export interface PackedCells {
 }
 export type PackedFrame = Frame<PackedCells>;
 
-function scratchLayout(
-  e: Engine,
-  types: string[]
-): { offsets: number[]; size: number } {
-  const offsets: number[] = [];
-  let size = 0;
-  for (const name of types) {
-    const align = e.alignOf(name);
-    size = Math.ceil(size / align) * align;
-    offsets.push(size);
-    size += e.sizeOf(name);
+function cellReader({ lsb, width }: BitField) {
+  const offset = Math.max(0, Math.ceil((lsb + width) / 8) - 4);
+  const shift = lsb - 8 * offset;
+  if (shift < 0 || width > 31) {
+    throw new Error("unsupported cell field width");
   }
-  return { offsets, size };
+  const mask = 2 ** width - 1;
+  return (view: DataView, ptr: number) =>
+    (view.getUint32(ptr + offset, true) >>> shift) & mask;
 }
+
+function scratchLayout(e: Engine) {
+  let size = 0;
+  const reserve = (name: string) => {
+    const align = e.alignOf(name);
+    const offset = Math.ceil(size / align) * align;
+    size = offset + e.sizeOf(name);
+    return offset;
+  };
+  return {
+    raw: reserve("GhosttyCell"),
+    color: reserve("GhosttyColorRgb"),
+    style: reserve("GhosttyStyle"),
+    buffer: reserve("GhosttyBuffer"),
+    utf8: size,
+  };
+}
+
+const decoder = new TextDecoder();
 
 export function packedText(cells: PackedCells, x: number): string {
   const code = cells.data[x * PACKED_STRIDE + PACKED_TEXT]!;
@@ -120,16 +129,13 @@ export class RenderState {
   };
   private readonly tags: { codepoint: number; grapheme: number };
   private readonly wide: { wide: number; tail: number };
-  private readonly cell: {
-    tag: BitField;
-    codepoint: BitField;
-    wide: BitField;
-    styleId: BitField;
-  };
-  private readonly style: Record<
-    (typeof STYLE_FLAGS)[number] | "underline",
-    BitField
+  private readonly cell: Record<
+    "tag" | "codepoint" | "wide" | "styleId",
+    ReturnType<typeof cellReader>
   >;
+  private readonly styleFlags: { mask: number; flag: number }[];
+  private readonly underline: { shift: number; mask: number };
+  private readonly layout: ReturnType<typeof scratchLayout>;
   private readonly cursorStyles: Map<number, CursorStyle>;
 
   readonly engine: Engine;
@@ -168,22 +174,20 @@ export class RenderState {
       tail: engine.enumValue("GhosttyCellWide", "SPACER_TAIL"),
     };
     this.cell = {
-      tag: engine.bits("GhosttyCell", "content_tag"),
-      codepoint: engine.bits(
-        "GhosttyCell",
-        "content",
-        "CODEPOINT",
-        "codepoint"
+      tag: cellReader(engine.bits("GhosttyCell", "content_tag")),
+      codepoint: cellReader(
+        engine.bits("GhosttyCell", "content", "CODEPOINT", "codepoint")
       ),
-      wide: engine.bits("GhosttyCell", "wide"),
-      styleId: engine.bits("GhosttyCell", "style_id"),
+      wide: cellReader(engine.bits("GhosttyCell", "wide")),
+      styleId: cellReader(engine.bits("GhosttyCell", "style_id")),
     };
-    this.style = Object.fromEntries(
-      [...STYLE_FLAGS, "underline" as const].map((key) => [
-        key,
-        engine.bits("GhosttyStyleFlags", key),
-      ])
-    ) as typeof this.style;
+    this.layout = scratchLayout(engine);
+    this.styleFlags = Object.entries(STYLE_FLAGS).map(([name, flag]) => ({
+      mask: 1 << engine.bits("GhosttyStyleFlags", name.toLowerCase()).lsb,
+      flag,
+    }));
+    const underline = engine.bits("GhosttyStyleFlags", "underline");
+    this.underline = { shift: underline.lsb, mask: 2 ** underline.width - 1 };
     this.cursorStyles = new Map(
       CURSOR_STYLES.map((style) => [
         engine.enumValue("GhosttyCursorStyle", style.toUpperCase()),
@@ -388,17 +392,13 @@ export class RenderState {
     });
     let count = 0;
     const utf8Cap = 64;
-    const layout = scratchLayout(e, [
-      "GhosttyCell",
-      "GhosttyColorRgb",
-      "GhosttyStyle",
-      "GhosttyBuffer",
-    ]);
-    e.scratch(layout.size + utf8Cap, (scratch) => {
-      const [raw, color, style, buffer] = layout.offsets.map(
-        (offset) => scratch + offset
-      ) as [number, number, number, number];
-      const utf8 = scratch + layout.size;
+    const { layout } = this;
+    e.scratch(layout.utf8 + utf8Cap, (scratch) => {
+      const raw = scratch + layout.raw;
+      const color = scratch + layout.color;
+      const style = scratch + layout.style;
+      const buffer = scratch + layout.buffer;
+      const utf8 = scratch + layout.utf8;
       let previousStyle = -1;
       let fg = NO_COLOR;
       let bg = NO_COLOR;
@@ -414,16 +414,17 @@ export class RenderState {
           this.keys.cell.RAW!,
           raw
         );
-        const tag = e.readBits(raw, this.cell.tag);
-        const wide = e.readBits(raw, this.cell.wide);
+        const { view } = e;
+        const tag = this.cell.tag(view, raw);
+        const wide = this.cell.wide(view, raw);
+        const styleId = this.cell.styleId(view, raw);
         let codepoint = 0;
         let text = "";
         if (tag === this.tags.codepoint) {
-          codepoint = e.readBits(raw, this.cell.codepoint);
+          codepoint = this.cell.codepoint(view, raw);
         } else if (tag === this.tags.grapheme) {
           text = this.graphemes(buffer, utf8, utf8Cap);
         }
-        const styleId = e.readBits(raw, this.cell.styleId);
         const textCell =
           tag === this.tags.codepoint || tag === this.tags.grapheme;
         if (!textCell || styleId !== previousStyle) {
@@ -439,13 +440,13 @@ export class RenderState {
               this.keys.cell.STYLE!,
               style
             );
-            const at = style + e.offsetOf("GhosttyStyle", "flags");
-            for (const key of STYLE_FLAGS) {
-              if (e.readBits(at, this.style[key])) {
-                styleFlags |= FLAG[key.toUpperCase() as Uppercase<typeof key>];
+            const bits = e.field("GhosttyStyle", style, "flags");
+            for (const { mask, flag } of this.styleFlags) {
+              if (bits & mask) {
+                styleFlags |= flag;
               }
             }
-            underline = e.readBits(at, this.style.underline);
+            underline = (bits >>> this.underline.shift) & this.underline.mask;
           }
         }
         let flags = styleFlags;
@@ -463,19 +464,9 @@ export class RenderState {
 
   private color(key: number, out: number): number {
     const e = this.engine;
-    const code = e.call(
-      "ghostty_render_state_row_cells_get",
-      this.cells,
-      key,
-      out
-    );
-    if (code === e.result.NO_VALUE) {
-      return NO_COLOR;
-    }
-    if (code !== e.result.SUCCESS) {
-      throw new EngineError("ghostty_render_state_row_cells_get", code);
-    }
-    return e.readRgb(out);
+    return e.present("ghostty_render_state_row_cells_get", this.cells, key, out)
+      ? e.readRgb(out)
+      : NO_COLOR;
   }
 
   private graphemes(buffer: number, utf8: number, cap: number): string {
@@ -491,13 +482,13 @@ export class RenderState {
     );
     if (code === e.result.SUCCESS) {
       const len = e.field("GhosttyBuffer", buffer, "len");
-      return new TextDecoder().decode(e.memory.slice(utf8, utf8 + len));
+      return decoder.decode(e.memory.subarray(utf8, utf8 + len));
     }
     if (code !== e.result.OUT_OF_SPACE) {
       throw new EngineError("ghostty_render_state_row_cells_get", code);
     }
     const needed = e.field("GhosttyBuffer", buffer, "len");
-    return new TextDecoder().decode(
+    return decoder.decode(
       e.growing(
         "ghostty_render_state_row_cells_get",
         needed,

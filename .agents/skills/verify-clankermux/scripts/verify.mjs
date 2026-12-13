@@ -4,11 +4,11 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { pageServer } from "../../../../web/apps/client/scripts/serve.ts";
 import { listeningOn } from "../../../../web/packages/clankermux/test/client/listening.ts";
 
 const journeys = { sessions, output, status, restore, attach, browser };
@@ -291,13 +291,7 @@ function echoesVisible(rows) {
 
 async function browser(lab) {
   const { chromium } = createRequire(join(web, "package.json"))("playwright-core");
-  const types = new Map([["index.html", "text/html"], ["main.js", "text/javascript"], ["worker.js", "text/javascript"], ["ghostty-vt.wasm", "application/wasm"]]);
-  const assets = new Map([...types.keys()].map((file) => [file, readFileSync(join(web, "dist", file))]));
-  const site = createServer((req, res) => {
-    const file = new URL(req.url, "http://localhost").pathname.slice(1) || "index.html";
-    if (!assets.has(file)) return res.writeHead(404).end();
-    res.writeHead(200, { "Content-Type": types.get(file) }).end(assets.get(file));
-  });
+  const site = pageServer();
   site.listen(0, "127.0.0.1");
   await once(site, "listening");
   let chrome;
@@ -336,6 +330,7 @@ async function browser(lab) {
     await page.getByText("connected, running", { exact: true }).waitFor();
     assert.equal(new URL(page.url()).searchParams.get("session"), id);
     await proof("selected");
+    assert(await sessions.locator('option[value=""]').isDisabled(), "the picker can hide the active session");
     const peer = await open(page.url());
     await peer.getByText("connected, running", { exact: true }).waitFor();
     await until("two viewers", () => lab.inspect(id).attachments.length === 2);

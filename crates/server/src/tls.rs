@@ -24,6 +24,7 @@ impl Source {
         match self {
             Source::Files { cert, key } => {
                 let mut pem = std::fs::read(key)?;
+                pem.push(b'\n');
                 pem.extend(std::fs::read(cert)?);
                 Ok(Cert::Pem(pem))
             }

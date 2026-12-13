@@ -38,7 +38,7 @@ pub struct Writer {
     tx: mpsc::UnboundedSender<Outgoing>,
     queued: Arc<AtomicUsize>,
     drained: Arc<Notify>,
-    ceiling: usize,
+    max_frame: usize,
     overflow: Arc<Notify>,
     closing: Arc<AtomicBool>,
 }
@@ -49,7 +49,7 @@ impl Writer {
             return false;
         }
         let queued = self.queued.fetch_add(frame.len(), Ordering::AcqRel) + frame.len();
-        if queued > self.ceiling {
+        if queued > HIGH_WATER + 4 * self.max_frame {
             self.closing.store(true, Ordering::Release);
             self.overflow.notify_one();
         }
@@ -77,7 +77,15 @@ impl Writer {
     }
 
     pub fn reply(&self, id: i64, result: impl serde::Serialize) {
-        self.send_json(FrameType::Reply, 0, &proto::Reply { id, result });
+        let frame = encode_json_frame(FrameType::Reply, 0, &proto::Reply { id, result });
+        if frame.len() - proto::HEADER_LEN > self.max_frame {
+            self.reject(
+                id,
+                (ErrorCode::LimitExceeded, "reply exceeds max_frame".into()),
+            );
+        } else {
+            self.send(frame);
+        }
     }
 
     pub fn reject(&self, id: i64, (code, message): Fail) {
@@ -187,7 +195,7 @@ pub(crate) async fn serve_with_access(
         tx,
         queued: Arc::new(AtomicUsize::new(0)),
         drained: Arc::new(Notify::new()),
-        ceiling: HIGH_WATER + 4 * proto::cap(limits.max_frame),
+        max_frame: proto::cap(limits.max_frame),
         overflow: Arc::new(Notify::new()),
         closing: Arc::new(AtomicBool::new(false)),
     };
@@ -400,7 +408,7 @@ impl Connection {
     }
 
     fn request(&mut self, payload: &[u8]) -> ControlFlow<()> {
-        let request: proto::Request = match serde_json::from_slice(payload) {
+        let request: proto::Request = match proto::decode_object(payload) {
             Ok(request) => request,
             Err(err) => {
                 let message = format!("malformed request: {err}");
@@ -496,7 +504,7 @@ impl Connection {
             self.error(channel, ErrorCode::Internal, "server stopping");
             return;
         }
-        let mut open: Open = match serde_json::from_slice(payload) {
+        let mut open: Open = match proto::decode_object(payload) {
             Ok(open) => open,
             Err(err) => {
                 self.error(
@@ -578,7 +586,8 @@ impl Connection {
             let mut s = session.lock().unwrap();
             let pushed = s
                 .running()
-                .map(|live| live.input.push(payload.to_vec(), None));
+                .and_then(session::Live::input)
+                .map(|input| input.push(payload.to_vec(), None));
             if let Ok(Some(())) = pushed {
                 s.touch();
                 if let Some(a) = s.attached.iter_mut().find(|a| a.id == id) {
@@ -598,7 +607,7 @@ impl Connection {
         if self.handle(channel).is_none() {
             return;
         }
-        let viewport: Viewport = match serde_json::from_slice(payload) {
+        let viewport: Viewport = match proto::decode_object(payload) {
             Ok(viewport) => viewport,
             Err(err) => {
                 self.end(

@@ -141,12 +141,17 @@ fn read_session_json(path: &Path) -> io::Result<ParkFile> {
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
-pub fn rewrite_records(snapshot: &Path, records: Vec<proto::StatusRecord>) -> io::Result<()> {
+pub fn rewrite_metadata(
+    snapshot: &Path,
+    label: String,
+    records: Vec<proto::StatusRecord>,
+) -> io::Result<()> {
     let dir = snapshot
         .parent()
         .ok_or_else(|| io::Error::other("no generation directory"))?;
     let path = dir.join(SESSION_JSON);
     let mut file = read_session_json(&path)?;
+    file.session.label = label;
     file.session.program_status = Some(records);
     let temp = dir.join(format!(".{SESSION_JSON}"));
     let _ = fs::remove_file(&temp);

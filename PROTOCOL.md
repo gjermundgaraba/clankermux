@@ -131,10 +131,10 @@ processed and answered.
 | `label`     | mutation | control  | `session, label`                                                  | Session                | `invalid_request`, `no_such_session`, `limit_exceeded`, `read_only` |
 | `resize`    | mutation | control  | `session, cols?, rows?, policy?`                                  | `{}`                   | `invalid_request`, `no_such_session`, `not_running`, `read_only` |
 | `read`      | read     | watch    | `session, scrollback?, format?, scope?`                           | Read                   | `invalid_request`, `no_such_session`, `scope_unavailable`, `internal` |
-| `tail`      | read     | watch    | `session, after, max_bytes?`                                      | Tail                   | `invalid_request`, `no_such_session`, `internal` |
+| `tail`      | read     | watch    | `session, after, max_bytes?`                                      | Tail                   | `invalid_request`, `no_such_session`, `internal`, `limit_exceeded` |
 | `record`    | read     | control  | `session, after, max_bytes?`                                      | Recorded               | `invalid_request`, `no_such_session`, `internal`, `read_only` |
-| `send`      | mutation | interact | `session, text?, keys?, data?, paste?, wait?`                     | Sent                   | `invalid_request`, `no_such_session`, `not_running`, `input_overflow`, `cancelled`, `internal`, `read_only` |
-| `wait`      | read     | control  | `session, until, after?, timeout_ms?`                             | Waited                 | `invalid_request`, `no_such_session`, `not_running`, `cancelled`, `read_only` |
+| `send`      | mutation | interact | `session, text?, keys?, data?, paste?, wait?`                     | Sent                   | `invalid_request`, `no_such_session`, `not_running`, `input_overflow`, `cancelled`, `internal`, `limit_exceeded`, `read_only` |
+| `wait`      | read     | control  | `session, until, after?, timeout_ms?`                             | Waited                 | `invalid_request`, `no_such_session`, `not_running`, `cancelled`, `limit_exceeded`, `read_only` |
 | `cancel`    | mutation | control  | `id`                                                              | `{cancelled}`          | `invalid_request`, `read_only` |
 | `detach`    | mutation | control  | `session, channel, reason?`                                       | `{}`                   | `invalid_request`, `no_such_session`, `no_such_attachment`, `limit_exceeded`, `read_only` |
 | `subscribe` | stream   | watch    | `after?, incarnation?`                                            | Subscribed             | `invalid_request` |
@@ -216,8 +216,11 @@ processed and answered.
   not finished. Otherwise the next call returns more. It ends at the first
   boundary (outside any escape sequence or character) at or past
   `max_bytes` stream bytes (default 65536, at least 1), so a sequence
-  across the limit is taken whole, or sooner to keep the reply under
-  `limits.max_frame`. A sequence or character still unfinished at the
+  across the limit is taken whole. At a truncated start the filter finishes
+  skipping the cut line. If a sequence separates CR from LF, the filter
+  consumes the following LF with the sequence. The page may end sooner
+  to fit `limits.max_frame`. A single sequence too large for a page
+  returns `limit_exceeded`. A sequence or character still unfinished at the
   end is left for the next call, unless the stream has ended. Works for
   every status: an exited session keeps its stream until it is removed;
   a session loaded from a park file has none, so `text` is empty and
@@ -280,7 +283,10 @@ processed and answered.
     the oldest retained byte when that is gone. Text more than 256 KiB
     behind the newest may be dropped from the search, and a `regex` match
     is found when it starts at most 64 KiB before the output that
-    completes it. An `after` inside an escape sequence reads the rest of
+    completes it. On an empty plain-text stream a zero-width match
+    points to the scanned offset. If the encoded reply exceeds
+    `max_frame`, `wait` and `send` with `wait` return `limit_exceeded`.
+    Input already queued by `send` remains queued. An `after` inside an escape sequence reads the rest of
     it as text;
   - `status: {states, record?}`: a program status record, or the record
     with id `record`, is in one of `states` (`idle`, `working`, `done`,
@@ -708,8 +714,8 @@ incarnation, `OPEN.resume.offset` lies within the retained stream, and
 every marker with `seq` above `OPEN.resume.marker` is retained. Otherwise
 a snapshot follows. A client tells them apart by `snapshot_bytes`: present
 (even 0) for a snapshot, absent for a resume. Under the server's incarnation, a `marker` above the session's
-latest `seq` fails with `invalid_request`; a cursor from another
-incarnation is not compared.
+latest `seq` fails with `invalid_request` before the viewport takes effect.
+A cursor from another incarnation is not compared.
 
 ### Bootstrap from a snapshot
 
@@ -1041,7 +1047,7 @@ an attachment channel it ends the attachment, except `read_only`,
 | `protocol_error`     | A connection error under Framing; the connection closes. |
 | `version_mismatch`   | `HELLO.version` is not 2; the connection closes. |
 | `invalid_request`    | Malformed payload, a field the protocol does not define, unknown method, a resume marker above the session's latest, a `subscribe` `after` above the latest event, `read` with `scrollback` and a scope other than `screen`, or `tail` or `record` from past the stream's end or with an invalid `max_bytes`. |
-| `limit_exceeded`     | `label`, `text` or `attachments` exceeded, or a snapshot failed. |
+| `limit_exceeded`     | `label`, `text`, `attachments` or the reply size limit exceeded, or a snapshot failed. |
 | `no_such_session`    | No session (or completed log for `record`) has the id. |
 | `no_such_attachment` | `detach` named no open attachment of the session. |
 | `not_running`        | `status` is not `running`, or the stream has ended; for a wait, nothing matched before the stream ended. |

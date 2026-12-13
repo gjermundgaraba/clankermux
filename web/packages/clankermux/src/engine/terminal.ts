@@ -295,20 +295,6 @@ export class Engine {
     return { lsb: top.lsb + nested.lsb, width: nested.width };
   }
 
-  readBits(ptr: number, field: BitField): number {
-    const offset = Math.max(0, Math.ceil((field.lsb + field.width) / 8) - 4);
-    const bit = field.lsb - 8 * offset;
-    if (bit >= 0) {
-      const word = this.view.getUint32(ptr + offset, true) >>> bit;
-      // A 32-bit mask would be signed; preserve the unsigned full word.
-      return field.width === 32 ? word : word & (2 ** field.width - 1);
-    }
-    const value = this.view.getBigUint64(ptr, true);
-    return Number(
-      (value >> BigInt(field.lsb)) & ((1n << BigInt(field.width)) - 1n)
-    );
-  }
-
   growing(
     name: string,
     initial: number,
@@ -407,44 +393,6 @@ export class Engine {
       this,
       this.construct("ghostty_terminal_new", cols, rows)
     );
-  }
-
-  decodeSnapshot(bytes: Uint8Array): Terminal {
-    return this.withBytes(bytes, (src) => {
-      const decoder = this.construct(
-        "ghostty_snapshot_decoder_new_buf",
-        src,
-        bytes.length
-      );
-      let term: Terminal | undefined;
-      try {
-        term = new Terminal(
-          this,
-          this.take("ghostty_snapshot_decoder_ready", decoder)
-        );
-        const declared = term.scrollbackMaxBytes;
-        if (declared !== undefined && declared > 0) {
-          term.setScrollbackMaxBytes(undefined);
-        }
-        let historyPages = 0;
-        while (this.present("ghostty_snapshot_decoder_next", decoder)) {
-          historyPages += 1;
-        }
-        if (declared !== undefined && declared > 0) {
-          term.setScrollbackMaxBytes(
-            historyPages > 0
-              ? Math.max(declared, term.primaryResidentBytes)
-              : declared
-          );
-        }
-        const restored = term;
-        term = undefined;
-        return restored;
-      } finally {
-        this.call("ghostty_snapshot_decoder_free", decoder);
-        term?.free();
-      }
-    });
   }
 }
 

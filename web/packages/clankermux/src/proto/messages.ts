@@ -313,7 +313,10 @@ export type ErrorCode =
    * `max_bytes`.
    */
   | "invalid_request"
-  /** `label`, `text` or `attachments` exceeded, or a snapshot failed. */
+  /**
+   * `label`, `text`, `attachments` or the reply size limit exceeded, or a
+   * snapshot failed.
+   */
   | "limit_exceeded"
   /** No session (or completed log for `record`) has the id. */
   | "no_such_session"

@@ -4,6 +4,7 @@ import { defineConfig } from "vite-plus";
 
 const generated = [
   "packages/clankermux/src/proto/messages.ts",
+  "packages/clankermux/test/proto/messages.ts",
   "packages/clankermux/src/engine/pin.ts",
 ];
 
@@ -105,7 +106,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["apps/client/scripts/{headless,serve}.mjs"],
+        files: ["apps/client/scripts/headless.mjs"],
         rules: {
           "typescript/no-unsafe-argument": "off",
           "typescript/no-unsafe-assignment": "off",

@@ -21,6 +21,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+rustix = { workspace = true, features = ["time"] }
 tempfile = { workspace = true }
 testkit = { workspace = true }
 tokio-rustls = { workspace = true }

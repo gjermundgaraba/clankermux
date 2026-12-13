@@ -57,8 +57,34 @@ pub fn module(catalog: &Catalog) -> String {
 
 fn pascal(name: &str) -> String {
     name.split('_')
-        .map(|word| word[..1].to_string() + &word[1..].to_lowercase())
+        .map(|word| word[..1].to_ascii_uppercase() + &word[1..].to_ascii_lowercase())
         .collect()
+}
+
+pub fn test_vectors() -> String {
+    let vectors: serde_json::Map<String, Value> =
+        serde_json::from_str(crate::catalog::VECTORS).expect("message vectors");
+    let mut out = String::from(
+        "import type * as Wire from \"../../src/proto/index.ts\";\n\nexport const vectors = {\n",
+    );
+    for (name, value) in vectors {
+        let (kind, variant) = name.split_once('/').expect("vector kind/variant");
+        let wire_type = match kind {
+            "request" => format!(
+                "Request & {{ params: Wire.Methods[{}][\"params\"] }}",
+                value["method"]
+            ),
+            "params" => {
+                let method = variant.split('-').next().unwrap();
+                format!("Methods[\"{method}\"][\"params\"]")
+            }
+            "error" => "ErrorMessage".into(),
+            _ => pascal(kind),
+        };
+        let _ = writeln!(out, "  \"{name}\": {value} satisfies Wire.{wire_type},");
+    }
+    out.push_str("};\n");
+    out
 }
 
 fn is_interface(schema: &Value) -> bool {

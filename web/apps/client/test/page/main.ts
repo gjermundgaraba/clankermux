@@ -58,7 +58,7 @@ const harness = {
     name: string,
     session: string,
     options: { ackOnFocus?: boolean } = {}
-  ): void {
+  ): Terminal {
     const container = document.createElement("div");
     container.className = "terminal";
     const canvas = document.createElement("canvas");
@@ -91,6 +91,7 @@ const harness = {
       entry.statuses.push(text);
     });
     mounted.set(name, entry);
+    return terminal;
   },
 
   frames: () => frames,

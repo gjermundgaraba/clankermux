@@ -29,7 +29,20 @@ fn check_history(trace: &[Event], ring: usize, marker_limit: usize) {
     let start = bytes.len().saturating_sub(ring);
     assert_eq!(stream.offset(), bytes.len() as u64, "{}", case());
     assert_eq!(stream.retained_start(), start as u64, "{}", case());
+    let expired = markers
+        .partition_point(|&(_, offset)| offset < start as u64)
+        .max(markers.len().saturating_sub(marker_limit));
     for offset in start.saturating_sub(1)..=bytes.len() + 1 {
+        let through = markers
+            .iter()
+            .filter(|&&(_, at)| at <= offset as u64)
+            .count();
+        assert_eq!(
+            stream.seq_at(offset as u64),
+            through.max(expired) as u64,
+            "offset={offset}, {}",
+            case()
+        );
         assert_eq!(
             stream.read(offset as u64, u64::MAX).as_deref(),
             bytes.get(offset..).filter(|_| offset >= start),
@@ -39,9 +52,6 @@ fn check_history(trace: &[Event], ring: usize, marker_limit: usize) {
     }
 
     assert_eq!(stream.latest_seq(), markers.len() as u64, "{}", case());
-    let expired = markers
-        .partition_point(|&(_, offset)| offset < start as u64)
-        .max(markers.len().saturating_sub(marker_limit));
     for after in 0..=markers.len() {
         assert_eq!(
             stream.markers_retained_after(after as u64),

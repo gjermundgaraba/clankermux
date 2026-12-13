@@ -171,18 +171,21 @@ impl Records {
     }
 
     pub fn resolved(&self) -> Vec<StatusRecord> {
-        self.resolved_since(0)
+        self.resolved_since(0, |_| true).collect()
     }
 
-    pub fn resolved_since(&self, tick: u64) -> Vec<StatusRecord> {
+    pub fn resolved_since(
+        &self,
+        tick: u64,
+        matches: impl Fn(&StatusRecord) -> bool,
+    ) -> impl Iterator<Item = StatusRecord> {
         self.by_id
             .values()
-            .filter(|(_, set)| *set > tick)
+            .filter(move |(record, set)| *set > tick && matches(record))
             .map(|(record, _)| StatusRecord {
                 app: self.app(record),
                 ..record.clone()
             })
-            .collect()
     }
 
     pub fn attention(&self) -> Option<Attention> {

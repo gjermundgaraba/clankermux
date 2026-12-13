@@ -14,10 +14,14 @@ class Recording implements Context2D {
   font = "";
   globalAlpha = 1;
   ops: Op[] = [];
+  rectAlpha: number[] = [];
+  textAlpha: number[] = [];
   fillRect(x: number, y: number, w: number, h: number): void {
+    this.rectAlpha.push(this.globalAlpha);
     this.ops.push(["rect", this.fillStyle, x, y, w, h]);
   }
   fillText(text: string, x: number, y: number): void {
+    this.textAlpha.push(this.globalAlpha);
     this.ops.push(["text", this.font, text, x, y]);
   }
   texts(): string[] {
@@ -148,6 +152,30 @@ test("a full frame clears, rows draw their cells, and the cursor moves between f
     })
   );
   expect(ctx.ops).toEqual([]);
+});
+
+test("faint text leaves backgrounds opaque and the block cursor respects concealed text", () => {
+  const ctx = new Recording();
+  const renderer = new CanvasRenderer(ctx, metrics, palette);
+  const cells = [
+    cell("a", { flags: FLAG.FAINT }),
+    cell("b", { bg: 0xff_00_00 }),
+    cell("c", { flags: FLAG.INVISIBLE }),
+  ];
+  renderer.draw(
+    frame([{ y: 0, cells }], {
+      x: 2,
+      y: 0,
+      visible: true,
+      blinking: false,
+      style: "block",
+      color: NO_COLOR,
+    })
+  );
+  expect(ctx.texts()).toEqual(["a", "b"]);
+  expect(ctx.textAlpha).toEqual([0.6, 1]);
+  expect(ctx.ops).toContainEqual(["rect", "#ff0000", 10, 0, 10, 20]);
+  expect(ctx.rectAlpha.every((alpha) => alpha === 1)).toBe(true);
 });
 
 test("a view scrolled back has a mark at the right edge, moved and erased with the rows under it", () => {

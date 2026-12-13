@@ -241,7 +241,11 @@ impl Waiter {
         };
         let live = s.live();
         if let Some((start, end)) = found {
-            let offset = self.plain.offset_of(start);
+            let offset = if self.plain.bytes.is_empty() {
+                self.scanned
+            } else {
+                self.plain.offset_of(start)
+            };
             let after = if end > start {
                 self.plain.offset_of(end - 1) + 1
             } else {
@@ -267,9 +271,10 @@ impl Waiter {
         if let Some((states, id)) = &self.facts.status
             && let Some(record) = s
                 .records
-                .resolved_since(self.status_since)
-                .into_iter()
-                .find(|r| states.contains(&r.state) && id.as_ref().is_none_or(|id| *id == r.id))
+                .resolved_since(self.status_since, |r| {
+                    states.contains(&r.state) && id.as_ref().is_none_or(|id| *id == r.id)
+                })
+                .next()
         {
             return Ok(Check::Fired(Box::new(Waited {
                 record: Some(record),

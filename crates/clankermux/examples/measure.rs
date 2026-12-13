@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 
 use client::connection::hello;
 use client::{Connection, Endpoint};
-use proto::{Attached, FrameType, Limits, Open, Read, Resume, Session, Size, parse_output};
+use proto::{Attached, FrameType, Limits, Open, Read, Session, Size, parse_output};
+use rustix::time::{ClockId, clock_gettime};
 use serde_json::json;
 use testkit::connect_ws;
 use tokio_rustls::TlsConnector;
@@ -106,7 +107,7 @@ async fn wait_text(conn: &Connection, id: &str, needle: &str) {
     }
 }
 
-fn open(session: &str, resume: Option<Resume>) -> Open {
+fn open(session: &str) -> Open {
     Open {
         session: session.into(),
         read_only: false,
@@ -117,13 +118,13 @@ fn open(session: &str, resume: Option<Resume>) -> Open {
             cell_height: None,
         }),
         profile: None,
-        resume,
+        resume: None,
     }
 }
 
 async fn bootstrap(conn: &Connection, session: &str) -> (Duration, u64) {
     let started = Instant::now();
-    let mut rx = conn.open(1, &open(session, None)).unwrap();
+    let mut rx = conn.open(1, &open(session)).unwrap();
     let mut size = 0;
     loop {
         let frame = rx.recv().await.expect("a frame");
@@ -181,7 +182,7 @@ async fn throughput(lab: &Lab, carrier: &str, bytes: u64) -> Option<f64> {
         ),
     )
     .await;
-    let mut rx = conn.open(1, &open(&session.id, None)).unwrap();
+    let mut rx = conn.open(1, &open(&session.id)).unwrap();
     loop {
         let frame = rx.recv().await.expect("a frame");
         if frame.header.frame_type == FrameType::SnapshotEnd {
@@ -227,28 +228,16 @@ fn stdout(program: &str, args: &[&str]) -> std::io::Result<String> {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
-fn ps(field: &str) -> String {
-    stdout(
-        "ps",
-        &[
-            "-o",
-            &format!("{field}="),
-            "-p",
-            &std::process::id().to_string(),
-        ],
-    )
-    .unwrap()
-}
-
 fn rss_mib() -> f64 {
-    ps("rss").parse::<f64>().unwrap_or(0.0) / 1024.0
+    stdout("ps", &["-o", "rss=", "-p", &std::process::id().to_string()])
+        .unwrap()
+        .parse::<f64>()
+        .expect("ps reports RSS in KiB")
+        / 1024.0
 }
 
-/// Cumulative CPU time from `ps -o time` (`[[h:]m:]s.cc`).
-fn cpu_secs() -> f64 {
-    ps("time").split(':').fold(0.0, |acc, part| {
-        acc * 60.0 + part.parse::<f64>().unwrap_or(0.0)
-    })
+fn cpu_time() -> Duration {
+    clock_gettime(ClockId::ProcessCPUTime).try_into().unwrap()
 }
 
 fn dir_size(path: &Path) -> u64 {
@@ -284,10 +273,14 @@ async fn idle_cost(control: &Connection) {
             ids.push(session.id);
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let cpu_before = cpu_secs();
+        let cpu_before = cpu_time();
         let started = Instant::now();
         tokio::time::sleep(Duration::from_secs(10)).await;
-        let cpu = (cpu_secs() - cpu_before) / started.elapsed().as_secs_f64() * 100.0;
+        let cpu = cpu_time()
+            .checked_sub(cpu_before)
+            .unwrap()
+            .div_duration_f64(started.elapsed())
+            * 100.0;
         println!("| {target} | {:.1} MiB | {cpu:.1}% |", rss_mib());
     }
     for id in ids {
