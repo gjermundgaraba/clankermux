@@ -5,7 +5,7 @@ use client::Connection;
 use proto::{Page, Read, Sent, Session, Tail, Viewport, WaitReason, Waited};
 use serde_json::json;
 
-use super::{bootstrap, create, kill, open, wait_text};
+use super::{bootstrap, create, kill, open};
 
 pub async fn markers(server: &testkit::Server, conn: &Connection) {
     let id = create(conn, "exec cat").await.id;
@@ -80,7 +80,7 @@ pub async fn catalog(conn: &Connection) {
         let start = Instant::now();
         let catalog: serde_json::Value = conn.call("describe", json!({})).await.unwrap();
         let elapsed = start.elapsed();
-        assert_eq!(catalog["protocol"], 2);
+        assert_eq!(catalog["protocol"], proto::VERSION);
         elapsed
     })
     .await;
@@ -108,7 +108,7 @@ pub async fn logs(conn: &Connection, style: &str) -> String {
         "stty raw -echo; printf '\\033]133;C\\007'; awk 'BEGIN {{for(i=0;i<10000;i++) printf \"%s\\r\\n\", \"{line}\"}}'; printf 'READY-MARK\\033]133;D;0\\007'; exec cat"
     );
     let id = create(conn, &script).await.id;
-    wait_text(conn, &id, "READY-MARK").await;
+    search(conn, &id, &json!({"text": "READY-MARK"})).await;
     header(&format!("{style} log, 10,000 lines"));
     inspect_and_search(conn, &id).await;
     for (scope, format, count) in [
@@ -153,6 +153,25 @@ pub async fn logs(conn: &Connection, style: &str) -> String {
     id
 }
 
+async fn search(conn: &Connection, id: &str, pattern: &serde_json::Value) -> Duration {
+    let start = Instant::now();
+    let result: Waited = conn
+        .call(
+            "wait",
+            json!({
+                "session": id,
+                "after": {"offset": 0, "marker": 0},
+                "until": {"output": pattern},
+                "timeout_ms": 10_000
+            }),
+        )
+        .await
+        .unwrap();
+    let elapsed = start.elapsed();
+    assert_eq!(result.reason, WaitReason::Matched);
+    elapsed
+}
+
 async fn inspect_and_search(conn: &Connection, id: &str) {
     series("inspect", 200, async |_| {
         let start = Instant::now();
@@ -167,25 +186,7 @@ async fn inspect_and_search(conn: &Connection, id: &str) {
         ("literal", json!({"text":"READY-MARK"})),
         ("regex", json!({"regex":"READY-[A-Z]+"})),
     ] {
-        series(name, 50, async |_| {
-            let start = Instant::now();
-            let result: Waited = conn
-                .call(
-                    "wait",
-                    json!({
-                        "session": id,
-                        "after": {"offset": 0, "marker": 0},
-                        "until": {"output": pattern},
-                        "timeout_ms": 3000
-                    }),
-                )
-                .await
-                .unwrap();
-            let elapsed = start.elapsed();
-            assert_eq!(result.reason, WaitReason::Matched);
-            elapsed
-        })
-        .await;
+        series(name, 50, async |_| search(conn, id, &pattern).await).await;
     }
     for full in [false, true] {
         let mut args = json!({"session":id, "after":0});

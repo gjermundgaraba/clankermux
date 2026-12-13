@@ -56,4 +56,4 @@ measure: wasm
     node web/packages/clankermux/test/measure/flood.ts
     node web/packages/clankermux/test/measure/frames.ts
     @printf '\n## Chromium (ms)\n\n| Workload | p50 | p95 | p99 | Frames/s | Ticks/s | Task ms/s |\n| --- | --- | --- | --- | --- | --- | --- |\n'
-    cd web/apps/client && CLANKERMUX_MEASURE=1 pnpm exec vitest run test/browser.test.ts -t '^measure ' --silent=false
+    cd web/apps/client && NO_COLOR=1 CLANKERMUX_MEASURE=1 pnpm exec vitest run test/browser.test.ts -t '^measure ' --silent=false
