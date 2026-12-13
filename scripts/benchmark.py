@@ -73,7 +73,9 @@ def baseline(pulls):
         for comment in pull["comments"]:
             if not comment["body"].startswith(prefix):
                 continue
-            for key, text in re.findall(r"^\| ([^|\n]+) \| ([0-9.]+) \|", comment["body"], re.M):
+            for key, text in re.findall(
+                r"^\| ([^|\n]+) \| ([0-9.]+) \|", comment["body"], re.MULTILINE
+            ):
                 value = float(text)
                 if value > 0 and (key not in best or better(key, value, best[key][0])):
                     best[key] = value, pull["number"]
@@ -116,20 +118,24 @@ def comment(sha, url, values, best):
         lines.extend(["", f"Improvements over merged results · {records}"])
     else:
         lines.extend(["", "No merged baseline yet. This run can establish it on merge."])
-    lines.extend([
-        "",
-        "Each best comes from a labeled PR merged into main. Latencies are medians unless marked p95. "
-        f"A drop in MiB/s or a rise in latency or memory of at least {MARGIN}% triggers a warning. "
-        "Rerun to confirm on shared runners.",
-        "",
-        "<details><summary>Latency, throughput and idle memory</summary>",
-        "",
-        "| Workload | Current | Best | Change |",
-        "| --- | ---: | ---: | ---: |",
-        *rows,
-        "",
-        "</details>",
-    ])
+    lines.extend(
+        [
+            "",
+            (
+                "Each best comes from a labeled PR merged into main. Latencies are medians unless marked p95. "
+                f"A drop in MiB/s or a rise in latency or memory of at least {MARGIN}% triggers a warning. "
+                "Rerun to confirm on shared runners."
+            ),
+            "",
+            "<details><summary>Latency, throughput and idle memory</summary>",
+            "",
+            "| Workload | Current | Best | Change |",
+            "| --- | ---: | ---: | ---: |",
+            *rows,
+            "",
+            "</details>",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -154,27 +160,53 @@ def merged(repo):
     query = """
     query($owner:String!, $name:String!, $endCursor:String) {
       repository(owner:$owner, name:$name) {
-        pullRequests(states:MERGED, baseRefName:"main", labels:["benchmark"], first:100, after:$endCursor) {
+        pullRequests(states:MERGED, baseRefName:"main", labels:["benchmark"], first:25, after:$endCursor) {
           pageInfo { hasNextPage endCursor }
-          nodes { headRefOid number }
+          nodes {
+            headRefOid number
+            comments(first:30) {
+              pageInfo { hasNextPage }
+              nodes { author { login } body }
+            }
+          }
         }
       }
     }
     """
     pulls = pages(
-        "graphql", ".data.repository.pullRequests.nodes[]",
-        "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}",
+        "graphql",
+        ".data.repository.pullRequests.nodes[]",
+        "-f",
+        f"query={query}",
+        "-f",
+        f"owner={owner}",
+        "-f",
+        f"name={name}",
     )
     for pull in pulls:
-        yield {**pull, "comments": comments(repo, pull["number"])}
+        page = pull["comments"]
+        if page["pageInfo"]["hasNextPage"]:
+            reports = comments(repo, pull["number"])
+        else:
+            reports = [
+                item
+                for item in page["nodes"]
+                if (item["author"] or {}).get("login") == "github-actions"
+            ]
+        yield {**pull, "comments": reports}
 
 
 def publish(repo, number, sha, run_id, result):
     root = f"repos/{repo}"
     pull = json.loads(gh("api", f"{root}/pulls/{number}"))
-    if pull["head"]["sha"] != sha or pull["state"] != "open":
+    if pull["head"]["sha"] != sha or (pull["state"] != "open" and not pull["merged"]):
         return
     if not any(label["name"] == "benchmark" for label in pull["labels"]):
+        return
+    existing = next(
+        (item for item in comments(repo, number) if item["body"].startswith(MARKER)), None
+    )
+    if pull["state"] == "closed" and existing and existing["body"].startswith(f"{MARKER}{sha} -->"):
         return
     values = {}
     if result == "success":
@@ -183,19 +215,23 @@ def publish(repo, number, sha, run_id, result):
             values = measurements((Path(directory) / "measure.md").read_text())
     url = f"https://github.com/{repo}/actions/runs/{run_id}"
     body = comment(sha, url, values, baseline(merged(repo)) if values else {})
-    for item in comments(repo, number):
-        if item["body"].startswith(MARKER):
-            gh("api", "-X", "PATCH", f"{root}/issues/comments/{item['id']}", "-f", f"body={body}")
-            return
-    gh("api", "-X", "POST", f"{root}/issues/{number}/comments", "-f", f"body={body}")
+    if existing:
+        gh("api", "-X", "PATCH", f"{root}/issues/comments/{existing['id']}", "-f", f"body={body}")
+    else:
+        gh("api", "-X", "POST", f"{root}/issues/{number}/comments", "-f", f"body={body}")
 
 
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repo = os.environ["GITHUB_REPOSITORY"]
     if "pull_request" in event:
-        publish(repo, event["number"], event["pull_request"]["head"]["sha"],
-                os.environ["GITHUB_RUN_ID"], os.environ["RESULT"])
+        publish(
+            repo,
+            event["number"],
+            event["pull_request"]["head"]["sha"],
+            os.environ["GITHUB_RUN_ID"],
+            os.environ["RESULT"],
+        )
         return
     run = event["workflow_run"]
     jobs = json.loads(gh("api", f"repos/{repo}/actions/runs/{run['id']}/jobs"))["jobs"]
