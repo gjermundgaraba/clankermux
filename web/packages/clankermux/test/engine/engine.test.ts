@@ -301,9 +301,7 @@ test("under the kitty protocol's disambiguation, text that shift made goes as te
   term.free();
 });
 
-test("paste is encoded for the PTY and modes are queried", () => {
-  expect(text(engine.encodePaste("a\nb", false))).toBe("a\rb");
-  expect(text(engine.encodePaste("a\nb", true))).toBe("\x1B[200~a\nb\x1B[201~");
+test("terminal modes and dimensions follow writes and resizes", () => {
   const term = engine.terminalNew(10, 2);
   expect(term.mode(2004)).toBe(false);
   term.write(utf8("\x1B[?2004h"));

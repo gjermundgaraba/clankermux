@@ -6,6 +6,7 @@ use futures_util::{
     SinkExt, StreamExt,
     stream::{SplitSink, SplitStream},
 };
+use proto::catalog::MethodAccess as Access;
 use proto::{HEADER_LEN, Header, parse_frame};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -16,7 +17,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::Registry;
-use crate::connection::{Access, FrameReader, FrameWriter, invalid, serve_with_access};
+use crate::connection::{FrameReader, FrameWriter, invalid, serve_with_access};
 use crate::tls::Tls;
 
 fn proxy_access(request: &Request) -> Result<Access, Option<&'static str>> {

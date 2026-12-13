@@ -944,7 +944,11 @@ test("input during subscribe or reopen is rejected and never replayed", async ()
   worker.to(1, { type: "paste", text: "fresh" });
   worker.to(1, { type: "text", text: "a" });
   const paste = await next.request("send");
-  expect(paste.params).toEqual({ session: "s", data: btoa("fresh") });
+  expect(paste.params).toEqual({
+    session: "s",
+    data: btoa("fresh"),
+    paste: true,
+  });
   expect(channelInputs(next)).toEqual([]);
   next.push(FrameType.Reply, 0, { id: paste.id, result: { at: 0 } });
   await vi.waitFor(() => {
@@ -957,11 +961,11 @@ test("switching sessions during a paste discards the remaining chunks and queued
   worker.mount(1, "s");
   const server = await socket(0);
   await server.serve([session("s"), session("t")]);
-  bootstrap(server, await server.opened("s"), session("s"));
+  bootstrap(server, await server.opened("s"), session("s"), "\x1B[?2004h");
   await vi.waitFor(() => {
     expect(worker.screens().at(-1)).toBe("attached");
   });
-  const text = "a".repeat(100_000);
+  const text = `a${"🌍".repeat(30_000)}`;
   worker.to(1, { type: "paste", text });
   worker.to(1, { type: "text", text: "stale" });
   const first = await server.request("send");
@@ -969,7 +973,12 @@ test("switching sessions during a paste discards the remaining chunks and queued
   server.push(FrameType.Reply, 0, { id: first.id, result: { at: 0 } });
   const second = await server.request("send", first.id);
   const sent = [first, second]
-    .map((request) => atob(String(request.params.data)))
+    .map(({ params }) => {
+      expect(params.paste).toBe(true);
+      return new TextDecoder("utf-8", { fatal: true }).decode(
+        Buffer.from(String(params.data), "base64")
+      );
+    })
     .join("");
   expect(sent.length).toBeLessThan(text.length);
   expect(sent).toBe(text.slice(0, sent.length));

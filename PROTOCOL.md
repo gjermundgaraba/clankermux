@@ -244,8 +244,10 @@ processed and answered.
   covers the newest `max_bytes` stream bytes after `after` (1 to 65536,
   default 65536). It sets `truncated` when this limit moves `start_offset`
   past `after`. It filters the bytes as a `tail` starting at `start_offset`,
-  keeping any partial first line. A missing completed log returns
-  `no_such_session`.
+  keeping any partial first line. Without a completion marker the server
+  returns `no_such_session`. If a marker exists but lacks a final offset,
+  the log is missing or its length differs from the offset, the server
+  returns `internal` and no output.
 - `send` takes exactly one of `text` (UTF-8, written as typed), `keys`
   (key names, see Keys) and `data` (base64 bytes). With `paste: true`,
   `text` or `data` is encoded as the engine encodes a paste: control

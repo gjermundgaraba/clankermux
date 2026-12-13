@@ -217,6 +217,7 @@ const APPLICATION_CLOSE_MIN = 4000;
 const APPLICATION_CLOSE_MAX = 4999;
 const ALTERNATE_SCROLL_MODE = 1007;
 const SEND_REQUEST_OVERHEAD_BYTES = 1024;
+const PASTE_BRACKETS_BYTES = "\u001B[200~\u001B[201~".length;
 
 class Backoff {
   private ms = BACKOFF_MIN_MS;
@@ -318,7 +319,14 @@ function endedTheConnection(err: unknown): boolean {
 function pasteChunkSize(limits: Welcome["limits"]): number {
   const bytesFittingAsBase64 =
     Math.floor((limits.control_body - SEND_REQUEST_OVERHEAD_BYTES) / 4) * 3;
-  return Math.max(1, Math.min(bytesFittingAsBase64, limits.input_queue));
+  const size = Math.min(
+    bytesFittingAsBase64,
+    limits.input_queue - PASTE_BRACKETS_BYTES
+  );
+  if (size < 4) {
+    throw new Error("Server limits are too small for a paste");
+  }
+  return size;
 }
 
 function failureOf(err: unknown): Failure {
@@ -1385,6 +1393,12 @@ class Mount {
       : undefined;
   }
 
+  private inputUnavailable(): void {
+    if (this.session !== undefined && !this.readOnly) {
+      this.status("Input not sent: no writable session attached");
+    }
+  }
+
   private sendInput(
     bytes: Uint8Array,
     kind: "input" | "paste" | "motion" = "input"
@@ -1404,7 +1418,7 @@ class Mount {
     const line = this.writableLine;
     if (!line) {
       if (kind !== "motion") {
-        this.status("Input not sent: no writable session attached");
+        this.inputUnavailable();
       }
       return;
     }
@@ -1427,15 +1441,18 @@ class Mount {
         return;
       }
       const chunk = pasteChunkSize(line.conn.welcome.limits);
-      for (
-        let at = 0;
-        at < bytes.length && this.writableLine === line;
-        at += chunk
-      ) {
+      let at = 0;
+      while (at < bytes.length && this.writableLine === line) {
+        let end = Math.min(at + chunk, bytes.length);
+        while (((bytes[end] ?? 0) & 0xc0) === 0x80) {
+          end--;
+        }
         await line.conn.call("send", {
           session: line.session,
-          data: base64(bytes.subarray(at, at + chunk)),
+          data: base64(bytes.subarray(at, end)),
+          paste: true,
         });
+        at = end;
       }
     } catch (error) {
       if (this.writableLine === line) {
@@ -1447,6 +1464,9 @@ class Mount {
   key(input: KeyInput): void {
     const term = this.attachment?.term();
     if (!term) {
+      if (input.action !== "release") {
+        this.inputUnavailable();
+      }
       return;
     }
     const scroll = SCROLL_KEYS[input.code];
@@ -1587,19 +1607,11 @@ class Mount {
     this.paint();
   }
 
-  text(text: string): void {
-    if (!this.attachment?.term()) {
-      return;
-    }
-    this.sendInput(new TextEncoder().encode(text));
-  }
-
-  paste(text: string): void {
-    const term = this.attachment?.term();
-    if (!term) {
-      return;
-    }
-    this.sendInput(term.engine.encodePaste(text, term.mode(2004)), "paste");
+  text(text: string, kind: "text" | "paste"): void {
+    this.sendInput(
+      new TextEncoder().encode(text),
+      kind === "paste" ? "paste" : "input"
+    );
   }
 
   setViewport(size: Size, profile: Profile, active: boolean): void {
@@ -1758,12 +1770,9 @@ export function runWorker(port: WorkerPort): void {
         mount.key(message.input);
         break;
       }
-      case "paste": {
-        mount.paste(message.text);
-        break;
-      }
+      case "paste":
       case "text": {
-        mount.text(message.text);
+        mount.text(message.text, message.type);
         break;
       }
       case "select": {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use proto::catalog::{MethodAccess, method_access};
+use proto::catalog::{MethodAccess as Access, method_access};
 use proto::{
     ErrorCode, ErrorMessage, FrameDecoder, FrameType, Header, Hello, Open, Viewport, Welcome,
     encode_json_frame,
@@ -107,13 +107,6 @@ impl Writer {
             notified.await;
         }
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Access {
-    Watch,
-    Interact,
-    Control,
 }
 
 pub async fn serve_connection<S: AsyncRead + AsyncWrite + Send + 'static>(
@@ -450,8 +443,8 @@ impl Connection {
             return true;
         }
         match method_access(&request.method) {
-            Some(MethodAccess::Watch) => true,
-            Some(MethodAccess::Interact) if self.access == Access::Interact => {
+            Some(Access::Watch) => true,
+            Some(Access::Interact) if self.access == Access::Interact => {
                 let Some(id) = request.params["session"].as_str() else {
                     return false;
                 };

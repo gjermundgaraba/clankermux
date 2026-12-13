@@ -25,6 +25,7 @@ Run `"$verify" browser` after the demo build. Chromium, local TLS support and th
 - **Change scheme.** Choose `dark` in `Colour scheme`. Wait for the root scheme to change and for both rows to appear on the new page background. Confirm `dark.png` shows the same text with a darker background.
 - **Manage.** Choose End. Wait for the CLI status and selected option to show `exited`. Inspect `exited.png`. Choose Remove and check the option and CLI row disappear. Choose New session. Confirm a different running ID via `inspect` and `new-session.png`. End it and wait for automatic removal. Require an empty list and inspect `empty.png`.
 - **Reconnect.** Run `pnpm -C web/packages/clankermux exec vitest run test/client/link.test.ts`. Confirm that a reconnect to the same engine retains the attachment, an engine change replaces it and an unmounted terminal ignores later events.
+- **Interrupt a paste.** Run `pnpm -C web/packages/clankermux exec vitest run test/client/worker.test.ts` and `cargo test -p server --test wait a_paste_is_bracketed`. Check that each accepted chunk is valid UTF-8, the server closes its paste brackets and switching sessions discards the remaining paste and queued keys.
 - **Check library paths.** Run `pnpm -C web/apps/client exec vitest run test/browser.test.ts` for shared connections, link loss and restart, keyboard, IME, copy, mouse tracking, focus, waits and visibility. For selection, scrollback, rendering and input encoders include the package suite in `just check`.
 
 ## Gotchas
