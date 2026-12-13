@@ -412,6 +412,80 @@ async fn send_chunks_to_the_input_queue() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn split_send_validates_and_arms_the_wait_before_writing() {
+    let server = Server::start(Limits {
+        input_queue: 32,
+        ..Limits::default()
+    });
+    let conn = connect(&server).await;
+    let session = create(&conn, json!({"argv": ["/bin/cat"]})).await;
+    let socket = server.socket.to_str().unwrap();
+    let text = "0123456789abcdefghijklmnopqrstuvwxyz";
+    let id = &session.id;
+    let send = |pattern| async move {
+        run_on(
+            socket,
+            &[
+                "send",
+                "-s",
+                id,
+                text,
+                "--paste",
+                "--enter",
+                "--timeout",
+                "2s",
+                "--match",
+                pattern,
+            ],
+        )
+        .await
+    };
+    let (code, _, err) = send("[").await;
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("invalid_request"), "{err}");
+    let (code, out, err) = send("0123").await;
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "matched \"0123\" at 0\n");
+    wait_session(&conn, &session.id, |s| s.offset >= 2 * text.len() as u64).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_paste_must_not_submit_enter() {
+    let server = Server::start(Limits {
+        input_queue: 1,
+        ..Limits::default()
+    });
+    let conn = connect(&server).await;
+    let session = create(
+        &conn,
+        json!({
+            "argv": ["/bin/sh", "-c", "stty raw -echo; printf '\\033[?2004h'; exec cat"]
+        }),
+    )
+    .await;
+    let id = &session.id;
+    let ready = wait_session(&conn, id, |s| s.offset == 8).await;
+    let (code, _, err) = run_on(
+        server.socket.to_str().unwrap(),
+        &["send", "-s", id, "x", "--paste", "--enter", "--match", "ok"],
+    )
+    .await;
+    assert_eq!(code, 1);
+    assert!(err.contains("input_overflow"), "{err}");
+    let sent: Sent = conn
+        .call(
+            "send",
+            json!({
+                "session": id, "text": "q",
+                "wait": {"until": {"output":{"text":"q"}}, "timeout_ms": 2000}
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sent.wait.unwrap().matched.unwrap().offset, ready.offset);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn send_sends_one_request_even_for_empty_text() {
     let server = start();
     let conn = connect(&server).await;
@@ -1423,12 +1497,19 @@ async fn log_survives_session_removal_and_protected_environment_wins() {
             logs.to_str().unwrap(),
             "--preserve-env",
             "--remove-grace-ms",
-            "10",
+            "200",
             "--ring",
             "64KiB",
         ],
     );
     let conn = connect_when_up(dir.path()).await;
+    let err = conn
+        .call::<_, Session>("create", json!({"cwd": dir.path().join("missing")}))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, client::Error::Server(e) if e.code == ErrorCode::InvalidRequest));
+    assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 0);
+
     let mut events = conn.events();
     conn.call::<_, Subscribed>("subscribe", json!({}))
         .await
@@ -1438,6 +1519,16 @@ async fn log_survives_session_removal_and_protected_environment_wins() {
         "env":{"XDG_STATE_HOME":"override", "CUSTOM":"fresh"},
         "on_exit":"remove"
     })).await;
+    let waited: Waited = conn
+        .call(
+            "wait",
+            json!({"session":session.id,"until":{"exited":true},"timeout_ms":10000}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(waited.reason, WaitReason::Exited);
+    let path = logs.join(&session.id);
+    assert!(path.with_extension("exit").is_file());
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let Event::SessionRemoved { id } = events.recv().await.unwrap().event
@@ -1449,7 +1540,6 @@ async fn log_survives_session_removal_and_protected_environment_wins() {
     })
     .await
     .unwrap();
-    let path = logs.join(&session.id);
     let log = std::fs::read(path.with_extension("log")).unwrap();
     let expected = format!("{}/state:fresh", dir.path().display());
     assert!(log.starts_with(expected.as_bytes()));

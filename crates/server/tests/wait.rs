@@ -4,6 +4,31 @@ use proto::*;
 use serde_json::{Value, json};
 use testkit::*;
 
+#[tokio::test]
+async fn empty_matches_and_oversized_matches_leave_the_session_usable() {
+    let server = start(Limits {
+        max_frame: 16384,
+        ..fast_limits()
+    });
+    let mut c = client(&server).await;
+    let session = c.create(json!({"argv": ["/bin/sleep", "60"]})).await;
+    let wait = |regex: &str| {
+        json!({
+            "session": session.id,
+            "after": {"offset": 0, "marker": 0},
+            "until": {"output": {"regex": regex}},
+        })
+    };
+    let reply = c.ok("wait", wait("^")).await;
+    assert_eq!(reply["match"], json!({"offset": 0, "text": ""}));
+    assert_eq!(reply["at"]["offset"], 0);
+
+    let shared = server.registry.get(&session.id).unwrap();
+    shared.lock().unwrap().output(&[b'"'; 9000]);
+    assert_eq!(c.err("wait", wait(r#""+"#)).await, ErrorCode::LimitExceeded);
+    assert_eq!(c.inspect(&session.id).await.offset, 9000);
+}
+
 async fn byte_reader(c: &mut Client, setup: &str, count: usize) -> Session {
     let script = format!(
         "stty raw -echo; printf '%s' \"$SETUP\"; printf 'ready\\r\\n'; \

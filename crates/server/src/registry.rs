@@ -26,12 +26,17 @@ use crate::park;
 use crate::pty;
 use crate::records::{self, Records};
 use crate::session::{
-    Body, Effects, InputQueue, InputUnit, Live, Parked, PtyEnd, SNAPSHOT_RETRY, Session, Shared,
+    Body, Effects, InputQueue, InputUnit, Live, Parked, PtyIo, SNAPSHOT_RETRY, Session, Shared,
     Unparked, blocking, check_size, default_color, now, snapshot_with_retry,
 };
 use crate::stream::Stream;
 
 pub type Fail = (ErrorCode, String);
+
+enum PtyEnd {
+    Logged,
+    Unlogged,
+}
 
 const RETAINED_FRAMES: u64 = 2;
 const PAGE_MARGIN: usize = 4096;
@@ -103,7 +108,7 @@ pub struct Registry {
     pub(crate) connections: TaskTracker,
     lock: File,
     catalog: OnceLock<proto::catalog::Catalog>,
-    pub(crate) reads: Recent<crate::read::ReadKey, proto::Read>,
+    pub(crate) reads: Recent<crate::read::ReadKey, Box<serde_json::value::RawValue>>,
     pub(crate) snapshots: Recent<String, Vec<u8>>,
 }
 
@@ -266,7 +271,20 @@ impl Registry {
     async fn park_locked(self: &Arc<Self>, session: &Shared) {
         let id = {
             let mut s = session.lock().unwrap();
-            s.unparked = None;
+            let changed = s.unparked.take().is_some();
+            if let Some(parked) = s.parked() {
+                if changed {
+                    let path = parked.snapshot_path.clone();
+                    let label = s.label.clone();
+                    let records = s.records.all();
+                    drop(s);
+                    if let Err(error) = blocking(|| park::rewrite_metadata(&path, label, records)) {
+                        session.lock().unwrap().touch();
+                        tracing::warn!(path = %path.display(), %error, "metadata not saved");
+                    }
+                }
+                return;
+            }
             s.parked_at = Some(Instant::now());
             s.id.clone()
         };
@@ -541,6 +559,10 @@ impl Registry {
         let pid = child.id().expect("a just spawned child has a pid");
         // SAFETY: the master is an owned, non-blocking fd registered once.
         let master = Arc::new(unsafe { AsyncFd::register(pty.master) }.map_err(internal)?);
+        let log = log.map(|mut file| {
+            file.disable_cleanup(true);
+            file.into_file()
+        });
         let (input, input_rx) = InputQueue::new(proto::cap(limits.input_queue));
         let created = Instant::now();
         let body = Body::Live(Box::new(Live {
@@ -548,10 +570,11 @@ impl Registry {
             pgid: pid,
             term,
             stream: Stream::new(proto::cap(limits.ring), proto::cap(limits.markers)),
-            master: master.clone(),
+            pty: Some(PtyIo {
+                master: master.clone(),
+                input,
+            }),
             slave_path: pty.slave_path,
-            input,
-            pty_end: None,
             pending: None,
             timer_running: false,
             prompts: VecDeque::new(),
@@ -568,7 +591,19 @@ impl Registry {
             unparked: Some(Unparked::at(created)),
             ..Session::blank(limits, body)
         };
-        let id = session.id.clone();
+        let (shared, snapshot) = self.register(session);
+        let registry = self.clone();
+        tokio::spawn(async move {
+            let (end, exit) = tokio::join!(
+                read_pty(&registry, &shared, master, input_rx, log),
+                wait_child(&shared, child),
+            );
+            registry.ended(&shared, end, exit);
+        });
+        Ok(snapshot)
+    }
+
+    fn register(self: &Arc<Self>, session: Session) -> (Shared, proto::Session) {
         let snapshot = session.to_proto(false);
         let due = session.park_due.clone();
         let shared = Arc::new(Mutex::new(session));
@@ -576,7 +611,7 @@ impl Registry {
             .lock()
             .unwrap()
             .sessions
-            .insert(id.clone(), shared.clone());
+            .insert(snapshot.id.clone(), shared.clone());
         self.emit(Event::SessionCreated {
             session: snapshot.clone(),
         });
@@ -586,23 +621,25 @@ impl Registry {
             due,
             self.shutdown.clone(),
         ));
-        tokio::spawn(read_pty(self.clone(), shared.clone(), master.clone(), log));
-        tokio::spawn(wait_child(self.clone(), shared, child));
-        tokio::spawn(write_input(master, input_rx));
-        Ok(snapshot)
+        (shared, snapshot)
     }
 
-    fn ended(self: &Arc<Self>, session: &Shared, ended: Option<(proto::Session, PtyEnd)>) {
-        let Some((snapshot, end)) = ended else { return };
-        let events = session.lock().unwrap().take_events();
-        self.emit_all(events);
-        let remove = snapshot.on_exit == OnExit::Remove;
-        let id = snapshot.id.clone();
-        if let (PtyEnd::Logged, Some(dir), Some(exit)) = (end, &self.config.log_dir, &snapshot.exit)
-            && let Err(error) = blocking(|| log::finish(dir, &id, exit, snapshot.offset))
+    fn ended(self: &Arc<Self>, session: &Shared, end: PtyEnd, exit: Exit) {
+        let (id, offset) = {
+            let s = session.lock().unwrap();
+            (s.id.clone(), s.cursor().offset)
+        };
+        if let (PtyEnd::Logged, Some(dir)) = (end, &self.config.log_dir)
+            && let Err(error) = blocking(|| log::finish(dir, &id, &exit, offset))
         {
             tracing::error!(session = id, %error, "terminal exit status was not recorded");
         }
+        let mut s = session.lock().unwrap();
+        let snapshot = s.end(exit);
+        let events = s.take_events();
+        drop(s);
+        self.emit_all(events);
+        let remove = snapshot.on_exit == OnExit::Remove;
         self.emit(Event::SessionExited { session: snapshot });
         if self.is_stopping() {
             return;
@@ -617,44 +654,16 @@ impl Registry {
         }
     }
 
-    pub fn records_changed(self: &Arc<Self>, session: &Shared) {
+    pub fn metadata_changed(self: &Arc<Self>, session: &Shared) {
         let mut s = session.lock().unwrap();
         if s.gone() || self.is_stopping() {
             return;
         }
-        if s.status() == Status::Running {
-            s.touch();
-            return;
-        }
-        let parked = s.parked().is_some();
-        drop(s);
-        let registry = self.clone();
-        let session = session.clone();
-        tokio::spawn(async move {
-            if parked {
-                registry.rewrite_records(&session).await;
-            } else {
-                registry.park(&session).await;
-            }
-        });
-    }
-
-    async fn rewrite_records(self: &Arc<Self>, session: &Shared) {
-        let park_lock = session.lock().unwrap().park_lock.clone();
-        let _one_at_a_time = park_lock.lock().await;
-        let (id, path, records) = {
-            let s = session.lock().unwrap();
-            let Some(parked) = s.parked() else { return };
-            if s.gone() || self.is_stopping() {
-                return;
-            }
-            (s.id.clone(), parked.snapshot_path.clone(), s.records.all())
-        };
-        let result = blocking(|| park::rewrite_records(&path, records));
-        if session.lock().unwrap().gone() {
-            park::remove(&self.sessions_dir(), &id);
-        } else if let Err(err) = result {
-            tracing::warn!(session = id, error = %err, "records not saved");
+        s.touch();
+        if s.status() != Status::Running {
+            let registry = self.clone();
+            let session = session.clone();
+            tokio::spawn(async move { registry.park_if(&session, true).await });
         }
     }
 
@@ -767,12 +776,14 @@ fn new_terminal(
 }
 
 async fn read_pty(
-    registry: Arc<Registry>,
-    session: Shared,
+    registry: &Registry,
+    session: &Shared,
     master: Arc<AsyncFd<OwnedFd>>,
+    input_rx: mpsc::UnboundedReceiver<InputUnit>,
     log: Option<File>,
-) {
+) -> PtyEnd {
     use tokio::io::AsyncWriteExt;
+    let writer = tokio::spawn(write_input(master.clone(), input_rx));
     let mut log = log.map(tokio::fs::File::from_std);
     let mut buf = vec![0u8; 64 * 1024];
     let mut since_yield = 0;
@@ -818,7 +829,9 @@ async fn read_pty(
             Err(_would_block) => {}
         }
     }
-    let end = match log {
+    writer.abort();
+    let _ = writer.await;
+    match log {
         None => PtyEnd::Unlogged,
         Some(mut file) => match file.flush().await {
             Ok(()) => PtyEnd::Logged,
@@ -827,31 +840,13 @@ async fn read_pty(
                 PtyEnd::Unlogged
             }
         },
-    };
-    let ended = {
-        let mut s = session.lock().unwrap();
-        if let Some(live) = s.live_mut() {
-            live.pty_end = Some(end);
-        }
-        s.maybe_end()
-    };
-    registry.ended(&session, ended);
+    }
 }
 
-async fn wait_child(registry: Arc<Registry>, session: Shared, mut child: tokio::process::Child) {
-    let status = child.wait().await;
-    let ended = {
-        let mut s = session.lock().unwrap();
-        if let Some(live) = s.live_mut() {
-            live.pid = None;
-        }
-        s.exit = Some(match status {
-            Ok(status) => exit_of(status),
-            Err(_) => Exit::Code { code: -1 },
-        });
-        s.maybe_end()
-    };
-    registry.ended(&session, ended);
+async fn wait_child(session: &Shared, mut child: tokio::process::Child) -> Exit {
+    let exit = child.wait().await.map_or(Exit::Code { code: -1 }, exit_of);
+    session.lock().unwrap().live_mut().unwrap().pid = None;
+    exit
 }
 
 async fn write_input(master: Arc<AsyncFd<OwnedFd>>, mut rx: mpsc::UnboundedReceiver<InputUnit>) {
@@ -866,11 +861,14 @@ async fn write_input(master: Arc<AsyncFd<OwnedFd>>, mut rx: mpsc::UnboundedRecei
             let Ok(mut guard) = master.writable().await else {
                 return;
             };
+            if guard.ready().is_write_closed() {
+                return;
+            }
             match guard.try_io(|fd| {
                 rustix::io::write(fd.get_ref(), &bytes[written..]).map_err(std::io::Error::from)
             }) {
+                Ok(Ok(0) | Err(_)) => return,
                 Ok(Ok(n)) => written += n,
-                Ok(Err(_)) => return,
                 Err(_would_block) => {}
             }
         }

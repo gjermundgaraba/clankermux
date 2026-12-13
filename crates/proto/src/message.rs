@@ -1,10 +1,46 @@
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::Limits;
+
+/// Decodes a client JSON payload as an object. Serde's derived struct
+/// deserializer also accepts positional arrays.
+pub fn decode_object<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> serde_json::Result<T> {
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    let value = object(&mut de)?;
+    de.end()?;
+    Ok(value)
+}
+
+pub(crate) fn object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    de: D,
+) -> Result<T, D::Error> {
+    struct Object<T>(std::marker::PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
+        type Value = T;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a JSON object")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    de.deserialize_map(Object(std::marker::PhantomData))
+}
+
+fn optional_object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    de: D,
+) -> Result<Option<T>, D::Error> {
+    object(de).map(Some)
+}
 
 /// `WELCOME.server`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -27,6 +63,7 @@ pub struct Hello {
     /// Always 2.
     pub version: u32,
     /// Informational.
+    #[serde(deserialize_with = "object")]
     pub client: ClientPeer,
     /// Engine id; absent for control-only clients.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,14 +117,14 @@ pub enum ErrorCode {
     /// scope other than `screen`, or `tail` or `record` from past the stream's
     /// end or with an invalid `max_bytes`.
     InvalidRequest,
-    /// `label`, `text` or `attachments` exceeded, or a snapshot failed.
+    /// `label`, `text`, `attachments` or the reply size limit exceeded, or a snapshot failed.
     LimitExceeded,
     /// No session (or completed log for `record`) has the id.
     NoSuchSession,
     /// `detach` named no open attachment of the session.
     NoSuchAttachment,
-    /// `status` is not `running`, or the stream has ended; for a wait,
-    /// nothing matched before the stream ended.
+    /// The session is no longer running, the PTY has closed for input,
+    /// or a wait reached the end of the stream without a match.
     NotRunning,
     /// `remove` on a running session.
     Running,
@@ -609,6 +646,7 @@ pub struct SendParams {
     pub paste: bool,
     /// A wait armed before the bytes are written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "optional_object")]
     pub wait: Option<SendWait>,
 }
 
@@ -617,6 +655,7 @@ pub struct SendParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SendWait {
+    #[serde(deserialize_with = "object")]
     pub until: Until,
     /// None: no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -631,8 +670,10 @@ pub struct Until {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exited: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "optional_object")]
     pub output: Option<OutputMatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "optional_object")]
     pub status: Option<StatusMatch>,
     /// `true`: the next OSC 133 `A`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -678,9 +719,11 @@ pub struct CursorParams {
 pub struct WaitParams {
     /// The session's id.
     pub session: String,
+    #[serde(deserialize_with = "object")]
     pub until: Until,
     /// Default: the session's cursor when the request is handled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "optional_object")]
     pub after: Option<CursorParams>,
     /// None: no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -920,6 +963,7 @@ struct ViewportWire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cell_height: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "optional_object")]
     profile: Option<Profile>,
 }
 
@@ -966,11 +1010,14 @@ pub struct Open {
     #[serde(default)]
     pub read_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "optional_object")]
     pub viewport: Option<Size>,
     /// Colours as `#rrggbb`; `scheme` is `light` or `dark`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "optional_object")]
     pub profile: Option<Profile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "optional_object")]
     pub resume: Option<Resume>,
 }
 

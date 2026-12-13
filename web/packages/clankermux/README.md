@@ -88,7 +88,9 @@ While connected, a cancelled wait is cancelled by the server, so it rejects with
 
 ## `Terminal`
 
-`client.mount({session?, canvas, container, font, colors, scheme?, readOnly?, ackOnFocus?})` draws on `canvas` the session `session`, if given, at the grid `container` holds. `readOnly` attaches read-only: the screen updates locally, and the terminal sends no input, viewport or colour profile. `ackOnFocus` marks the session's `done` and `error` records seen (`ack`) while the terminal has the keyboard and its window the focus: when it gets the focus, and when such a record wants the user meanwhile.
+`client.mount({session?, canvas, container, font, colors, scheme?, readOnly?, ackOnFocus?})` draws the session on `canvas` at the grid size that fits `container`. A `readOnly` terminal updates its screen locally and sends no input, viewport or colour profile.
+
+With `ackOnFocus`, the terminal marks `done` and `error` records seen while it has the keyboard and its window has focus. It checks when it gains focus, attaches or resumes a session, and when the session requests attention. The server requires control access for `ack`.
 
 | Method | Does |
 | --- | --- |
@@ -133,7 +135,9 @@ A session's `attention`, when present, is the program status record that most wa
 
 ## `onEvent`
 
-`client.onEvent(listener)` reports each server event, of every session, in `seq` order, as PROTOCOL.md describes them: `session_created`, `session_changed`, `session_exited`, `session_removed`, `program_status_changed`, `program_status_removed`, `bell`, `notification`, `progress`, `command_started`, `command_ended`, `attachment_opened` and `attachment_closed`. After a reconnect the client subscribes from the last event it saw (`subscribe {after, incarnation}`), so the events missed while the connection was down are reported then, in order, before any later one. When the server cannot replay them (it restarted, so `seq` counts from 1 again, or more happened meanwhile than it retains), the listener gets `{event: "gap", incarnation}` instead, and the session list is paged again: `onSessions` has the current state.
+`client.onEvent(listener)` reports [server events](https://github.com/gjermundgaraba/clankermux/blob/main/PROTOCOL.md#events) across all sessions in `seq` order. After a reconnect, the client subscribes from the last event it received (`subscribe {after, incarnation}`). The server replays missed events before sending later ones.
+
+If the server restarted or no longer retains the missed events, the client refreshes the session list. Once `onSessions` has the current list, the event listener receives `{event: "gap", incarnation}`. A connection loss during the initial list or a refresh restarts the list on reconnect and preserves the event cursor.
 
 ## `onLink`
 

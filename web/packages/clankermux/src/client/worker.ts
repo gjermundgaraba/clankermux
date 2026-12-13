@@ -380,7 +380,7 @@ class Hub {
   private channel = 0;
   readonly mounts = new Map<number, Mount>();
   private readonly sessions = new Map<string, Session>();
-  private paging = false;
+  private refreshing: "initial" | "gap" | undefined;
   private eventCursor: { incarnation: string; seq: number } | undefined;
   private readonly requests = new Map<
     number,
@@ -764,48 +764,37 @@ class Hub {
 
   private async subscribe(conn: Connection): Promise<void> {
     const { incarnation } = conn.welcome;
-    if (this.eventCursor) {
-      const replay = await conn.call<Subscribed>("subscribe", {
-        after: this.eventCursor.seq,
-        incarnation: this.eventCursor.incarnation,
-      });
-      if (replay.gap !== true) {
-        return;
-      }
-      this.eventCursor = { incarnation, seq: replay.latest };
-      await this.page(conn, await conn.call<Page>("list", {}));
-      this.post({ type: "gap", incarnation });
-      for (const mount of this.mounts.values()) {
-        mount.recheck();
-      }
+    const cursor = this.eventCursor;
+    const reply = await conn.call<Subscribed>(
+      "subscribe",
+      cursor ? { after: cursor.seq, incarnation: cursor.incarnation } : {}
+    );
+    if (!cursor || reply.gap === true) {
+      this.eventCursor = { incarnation, seq: reply.latest };
+      this.refreshing = cursor ? "gap" : "initial";
+    }
+    if (!this.refreshing) {
       return;
     }
-    const first = await conn.call<Subscribed>("subscribe", {});
-    this.eventCursor = { incarnation, seq: first.latest };
-    await this.page(conn, {
-      sessions: first.sessions ?? [],
-      ...(first.next !== undefined && { next: first.next }),
-    });
-  }
-
-  private async page(conn: Connection, first: Page): Promise<void> {
-    let page = first;
     this.sessions.clear();
-    this.paging = true;
-    try {
-      for (;;) {
-        for (const s of page.sessions) {
-          this.sessions.set(s.id, s);
-        }
-        if (page.next === undefined) {
-          break;
-        }
-        page = await conn.call<Page>("list", { after: page.next });
+    let page: Page = reply.sessions
+      ? { ...reply, sessions: reply.sessions }
+      : await conn.call<Page>("list", {});
+    for (;;) {
+      for (const session of page.sessions) {
+        this.sessions.set(session.id, session);
       }
-    } finally {
-      this.paging = false;
+      if (page.next === undefined) {
+        break;
+      }
+      page = await conn.call<Page>("list", { after: page.next });
     }
+    const refresh = this.refreshing;
+    this.refreshing = undefined;
     this.postSessions();
+    if (refresh === "gap") {
+      this.post({ type: "gap", incarnation });
+    }
   }
 
   private event(event: Event): void {
@@ -840,7 +829,7 @@ class Hub {
   }
 
   private postSessions(): void {
-    if (!this.paging) {
+    if (!this.refreshing) {
       this.post({ type: "sessions", sessions: [...this.sessions.values()] });
     }
   }
@@ -976,14 +965,6 @@ class Mount {
     return (this.render ??= new RenderState(engine));
   }
 
-  private gestureFor(engine: Engine): SelectionGesture {
-    if (this.gesture && this.gesture.engine !== engine) {
-      this.gesture.forget(undefined);
-      this.gesture = undefined;
-    }
-    return (this.gesture ??= new SelectionGesture(engine));
-  }
-
   private mouseEncoderFor(engine: Engine): MouseEncoder {
     if (this.mouseEncoder && this.mouseEncoder.engine !== engine) {
       this.mouseEncoder.free();
@@ -1070,6 +1051,9 @@ class Mount {
       this.status("no session");
     }
     this.link(link);
+    if (link.state === "connected" && link.session) {
+      this.changed(link.session);
+    }
   }
 
   private open({ session, attachment, channel, conn }: Line): void {
@@ -1138,9 +1122,6 @@ class Mount {
         this.step({ type: "frame.screen", session });
         if (session?.status === "exited") {
           this.step({ type: "frame.exited", exit: session.exit });
-        }
-        if (session) {
-          this.changed(session);
         }
         break;
       }
@@ -1283,7 +1264,8 @@ class Mount {
       }
       return;
     }
-    const gesture = this.gestureFor(term.engine);
+    this.gesture ??= new SelectionGesture(term.engine);
+    const { gesture } = this;
     switch (message.action) {
       case "press": {
         this.claim();
@@ -1335,9 +1317,8 @@ class Mount {
   }
 
   private forgetSelection(term?: Terminal): void {
-    if (this.gesture && (!term || this.gesture.engine === term.engine)) {
-      this.gesture.forget(term);
-    }
+    this.gesture?.free(term);
+    this.gesture = undefined;
     if (this.selected) {
       this.unselected();
     }
@@ -1355,7 +1336,6 @@ class Mount {
   dispose(): void {
     this.step({ type: "page.unmount" });
     this.render?.free();
-    this.gesture?.forget(undefined);
     this.mouseEncoder?.free();
   }
 
@@ -1658,7 +1638,7 @@ class Mount {
     this.recheck();
   }
 
-  recheck(): void {
+  private recheck(): void {
     const session =
       this.session === undefined ? undefined : this.hub.session(this.session);
     if (session) {

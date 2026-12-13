@@ -38,7 +38,7 @@ pub struct Writer {
     tx: mpsc::UnboundedSender<Outgoing>,
     queued: Arc<AtomicUsize>,
     drained: Arc<Notify>,
-    ceiling: usize,
+    max_frame: usize,
     overflow: Arc<Notify>,
     closing: Arc<AtomicBool>,
 }
@@ -49,7 +49,7 @@ impl Writer {
             return false;
         }
         let queued = self.queued.fetch_add(frame.len(), Ordering::AcqRel) + frame.len();
-        if queued > self.ceiling {
+        if queued > HIGH_WATER + 4 * self.max_frame {
             self.closing.store(true, Ordering::Release);
             self.overflow.notify_one();
         }
@@ -77,19 +77,33 @@ impl Writer {
     }
 
     pub fn reply(&self, id: i64, result: impl serde::Serialize) {
-        self.send_json(FrameType::Reply, 0, &proto::Reply { id, result });
+        let frame = encode_json_frame(FrameType::Reply, 0, &proto::Reply { id, result });
+        if frame.len() - proto::HEADER_LEN > self.max_frame {
+            self.reject(
+                id,
+                (ErrorCode::LimitExceeded, "reply exceeds max_frame".into()),
+            );
+        } else {
+            self.send(frame);
+        }
     }
 
-    pub fn reject(&self, id: i64, (code, message): Fail) {
-        self.send_json(
-            FrameType::Error,
-            0,
-            &ErrorMessage {
-                id: Some(id),
-                code,
-                message,
-            },
-        );
+    fn error_frame(&self, channel: u32, id: Option<i64>, (code, message): Fail) -> Vec<u8> {
+        let mut error = ErrorMessage { id, code, message };
+        let frame = encode_json_frame(FrameType::Error, channel, &error);
+        if frame.len() - proto::HEADER_LEN <= self.max_frame {
+            return frame;
+        }
+        error.message = "error details exceed max_frame".into();
+        encode_json_frame(FrameType::Error, channel, &error)
+    }
+
+    pub fn reject(&self, id: i64, fail: Fail) {
+        self.send(self.error_frame(0, Some(id), fail));
+    }
+
+    pub fn error(&self, channel: u32, code: ErrorCode, message: impl Into<String>) {
+        self.send(self.error_frame(channel, None, (code, message.into())));
     }
 
     pub fn over_high_water(&self) -> bool {
@@ -187,7 +201,7 @@ pub(crate) async fn serve_with_access(
         tx,
         queued: Arc::new(AtomicUsize::new(0)),
         drained: Arc::new(Notify::new()),
-        ceiling: HIGH_WATER + 4 * proto::cap(limits.max_frame),
+        max_frame: proto::cap(limits.max_frame),
         overflow: Arc::new(Notify::new()),
         closing: Arc::new(AtomicBool::new(false)),
     };
@@ -280,18 +294,6 @@ async fn write_queued(
     let _ = socket.finish().await;
 }
 
-pub fn error_frame(channel: u32, code: ErrorCode, message: String) -> Vec<u8> {
-    encode_json_frame(
-        FrameType::Error,
-        channel,
-        &ErrorMessage {
-            id: None,
-            code,
-            message,
-        },
-    )
-}
-
 struct Connection {
     access: Access,
     registry: Arc<Registry>,
@@ -303,12 +305,9 @@ struct Connection {
 }
 
 impl Connection {
-    fn error(&self, channel: u32, code: ErrorCode, message: impl Into<String>) {
-        self.writer.send(error_frame(channel, code, message.into()));
-    }
-
     fn fatal(&self, code: ErrorCode, message: impl Into<String>) {
-        self.writer.send_last(error_frame(0, code, message.into()));
+        self.writer
+            .send_last(self.writer.error_frame(0, None, (code, message.into())));
     }
 
     async fn receive(&mut self, header: Header, payload: &[u8]) -> ControlFlow<()> {
@@ -400,7 +399,7 @@ impl Connection {
     }
 
     fn request(&mut self, payload: &[u8]) -> ControlFlow<()> {
-        let request: proto::Request = match serde_json::from_slice(payload) {
+        let request: proto::Request = match proto::decode_object(payload) {
             Ok(request) => request,
             Err(err) => {
                 let message = format!("malformed request: {err}");
@@ -469,7 +468,7 @@ impl Connection {
             .handle(channel)
             .is_some_and(|h| h.end(code, message.clone()).is_ok());
         if !taken {
-            self.error(channel, code, message);
+            self.writer.error(channel, code, message);
         }
     }
 
@@ -483,7 +482,8 @@ impl Connection {
                     {
                         self.channels.insert(channel, previous);
                     } else {
-                        self.error(channel, ErrorCode::ChannelInUse, "channel in use");
+                        self.writer
+                            .error(channel, ErrorCode::ChannelInUse, "channel in use");
                     }
                     return;
                 }
@@ -493,13 +493,14 @@ impl Connection {
         self.channels
             .retain(|_, h| h.state() != ChannelState::Finished);
         if self.registry.is_stopping() {
-            self.error(channel, ErrorCode::Internal, "server stopping");
+            self.writer
+                .error(channel, ErrorCode::Internal, "server stopping");
             return;
         }
-        let mut open: Open = match serde_json::from_slice(payload) {
+        let mut open: Open = match proto::decode_object(payload) {
             Ok(open) => open,
             Err(err) => {
-                self.error(
+                self.writer.error(
                     channel,
                     ErrorCode::InvalidRequest,
                     format!("malformed OPEN: {err}"),
@@ -513,20 +514,20 @@ impl Connection {
         if let Some(size) = &open.viewport
             && let Err((code, message)) = session::check_size(size)
         {
-            self.error(channel, code, message);
+            self.writer.error(channel, code, message);
             return;
         }
         let session = match self.registry.get(&open.session) {
             Ok(session) => session,
             Err((code, message)) => {
-                self.error(channel, code, message);
+                self.writer.error(channel, code, message);
                 return;
             }
         };
         let hello = self.hello.as_ref().expect("OPEN follows HELLO");
         let engine = hello.engine.as_deref();
         if engine != Some(ghostty_vt::ENGINE) {
-            self.error(
+            self.writer.error(
                 channel,
                 ErrorCode::EngineMismatch,
                 format!("client engine {engine:?} is not {}", ghostty_vt::ENGINE),
@@ -544,7 +545,7 @@ impl Connection {
             Ok(handle) => {
                 self.channels.insert(channel, handle);
             }
-            Err((code, message)) => self.error(channel, code, message),
+            Err((code, message)) => self.writer.error(channel, code, message),
         }
     }
 
@@ -565,7 +566,8 @@ impl Connection {
     }
 
     fn refuse_read_only(&self, channel: u32) {
-        self.error(channel, ErrorCode::ReadOnly, "attachment is read-only");
+        self.writer
+            .error(channel, ErrorCode::ReadOnly, "attachment is read-only");
     }
 
     fn input(&mut self, channel: u32, payload: &[u8]) {
@@ -578,8 +580,8 @@ impl Connection {
             let mut s = session.lock().unwrap();
             let pushed = s
                 .running()
-                .map(|live| live.input.push(payload.to_vec(), None));
-            if let Ok(Some(())) = pushed {
+                .and_then(|live| live.push_input(payload.to_vec(), None));
+            if pushed.is_ok() {
                 s.touch();
                 if let Some(a) = s.attached.iter_mut().find(|a| a.id == id) {
                     a.last_input = Some(session::now());
@@ -587,10 +589,8 @@ impl Connection {
             }
             pushed
         };
-        match pushed {
-            Err((code, message)) => self.error(channel, code, message),
-            Ok(None) => self.error(channel, ErrorCode::InputOverflow, "input queue full"),
-            Ok(Some(())) => {}
+        if let Err((code, message)) = pushed {
+            self.writer.error(channel, code, message);
         }
     }
 
@@ -598,7 +598,7 @@ impl Connection {
         if self.handle(channel).is_none() {
             return;
         }
-        let viewport: Viewport = match serde_json::from_slice(payload) {
+        let viewport: Viewport = match proto::decode_object(payload) {
             Ok(viewport) => viewport,
             Err(err) => {
                 self.end(
@@ -619,7 +619,7 @@ impl Connection {
             Writable::Missing => return,
         };
         if let Err((code, message)) = session.lock().unwrap().running() {
-            self.error(channel, code, message);
+            self.writer.error(channel, code, message);
             return;
         }
         session::report_coalesced(&self.registry, &session, id, viewport);

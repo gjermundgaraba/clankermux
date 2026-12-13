@@ -12,6 +12,28 @@ use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::{Bytes, Error as WsError, Message};
 
+#[tokio::test]
+async fn unix_bind_replaces_only_a_stale_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, b"keep").unwrap();
+    assert!(server::bind_unix(&file).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), b"keep");
+
+    let socket = dir.path().join("sock");
+    let listener = server::bind_unix(&socket).unwrap();
+    assert!(server::bind_unix(&socket).is_err());
+    tokio::net::UnixStream::connect(&socket).await.unwrap();
+    drop(listener);
+
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&socket, &link).unwrap();
+    assert!(server::bind_unix(&link).is_err());
+    assert_eq!(std::fs::read_link(&link).unwrap(), socket);
+    let _listener = server::bind_unix(&socket).unwrap();
+    tokio::net::UnixStream::connect(&socket).await.unwrap();
+}
+
 async fn full_attach(c: &mut Client) {
     let session = c
         .create(json!({"argv": ["/bin/sh", "-c", "echo over-the-wire; exec cat"]}))
@@ -353,6 +375,17 @@ async fn proxy_restricts_watch_and_interactive_connections() {
                 ErrorCode::ReadOnly
             );
         } else {
+            let other = admin.create(json!({"argv":["/bin/cat"]})).await;
+            let elsewhere = json!({"session":other.id,"text":"paste\n"});
+            assert_eq!(
+                client.err("send", elsewhere.clone()).await,
+                ErrorCode::ReadOnly
+            );
+            client
+                .open(2, json!({"session":other.id,"read_only":true}))
+                .await;
+            client.bootstrap(2).await;
+            assert_eq!(client.err("send", elsewhere).await, ErrorCode::ReadOnly);
             client
                 .send_json(
                     FrameType::Request,

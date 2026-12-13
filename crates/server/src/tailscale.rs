@@ -46,7 +46,11 @@ pub enum Cert {
     RetryAfter(Duration),
 }
 
-const SOCKET: &str = "/var/run/tailscaled.socket";
+const SOCKET: &str = if cfg!(target_os = "macos") {
+    "/var/run/tailscaled.socket"
+} else {
+    "/var/run/tailscale/tailscaled.sock"
+};
 const MACSYS: &str = "/Library/Tailscale";
 /// The App Store app's group container, `<team id>.io.tailscale.ipn.macos`.
 const MACOS_CONTAINER: &str = "io.tailscale.ipn.macos";
@@ -55,31 +59,32 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 const CERT_TIMEOUT: Duration = Duration::from_secs(120);
 
 impl LocalApi {
-    /// Finds tailscaled: its Unix socket, then the App Store app
+    /// Finds tailscaled by its Unix socket. On macOS also tries the App Store app
     /// (`sameuserproof-<port>-<token>` in its group container), then the
     /// macOS system extension (`/Library/Tailscale/ipnport` names the
     /// port, `sameuserproof-<port>` holds the token).
     pub fn discover() -> io::Result<Self> {
-        let endpoint = Self::unix_socket()
-            .or_else(Self::group_container)
-            .map(Ok)
-            .or_else(|| Self::macsys().transpose())
-            .unwrap_or_else(|| {
-                Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    format!(
-                        "no Tailscale local API: looked for {SOCKET}, \
-                         ~/Library/Group Containers/*.{MACOS_CONTAINER}/sameuserproof-* \
-                         and {MACSYS}/ipnport"
-                    ),
-                ))
-            })?;
-        Ok(Self { endpoint })
-    }
-
-    fn unix_socket() -> Option<Endpoint> {
-        let path = PathBuf::from(SOCKET);
-        path.exists().then_some(Endpoint::Unix(path))
+        if Path::new(SOCKET).try_exists()? {
+            return Ok(Self {
+                endpoint: Endpoint::Unix(SOCKET.into()),
+            });
+        }
+        let message = if cfg!(target_os = "macos") {
+            if let Some(endpoint) = Self::group_container() {
+                return Ok(Self { endpoint });
+            }
+            if let Some(endpoint) = Self::macsys()? {
+                return Ok(Self { endpoint });
+            }
+            format!(
+                "no Tailscale local API: looked for {SOCKET}, \
+                 ~/Library/Group Containers/*.{MACOS_CONTAINER}/sameuserproof-* \
+                 and {MACSYS}/ipnport"
+            )
+        } else {
+            format!("no Tailscale local API: looked for {SOCKET}")
+        };
+        Err(io::Error::new(io::ErrorKind::NotFound, message))
     }
 
     /// None without `ipnport`; an error when the proof beside it cannot be

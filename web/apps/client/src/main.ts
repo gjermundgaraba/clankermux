@@ -87,19 +87,17 @@ function failed(err: unknown) {
 }
 
 function showSessions(): void {
+  const placeholder = new Option("choose a session", "");
+  placeholder.disabled = true;
   sessionsSelect.replaceChildren(
-    new Option(
-      "choose a session",
-      "",
-      current === undefined,
-      current === undefined
-    ),
+    placeholder,
     ...listed.map((s) => {
       const text = `${s.id.slice(0, 8)} ${s.label || s.title || s.argv.join(" ")} (${s.status})`;
-      return new Option(text, s.id, s.id === current, s.id === current);
+      return new Option(text, s.id);
     })
   );
   const attached = listed.find((s) => s.id === current);
+  sessionsSelect.value = attached?.id ?? "";
   where.textContent = attached
     ? [attached.title, attached.pwd, `${attached.cols}\u00D7${attached.rows}`]
         .filter(Boolean)
@@ -119,10 +117,8 @@ function show(session: string): void {
 }
 
 sessionsSelect.onchange = () => {
-  if (sessionsSelect.value) {
-    show(sessionsSelect.value);
-    canvas.focus();
-  }
+  show(sessionsSelect.value);
+  canvas.focus();
 };
 async function createSession() {
   try {

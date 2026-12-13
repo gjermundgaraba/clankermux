@@ -1,14 +1,12 @@
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import {
-  copyFileSync,
   existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:http";
 import type { Server } from "node:http";
 import {
   createServer as createTcpServer,
@@ -21,12 +19,13 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import type { Session } from "@gjermundgaraba/clankermux";
-import * as esbuild from "esbuild";
 import { chromium } from "playwright-core";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 
 import { listeningOn } from "../../../packages/clankermux/test/client/listening.ts";
+import { buildPage } from "../scripts/build.ts";
+import { pageServer } from "../scripts/serve.ts";
 
 // oxlint-disable-next-line typescript/strict-void-return -- Node promisifies execFile through its custom symbol despite the ChildProcess return.
 const run = promisify(execFile);
@@ -182,40 +181,8 @@ beforeAll(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "cmx-browser-"));
   socketPath = path.join(dir, "sock");
   const dist = path.join(dir, "page");
-  await esbuild.build({
-    entryPoints: {
-      main: `${here}page/main.ts`,
-      worker: `${here}../src/worker.ts`,
-    },
-    bundle: true,
-    format: "esm",
-    target: "es2022",
-    outdir: dist,
-    logLevel: "silent",
-  });
-  copyFileSync(`${here}page/index.html`, path.join(dist, "index.html"));
-  copyFileSync(
-    `${root}web/packages/clankermux/ghostty-vt.wasm`,
-    path.join(dist, "ghostty-vt.wasm")
-  );
-  const types: Record<string, string> = {
-    html: "text/html",
-    js: "text/javascript",
-    wasm: "application/wasm",
-  };
-  page_ = createServer((request, response) => {
-    const name = (request.url ?? "/").split("?")[0]!.slice(1) || "index.html";
-    const file = path.join(dist, name);
-    if (name.includes("..") || !existsSync(file)) {
-      response.writeHead(404).end();
-      return;
-    }
-    response.writeHead(200, {
-      "content-type":
-        types[name.split(".").at(-1)!] ?? "application/octet-stream",
-    });
-    response.end(readFileSync(file));
-  });
+  await buildPage(dist, `${here}page/index.html`, `${here}page/main.ts`);
+  page_ = pageServer(dist);
   await new Promise<void>((resolve) => {
     page_.listen(0, "127.0.0.1", resolve);
   });
@@ -729,6 +696,32 @@ test("draw immediately and wait one animation tick before accepting another fram
   );
   expect(await draws()).toBeGreaterThan(initial);
   expect(await page.evaluate(() => harness().pendingPaints())).toBe(1);
+});
+
+test("a throwing scroll listener cannot block the next frame", async () => {
+  const session = await create("/bin/cat");
+  const page = await opened();
+  const result = await page.evaluate(async (s) => {
+    const error = new Promise<string>((resolve) => {
+      window.addEventListener(
+        "error",
+        (event) => {
+          event.preventDefault();
+          resolve(event.message);
+        },
+        { once: true }
+      );
+    });
+    harness().holdPaints();
+    harness()
+      .mount("only", s)
+      .onScroll(() => {
+        throw new Error("scroll listener failed");
+      });
+    return { error: await error, pending: harness().pendingPaints() };
+  }, session);
+  expect(result.error).toContain("scroll listener failed");
+  expect(result.pending).toBe(1);
 });
 
 test("hiding releases a pending acknowledgement and skips drawing until the full refresh", async () => {

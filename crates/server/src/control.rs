@@ -237,9 +237,7 @@ fn send(
         )
     });
     let (done, written) = oneshot::channel();
-    live.input
-        .push(bytes, Some(done))
-        .ok_or((ErrorCode::InputOverflow, "input queue full".into()))?;
+    live.push_input(bytes, Some(done))?;
     s.touch();
     let claim = armed.as_ref().map(|_| register(pending, id));
     let previous = s.send_chain.take();
@@ -317,12 +315,12 @@ fn ack(registry: &Arc<Registry>, p: &proto::AckParams) -> Result<proto::Acked, F
     };
     registry.emit_all(events);
     if !record_ids.is_empty() {
-        registry.records_changed(&session);
+        registry.metadata_changed(&session);
     }
     Ok(proto::Acked { record_ids })
 }
 
-fn label(registry: &Registry, p: proto::LabelParams) -> Result<proto::Session, Fail> {
+fn label(registry: &Arc<Registry>, p: proto::LabelParams) -> Result<proto::Session, Fail> {
     if p.label.len() > proto::cap(registry.config.limits.label) {
         return Err((ErrorCode::LimitExceeded, "label too long".into()));
     }
@@ -330,9 +328,9 @@ fn label(registry: &Registry, p: proto::LabelParams) -> Result<proto::Session, F
     let out = {
         let mut s = session.lock().unwrap();
         s.label = p.label;
-        s.touch();
         s.to_proto(false)
     };
+    registry.metadata_changed(&session);
     registry.emit(Event::SessionChanged {
         session: out.clone(),
     });

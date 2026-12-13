@@ -313,15 +313,18 @@ export type ErrorCode =
    * `max_bytes`.
    */
   | "invalid_request"
-  /** `label`, `text` or `attachments` exceeded, or a snapshot failed. */
+  /**
+   * `label`, `text`, `attachments` or the reply size limit exceeded, or a
+   * snapshot failed.
+   */
   | "limit_exceeded"
   /** No session (or completed log for `record`) has the id. */
   | "no_such_session"
   /** `detach` named no open attachment of the session. */
   | "no_such_attachment"
   /**
-   * `status` is not `running`, or the stream has ended; for a wait, nothing
-   * matched before the stream ended.
+   * The session is no longer running, the PTY has closed for input, or a wait
+   * reached the end of the stream without a match.
    */
   | "not_running"
   /** `remove` on a running session. */

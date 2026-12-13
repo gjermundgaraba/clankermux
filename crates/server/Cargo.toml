@@ -18,7 +18,7 @@ proto = { workspace = true }
 regex = { workspace = true }
 rustix = { workspace = true, features = ["stdio"] }
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 tempfile = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }

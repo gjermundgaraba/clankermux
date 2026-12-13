@@ -26,23 +26,28 @@ use tokio::time::Instant;
 
 pub use read::REPLY_MARGIN;
 pub use registry::{AbsolutePath, Config, ParkTiming, Registry};
+pub use wait::Facts as WaitFacts;
 
 pub fn bind_unix(socket: &Path) -> io::Result<UnixListener> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
     if let Some(dir) = socket.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
     }
-    if std::os::unix::net::UnixStream::connect(socket).is_ok() {
-        return Err(io::Error::new(
-            io::ErrorKind::AddrInUse,
-            format!("another server is listening on {}", socket.display()),
-        ));
-    }
-    let _ = std::fs::remove_file(socket);
-    let listener = UnixListener::bind(socket)?;
+    let listener = match UnixListener::bind(socket) {
+        Err(err)
+            if err.kind() == io::ErrorKind::AddrInUse
+                && socket.symlink_metadata()?.file_type().is_socket()
+                && std::os::unix::net::UnixStream::connect(socket)
+                    .is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused) =>
+        {
+            std::fs::remove_file(socket)?;
+            UnixListener::bind(socket)?
+        }
+        result => result?,
+    };
     std::fs::set_permissions(socket, PermissionsExt::from_mode(0o600))?;
     Ok(listener)
 }

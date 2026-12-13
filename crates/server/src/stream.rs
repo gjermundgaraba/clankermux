@@ -88,8 +88,8 @@ impl Stream {
     }
 
     pub fn seq_at(&self, offset: u64) -> u64 {
-        let later = self.markers.iter().filter(|m| m.offset > offset).count();
-        self.latest_seq - later as u64
+        let through = self.markers.partition_point(|m| m.offset <= offset);
+        self.latest_seq - (self.markers.len() - through) as u64
     }
 
     pub fn byte_before(&self, offset: u64) -> Option<u8> {
@@ -106,7 +106,9 @@ impl Stream {
     }
 
     pub fn markers_after(&self, after: u64) -> impl Iterator<Item = &Marker> {
-        self.markers.iter().filter(move |m| m.seq > after)
+        let count = proto::cap(self.latest_seq.saturating_sub(after));
+        self.markers
+            .range(self.markers.len().saturating_sub(count)..)
     }
 }
 

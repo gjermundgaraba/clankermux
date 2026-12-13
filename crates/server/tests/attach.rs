@@ -110,10 +110,17 @@ async fn open_checks_in_order() {
 
     c.open(
         5,
-        json!({"session": session.id, "resume": {"incarnation": welcome_incarnation, "offset": 0, "marker": 99}}),
+        json!({"session": session.id, "viewport": {"cols": 130, "rows": 35},
+               "resume": {"incarnation": welcome_incarnation, "offset": 0, "marker": 1}}),
     )
     .await;
     assert_eq!(c.expect_error(5).await, ErrorCode::InvalidRequest);
+    let unchanged = c.inspect(&session.id).await;
+    assert_eq!(
+        (unchanged.cols, unchanged.rows, unchanged.marker),
+        (80, 24, 0)
+    );
+    assert_eq!(unchanged.attachments, []);
 
     let mut no_engine = Client::connect(&server).await;
     no_engine.hello_with(None).await;
@@ -184,7 +191,7 @@ async fn resume_when_retained_else_snapshot() {
 
     c.open(
         1,
-        json!({"session": session.id, "resume": {"incarnation": "other", "offset": cursor, "marker": 1}}),
+        json!({"session": session.id, "resume": {"incarnation": "other", "offset": cursor, "marker": 99}}),
     )
     .await;
     c.bootstrap(1).await;

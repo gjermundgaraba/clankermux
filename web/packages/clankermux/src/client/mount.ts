@@ -254,14 +254,6 @@ export function mountOn(
     if (frame.cursor) {
       cursorAt = { x: frame.cursor.x, y: frame.cursor.y };
     }
-    const { total, offset, len } = frame.scrollbar;
-    if (total - offset - len !== scrolled) {
-      scrolled = total - offset - len;
-      scrolls.emit(scrolled);
-    }
-    if (disposed) {
-      return;
-    }
     fitCanvas(frame.cols, frame.rows);
     if (backingStoreReset && !frame.full) {
       send({ type: "repaint" });
@@ -271,6 +263,11 @@ export function mountOn(
     backingStoreReset = false;
     renderer.draw(frame);
     ackRequest = requestAnimationFrame(acknowledgeFrame);
+    const { total, offset, len } = frame.scrollbar;
+    if (total - offset - len !== scrolled) {
+      scrolled = total - offset - len;
+      scrolls.emit(scrolled);
+    }
   };
   const receive = (message: ToPage) => {
     switch (message.type) {

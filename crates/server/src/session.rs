@@ -218,20 +218,26 @@ impl InputQueue {
         (queue, rx)
     }
 
-    pub fn push(&self, bytes: Vec<u8>, done: Option<oneshot::Sender<()>>) -> Option<()> {
+    fn push(&self, bytes: Vec<u8>, done: Option<oneshot::Sender<()>>) -> Result<(), Fail> {
+        let full = || (ErrorCode::InputOverflow, "input queue full".into());
+        let len = u32::try_from(bytes.len()).map_err(|_| full())?;
         let permit = self
             .permits
             .clone()
-            .try_acquire_many_owned(u32::try_from(bytes.len()).ok()?)
-            .ok()?;
+            .try_acquire_many_owned(len)
+            .map_err(|_| full())?;
         self.tx
             .send(InputUnit {
                 bytes,
                 permit,
                 done,
             })
-            .ok()
+            .map_err(|_| closed_pty())
     }
+}
+
+fn closed_pty() -> Fail {
+    (ErrorCode::NotRunning, "the PTY has closed".into())
 }
 
 pub fn check_size(size: &Size) -> Result<(), Fail> {
@@ -295,10 +301,9 @@ pub struct Pending {
     pub recorded: bool,
 }
 
-#[derive(Clone, Copy)]
-pub enum PtyEnd {
-    Logged,
-    Unlogged,
+pub struct PtyIo {
+    pub master: Arc<AsyncFd<OwnedFd>>,
+    pub input: InputQueue,
 }
 
 pub struct Live {
@@ -306,14 +311,26 @@ pub struct Live {
     pub pgid: u32,
     pub term: Terminal<Effects>,
     pub stream: Stream,
-    pub master: Arc<AsyncFd<OwnedFd>>,
+    pub pty: Option<PtyIo>,
     pub slave_path: String,
-    pub input: InputQueue,
-    pub pty_end: Option<PtyEnd>,
     pub pending: Option<Pending>,
     pub timer_running: bool,
     pub prompts: VecDeque<u64>,
     pub last_output: Instant,
+}
+
+impl Live {
+    pub fn push_input(
+        &self,
+        bytes: Vec<u8>,
+        done: Option<oneshot::Sender<()>>,
+    ) -> Result<(), Fail> {
+        self.pty
+            .as_ref()
+            .ok_or_else(closed_pty)?
+            .input
+            .push(bytes, done)
+    }
 }
 
 pub struct Parked {
@@ -558,8 +575,10 @@ impl Session {
         let answers = std::mem::take(&mut effects.pty_output);
         let notices = std::mem::take(&mut effects.notices);
         let mut changed = std::mem::take(&mut effects.changed);
-        if !answers.is_empty() && live.input.push(answers, None).is_none() {
-            tracing::warn!(session = self.id, "input queue full; query answers dropped");
+        if !answers.is_empty()
+            && let Err((_, message)) = live.push_input(answers, None)
+        {
+            tracing::warn!(session = self.id, %message, "query answers dropped");
         }
         if notices.is_empty() && !changed {
             return;
@@ -816,7 +835,9 @@ impl Session {
         if !changed {
             return false;
         }
-        let _ = crate::pty::set_size(&live.master, cols, rows);
+        if let Some(pty) = &live.pty {
+            let _ = crate::pty::set_size(&pty.master, cols, rows);
+        }
         live.stream.add_marker(MarkerKind::Resized { cols, rows });
         self.flush_effects();
         self.wake.notify_waiters();
@@ -881,37 +902,32 @@ impl Session {
         if after != before
             && let Some(scheme) = after
             && live.term.mode(2031).unwrap_or(false)
-            && live.input.push(color_scheme_report(scheme), None).is_none()
+            && let Err((_, message)) = live.push_input(color_scheme_report(scheme), None)
         {
-            tracing::warn!(session = id, "input queue full; scheme report dropped");
+            tracing::warn!(session = id, %message, "scheme report dropped");
         }
     }
 
-    pub fn maybe_end(&mut self) -> Option<(proto::Session, PtyEnd)> {
-        if self.exited_at.is_some() {
-            return None;
-        }
-        let exit = self.exit.clone()?;
-        let Body::Live(live) = &mut self.body else {
-            return None;
-        };
-        let end = live.pty_end?;
+    pub(crate) fn end(&mut self, exit: Exit) -> proto::Session {
         self.revision += 1;
         self.exited_at = Some(now());
+        self.exit = Some(exit.clone());
+        let live = self.live_mut().expect("only live sessions end");
+        live.pty = None;
         let effects = live.term.handler_mut();
         let held = std::mem::take(&mut effects.held);
         effects.notices.extend(held);
         self.flush_effects();
-        let Body::Live(live) = &mut self.body else {
-            return None;
-        };
-        live.stream.add_marker(MarkerKind::Exited { exit });
+        self.live_mut()
+            .unwrap()
+            .stream
+            .add_marker(MarkerKind::Exited { exit });
         self.drop_transient_records(StatusReason::Exit);
         let ended = self.to_proto(false);
         self.announced = announced(&ended);
         self.wake.notify_waiters();
         self.park_due.notify_one();
-        Some((ended, end))
+        ended
     }
 
     pub fn park_file(&self, at: jiff::Timestamp) -> ParkFile {

@@ -5,16 +5,16 @@ use std::time::Duration;
 use ghostty_vt::snapshot;
 use proto::{
     Attached, ClientPeer, Closed, ClosedReason, ErrorCode, Event, Exited, FrameType, Gap,
-    OUTPUT_OFFSET_LEN, Open, Peer, Resized, Resume, Status, StreamCursor, Viewport, encode_frame,
+    OUTPUT_OFFSET_LEN, Open, Peer, Resized, Status, StreamCursor, Viewport, encode_frame,
     encode_json_frame, encode_output_frame,
 };
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use crate::connection::{Writer, error_frame};
+use crate::connection::Writer;
 use crate::registry::{Fail, Registry};
 use crate::session::{
-    Attachment, Body, SNAPSHOT_RETRY, Session, Shared, Source, now, printable, snapshot_with_retry,
+    Attachment, SNAPSHOT_RETRY, Session, Shared, Source, now, printable, snapshot_with_retry,
     truncate,
 };
 use crate::stream::MarkerKind;
@@ -102,6 +102,13 @@ pub fn open(
     session: &Shared,
 ) -> Result<Handle, Fail> {
     let limits = &registry.config.limits;
+    let resume = open
+        .resume
+        .filter(|r| r.incarnation == registry.incarnation)
+        .map(|r| StreamCursor {
+            offset: r.offset,
+            marker: r.marker,
+        });
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (close_tx, close_rx) = mpsc::unbounded_channel();
     let finished = Arc::new(AtomicBool::new(false));
@@ -110,6 +117,12 @@ pub fn open(
         let mut s = session.lock().unwrap();
         if s.attached.len() as u64 >= limits.attachments {
             return Err((ErrorCode::LimitExceeded, "too many attachments".into()));
+        }
+        if resume.is_some_and(|r| r.marker > s.cursor().marker) {
+            return Err((
+                ErrorCode::InvalidRequest,
+                "resume marker above the latest".into(),
+            ));
         }
         s.attached.push(Attachment {
             id,
@@ -177,7 +190,7 @@ pub fn open(
         session: Arc::downgrade(session),
         close: close_tx,
         ended,
-        task: registry.attachments.spawn(task.run(open.resume)),
+        task: registry.attachments.spawn(task.run(resume)),
     })
 }
 
@@ -227,7 +240,7 @@ struct Task {
 }
 
 impl Task {
-    async fn run(mut self, resume: Option<Resume>) {
+    async fn run(mut self, resume: Option<StreamCursor>) {
         let end = self.serve(resume).await;
         let (events, snapshot, last) = {
             let mut s = self.session.lock().unwrap();
@@ -278,7 +291,7 @@ impl Task {
         match ending {
             Ending::Closed(closed) => self.send_json(FrameType::Closed, &closed),
             Ending::Error(code, message) => {
-                self.writer.send(error_frame(self.channel, code, message));
+                self.writer.error(self.channel, code, message);
             }
         }
     }
@@ -292,18 +305,13 @@ impl Task {
         self.writer.send_json(frame_type, self.channel, body);
     }
 
-    async fn serve(&mut self, resume: Option<Resume>) -> End {
-        match self.resume_cursor(resume) {
-            Err(end) => return end,
-            Ok(Some(cursor)) => {
-                let session = self.session.lock().unwrap().to_proto(false);
-                self.send_attached(cursor, session, None);
-            }
-            Ok(None) => {
-                if let Err(end) = self.bootstrap(None).await {
-                    return end;
-                }
-            }
+    async fn serve(&mut self, resume: Option<StreamCursor>) -> End {
+        if let Some(cursor) = resume
+            && let Some(session) = self.resume_session(cursor)
+        {
+            self.send_attached(cursor, session, None);
+        } else if let Err(end) = self.bootstrap(None).await {
+            return end;
         }
         let wake = self.session.lock().unwrap().wake.clone();
         loop {
@@ -387,34 +395,13 @@ impl Task {
         );
     }
 
-    fn resume_cursor(&self, resume: Option<Resume>) -> Result<Option<StreamCursor>, End> {
-        let Some(resume) = resume.filter(|r| r.incarnation == self.registry.incarnation) else {
-            return Ok(None);
-        };
+    fn resume_session(&self, resume: StreamCursor) -> Option<proto::Session> {
         let s = self.session.lock().unwrap();
-        let above_latest = || {
-            Err(End::Frame(Ending::Error(
-                ErrorCode::InvalidRequest,
-                "resume marker above the latest".into(),
-            )))
-        };
-        let live = match &s.body {
-            Body::Live(live) => live,
-            Body::Parked(parked) if resume.marker > parked.marker => {
-                return above_latest();
-            }
-            Body::Parked(_) => return Ok(None),
-        };
-        if resume.marker > live.stream.latest_seq() {
-            return above_latest();
-        }
+        let live = s.live()?;
         let retained = live.stream.retained_start() <= resume.offset
             && resume.offset <= live.stream.offset()
             && live.stream.markers_retained_after(resume.marker);
-        Ok(retained.then_some(StreamCursor {
-            offset: resume.offset,
-            marker: resume.marker,
-        }))
+        retained.then(|| s.to_proto(false))
     }
 
     async fn bootstrap(&mut self, gap_from: Option<u64>) -> Result<(), End> {

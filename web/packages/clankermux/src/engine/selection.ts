@@ -11,9 +11,9 @@ const PIXELS_PER_CELL = 1000;
 const MULTI_CLICK_INTERVAL_MS = 500;
 
 export class SelectionGesture {
-  private gesture: number;
+  private readonly gesture: number;
   private readonly events: { press: number; drag: number; release: number };
-  private term: number | undefined;
+  private term: Terminal | undefined;
 
   readonly engine: Engine;
   constructor(engine: Engine) {
@@ -41,7 +41,7 @@ export class SelectionGesture {
   }
 
   press(term: Terminal, at: CellPoint, time: number): Uint8Array | undefined {
-    this.follow(term);
+    this.term = term;
     this.set(this.events.press, "REF", term.gridRef(at));
     this.set(this.events.press, "POSITION", position(at));
     this.set(this.events.press, "TIME_NS", u64(time * 1e6));
@@ -49,7 +49,7 @@ export class SelectionGesture {
   }
 
   drag(term: Terminal, at: CellPoint): Uint8Array | undefined {
-    if (this.term !== term.handle) {
+    if (this.term !== term) {
       return undefined;
     }
     const geometry = new Uint8Array(16);
@@ -65,31 +65,11 @@ export class SelectionGesture {
   }
 
   release(term: Terminal, at: CellPoint): void {
-    if (this.term !== term.handle) {
+    if (this.term !== term) {
       return;
     }
     this.set(this.events.release, "REF", term.gridRef(at));
     this.apply(term, this.events.release);
-  }
-
-  forget(term?: Terminal): void {
-    if (this.term === undefined) {
-      return;
-    }
-    this.engine.call(
-      "ghostty_selection_gesture_free",
-      this.gesture,
-      term?.handle ?? 0
-    );
-    this.gesture = this.engine.construct("ghostty_selection_gesture_new");
-    this.term = undefined;
-  }
-
-  private follow(term: Terminal): void {
-    if (this.term !== term.handle) {
-      this.forget();
-    }
-    this.term = term.handle;
   }
 
   private set(event: number, option: string, value: Uint8Array): void {
@@ -125,11 +105,15 @@ export class SelectionGesture {
     });
   }
 
-  free(): void {
+  free(term?: Terminal): void {
     for (const event of Object.values(this.events)) {
       this.engine.call("ghostty_selection_gesture_event_free", event);
     }
-    this.engine.call("ghostty_selection_gesture_free", this.gesture, 0);
+    this.engine.call(
+      "ghostty_selection_gesture_free",
+      this.gesture,
+      term && term === this.term ? term.handle : 0
+    );
   }
 }
 

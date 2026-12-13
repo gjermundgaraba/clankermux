@@ -1,16 +1,6 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-
+import limits from "../../../../../crates/proto/vectors/limits.json";
 import { ENGINE } from "../../src/engine/index.ts";
-import type { Limits, Session, Welcome } from "../../src/proto/index.ts";
-
-const here = fileURLToPath(new URL(".", import.meta.url));
-export const limits = JSON.parse(
-  readFileSync(
-    `${here}../../../../../crates/proto/vectors/limits.json`,
-    "utf-8"
-  )
-) as Limits;
+import type { Session, Welcome } from "../../src/proto/index.ts";
 
 export function welcome(incarnation: string, engine = "x"): Welcome {
   return {

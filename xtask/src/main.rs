@@ -88,7 +88,16 @@ fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let doc = std::fs::read_to_string(&doc_path).expect("read PROTOCOL.md");
     let doc = proto::render::splice(&doc, &catalog)
         .map_err(|err| format!("{}: {err}", doc_path.display()))?;
-    let types = proto::typescript::module(&catalog);
-    let types_path = root.join("web/packages/clankermux/src/proto/messages.ts");
-    Ok(vec![(doc_path, doc), (types_path, types)])
+    let package = root.join("web/packages/clankermux");
+    Ok(vec![
+        (doc_path, doc),
+        (
+            package.join("src/proto/messages.ts"),
+            proto::typescript::module(&catalog),
+        ),
+        (
+            package.join("test/proto/messages.ts"),
+            proto::typescript::test_vectors(),
+        ),
+    ])
 }

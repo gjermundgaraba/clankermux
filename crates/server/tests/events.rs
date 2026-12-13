@@ -704,7 +704,7 @@ async fn empty_effects_still_deliver_answers_and_announce_metadata_changes() {
     let shared = server.registry.get(&session.id).unwrap();
     let mut s = shared.lock().unwrap();
     let (input, mut answers) = InputQueue::new(1024);
-    let original_input = std::mem::replace(&mut s.live_mut().unwrap().input, input);
+    s.live_mut().unwrap().pty.as_mut().unwrap().input = input;
     s.take_events();
     s.output(b"ordinary output");
     assert_eq!(s.take_events(), []);
@@ -728,5 +728,4 @@ async fn empty_effects_still_deliver_answers_and_announce_metadata_changes() {
             "{events:?}"
         );
     }
-    s.live_mut().unwrap().input = original_input;
 }

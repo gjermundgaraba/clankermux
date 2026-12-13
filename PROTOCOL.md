@@ -131,10 +131,10 @@ processed and answered.
 | `label`     | mutation | control  | `session, label`                                                  | Session                | `invalid_request`, `no_such_session`, `limit_exceeded`, `read_only` |
 | `resize`    | mutation | control  | `session, cols?, rows?, policy?`                                  | `{}`                   | `invalid_request`, `no_such_session`, `not_running`, `read_only` |
 | `read`      | read     | watch    | `session, scrollback?, format?, scope?`                           | Read                   | `invalid_request`, `no_such_session`, `scope_unavailable`, `internal` |
-| `tail`      | read     | watch    | `session, after, max_bytes?`                                      | Tail                   | `invalid_request`, `no_such_session`, `internal` |
+| `tail`      | read     | watch    | `session, after, max_bytes?`                                      | Tail                   | `invalid_request`, `no_such_session`, `internal`, `limit_exceeded` |
 | `record`    | read     | control  | `session, after, max_bytes?`                                      | Recorded               | `invalid_request`, `no_such_session`, `internal`, `read_only` |
-| `send`      | mutation | interact | `session, text?, keys?, data?, paste?, wait?`                     | Sent                   | `invalid_request`, `no_such_session`, `not_running`, `input_overflow`, `cancelled`, `internal`, `read_only` |
-| `wait`      | read     | control  | `session, until, after?, timeout_ms?`                             | Waited                 | `invalid_request`, `no_such_session`, `not_running`, `cancelled`, `read_only` |
+| `send`      | mutation | interact | `session, text?, keys?, data?, paste?, wait?`                     | Sent                   | `invalid_request`, `no_such_session`, `not_running`, `input_overflow`, `cancelled`, `internal`, `limit_exceeded`, `read_only` |
+| `wait`      | read     | control  | `session, until, after?, timeout_ms?`                             | Waited                 | `invalid_request`, `no_such_session`, `not_running`, `cancelled`, `limit_exceeded`, `read_only` |
 | `cancel`    | mutation | control  | `id`                                                              | `{cancelled}`          | `invalid_request`, `read_only` |
 | `detach`    | mutation | control  | `session, channel, reason?`                                       | `{}`                   | `invalid_request`, `no_such_session`, `no_such_attachment`, `limit_exceeded`, `read_only` |
 | `subscribe` | stream   | watch    | `after?, incarnation?`                                            | Subscribed             | `invalid_request` |
@@ -216,8 +216,13 @@ processed and answered.
   not finished. Otherwise the next call returns more. It ends at the first
   boundary (outside any escape sequence or character) at or past
   `max_bytes` stream bytes (default 65536, at least 1), so a sequence
-  across the limit is taken whole, or sooner to keep the reply under
-  `limits.max_frame`. A sequence or character still unfinished at the
+  across the limit is taken whole. At a truncated start the filter finishes
+  skipping the cut line. If a sequence separates CR from LF, the filter
+  consumes the following LF with the sequence. While the stream is live,
+  a trailing sequence after CR stays pending until the next byte settles
+  whether LF follows. The page may end sooner
+  to fit `limits.max_frame`. A single sequence too large for a page
+  returns `limit_exceeded`. A sequence or character still unfinished at the
   end is left for the next call, unless the stream has ended. Works for
   every status: an exited session keeps its stream until it is removed;
   a session loaded from a park file has none, so `text` is empty and
@@ -263,7 +268,8 @@ processed and answered.
   reply comes when it ends, carrying its result. Its `status` counts only
   records set after it was armed, not one already in a state. The
   terminal's echo of what was typed is output too: match on what only
-  the program prints. Fails with `not_running` unless `status` is `running`, and
+  the program prints. Fails with `not_running` unless the session is
+  running and its PTY is open, and
   with `invalid_request`, writing nothing, for an unknown key (named in
   the message), `keys` with `paste`, or an invalid `wait`. Cancelling a
   `send` stops its wait, not its bytes.
@@ -280,7 +286,10 @@ processed and answered.
     the oldest retained byte when that is gone. Text more than 256 KiB
     behind the newest may be dropped from the search, and a `regex` match
     is found when it starts at most 64 KiB before the output that
-    completes it. An `after` inside an escape sequence reads the rest of
+    completes it. On an empty plain-text stream a zero-width match
+    points to the scanned offset. If the encoded reply exceeds
+    `max_frame`, `wait` and `send` with `wait` return `limit_exceeded`.
+    Input already queued by `send` remains queued. An `after` inside an escape sequence reads the rest of
     it as text;
   - `status: {states, record?}`: a program status record, or the record
     with id `record`, is in one of `states` (`idle`, `working`, `done`,
@@ -657,9 +666,9 @@ is reaped. The server reads the PTY to end of file before appending
 `exit` is the reaped child's status. A child that has exited while a
 descendant keeps the PTY open leaves the session `running` with `pid`
 absent. A child that closes its PTY descriptors while running keeps the
-session `running` until it is reaped. Meanwhile `INPUT`, `send`,
-and viewport reports are accepted and written to the PTY, where nothing
-reads them.
+session `running` until it is reaped. Once the server observes PTY EOF,
+`INPUT` and `send` fail with `not_running`. A `send` already blocked on
+the closed PTY fails with `internal`. Viewports still update the display.
 
 ### OPEN
 
@@ -708,8 +717,8 @@ incarnation, `OPEN.resume.offset` lies within the retained stream, and
 every marker with `seq` above `OPEN.resume.marker` is retained. Otherwise
 a snapshot follows. A client tells them apart by `snapshot_bytes`: present
 (even 0) for a snapshot, absent for a resume. Under the server's incarnation, a `marker` above the session's
-latest `seq` fails with `invalid_request`; a cursor from another
-incarnation is not compared.
+latest `seq` fails with `invalid_request` before the viewport takes effect.
+A cursor from another incarnation is not compared.
 
 ### Bootstrap from a snapshot
 
@@ -1041,10 +1050,10 @@ an attachment channel it ends the attachment, except `read_only`,
 | `protocol_error`     | A connection error under Framing; the connection closes. |
 | `version_mismatch`   | `HELLO.version` is not 2; the connection closes. |
 | `invalid_request`    | Malformed payload, a field the protocol does not define, unknown method, a resume marker above the session's latest, a `subscribe` `after` above the latest event, `read` with `scrollback` and a scope other than `screen`, or `tail` or `record` from past the stream's end or with an invalid `max_bytes`. |
-| `limit_exceeded`     | `label`, `text` or `attachments` exceeded, or a snapshot failed. |
+| `limit_exceeded`     | `label`, `text`, `attachments` or the reply size limit exceeded, or a snapshot failed. |
 | `no_such_session`    | No session (or completed log for `record`) has the id. |
 | `no_such_attachment` | `detach` named no open attachment of the session. |
-| `not_running`        | `status` is not `running`, or the stream has ended; for a wait, nothing matched before the stream ended. |
+| `not_running`        | The session is no longer running, the PTY has closed for input, or a wait reached the end of the stream without a match. |
 | `running`            | `remove` on a running session. |
 | `signal_failed`      | `end` or `signal` found no process to signal. |
 | `engine_mismatch`    | Engine ids differ. |

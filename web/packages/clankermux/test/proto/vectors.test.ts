@@ -1,8 +1,7 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-
 import { expect, test } from "vitest";
 
+import vectors from "../../../../../crates/proto/vectors/frames.json";
+import limits from "../../../../../crates/proto/vectors/limits.json";
 import {
   FrameError,
   FrameType,
@@ -12,35 +11,11 @@ import {
   parseFrame,
   parseOutput,
 } from "../../src/proto/index.ts";
-import type { Limits } from "../../src/proto/index.ts";
 import { vectors as messages } from "./messages.ts";
-
-const dir = fileURLToPath(
-  new URL("../../../../../crates/proto/vectors/", import.meta.url)
-);
-const limits = JSON.parse(readFileSync(`${dir}limits.json`, "utf-8")) as Limits;
 
 function hex(s: string): Uint8Array {
   return Uint8Array.from(Buffer.from(s, "hex"));
 }
-
-interface FrameVectors {
-  types: Record<string, number>;
-  frames: (
-    | {
-        name: string;
-        hex: string;
-        type: number;
-        channel: number;
-        payload: string;
-      }
-    | { name: string; hex: string; error: string }
-  )[];
-}
-
-const vectors = JSON.parse(
-  readFileSync(`${dir}frames.json`, "utf-8")
-) as FrameVectors;
 
 function snake(name: string): string {
   return name.replaceAll(
@@ -94,11 +69,8 @@ test("output offsets above 2^32 and payloads shorter than one", () => {
   expect(parseOutput(hex("2a000000000000"))).toBeUndefined();
 });
 
-test("message vectors equal the typed literals", () => {
-  const file: unknown = JSON.parse(
-    readFileSync(`${dir}messages.json`, "utf-8")
-  );
-  expect(file).toEqual(messages);
+test("the welcome example advertises the default limits", () => {
+  expect(messages["welcome/basic"].limits).toEqual(limits);
 });
 
 test("a stream cut at a header's or a frame's edge splits into the same frames", () => {

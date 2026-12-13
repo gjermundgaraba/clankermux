@@ -227,6 +227,10 @@ export class CanvasRenderer {
       const fg = inverted ? bgColor : fgColor;
       const bg = inverted ? fgColor : bgColor;
       if (bg !== this.background) {
+        if (alpha !== 1) {
+          alpha = 1;
+          this.ctx.globalAlpha = alpha;
+        }
         fill = bg;
         this.ctx.fillStyle = fill;
         this.ctx.fillRect(x * cellWidth, y, width * cellWidth, cellHeight);
@@ -325,7 +329,7 @@ export class CanvasRenderer {
             cells.data[cursor.x * PACKED_STRIDE + PACKED_STYLE]! &
             PACKED_FLAGS_MASK;
         }
-        if (text !== "" && text !== " ") {
+        if (!(flags & FLAG.INVISIBLE) && text !== "" && text !== " ") {
           this.ctx.fillStyle = this.background;
           this.ctx.font = this.font(flags);
           this.ctx.fillText(text, x, y + baseline);
