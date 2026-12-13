@@ -10,40 +10,17 @@ jobs:
         os: [ubuntu-24.04, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - &rust
-        run: rustup toolchain install
-      - &mise
-        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
-      - &pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
-      - &node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      - &cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: just browsers check
-  measure:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - *checkout
-      - *rust
-      - *mise
-      - *pnpm
-      - *node
-      - *cache
-      - run: just browsers
-      - name: Measure release build
-        shell: bash
-        run: |
-          just measure | tee "$RUNNER_TEMP/measure.md"
-          awk '/^## Chromium/ { browser=1; print; print ""; next } !browser || /^\|/' "$RUNNER_TEMP/measure.md" >> "$GITHUB_STEP_SUMMARY"
   pinact:
     runs-on: ubuntu-24.04
     steps:

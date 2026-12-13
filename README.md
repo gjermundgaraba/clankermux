@@ -10,6 +10,7 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | Rust | `rust-toolchain.toml`, which rustup installs on first use |
 | libclang | 18 or newer for the C23 headers in the bindings check |
 | pnpm | `packageManager` in `web/package.json`, Node from `.node-version` |
+| Python | 3.9 or later for the benchmark report tests and PTY workloads |
 | Playwright Chromium | run `just browsers` for the browser tests and smoke check |
 
 ## Commands
@@ -39,7 +40,13 @@ The terminal client uses bit masks, ordered input writes and callbacks for brows
 
 ### Measurements
 
-With the [prerequisites](#prerequisites) and Python 3 installed, run `just browsers` once and `just measure` on an otherwise idle machine. Each run builds the release server and WASM, starts disposable local sessions and prints the results. The Linux `measure` job runs the same suite alongside the regular checks on pull requests. Open the Actions run summary for the tables. Rerun the job there to repeat a measurement. Broken fixtures fail the job. Shared runner timings have no pass threshold.
+With the [prerequisites](#prerequisites) installed, run `just browsers` once and `just measure` on an otherwise idle machine. Each run builds the release server and WASM, starts disposable local sessions and prints the results.
+
+Add the **`benchmark`** label to a PR to run the suite on Linux. New commits and reopening the PR repeat it while labeled. Remove the label to stop future runs. To repeat the same commit, rerun the Benchmark workflow in Actions. The bot updates one comment with a link to the full tables. Broken fixtures fail the job. Performance warnings are informational.
+
+The comment compares median latency, marker lookup, idle RSS, stream throughput and selected p95 latencies against the best value for each metric. A slowdown, memory increase or throughput drop of at least **5%** gets a warning. A stream gap gets a warning and no rate. Shared runners vary, so confirm a warning before drawing conclusions.
+
+The bot reads previous benchmark comments on labeled PRs merged into `main`. Only successful reports matching the merged PR head count. The first result establishes a baseline on merge. Each subsequent improvement becomes the new best for that metric. Keep the label and comment on merged PRs to retain their results. When changing what a metric measures, rename the workload to start a new comparison.
 
 | Workload | What the numbers include |
 | --- | --- |

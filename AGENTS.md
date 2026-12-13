@@ -16,6 +16,12 @@ Follow the [design principles](.agents/principles.md) and use the [project skill
 - Use `landing-a-change` to prepare a PR and the [handoff guide](.agents/handoff.md) to report the result. Run `just check` before every commit. Use `verify-clankermux` for live proof and `maintain-verification-skill` when its map needs updating.
 - Use [verify-stream-retention](.agents/skills/verify-stream-retention/SKILL.md) for changes to output retention, marker eviction or resume cursors.
 
+## When to benchmark
+
+Add the `benchmark` label when a PR claims a speedup, needs evidence for a performance tradeoff or could regress a hot path. Examples include PTY streaming, backpressure, reads and search, snapshots, session memory, frame packing, painting and keyboard input. Label changes to the benchmark suite itself to verify the report. Skip routine docs, formatting and refactors outside those paths.
+
+Use `gh pr edit <number> --add-label benchmark` once the PR is ready to measure. Each push while labeled runs the full suite. Check the bot comment against the latest head before citing it. Investigate warnings and gaps with a rerun or paired local measurements on the same host. Include regressions when reporting a speedup. Leave the label on through merge to contribute the result to the [baseline](README.md#measurements).
+
 ## Test rule
 
 Keep tests that catch a caller-visible regression or protect a hard boundary that types, lint and other tests miss. Favor the outermost interface that still identifies what broke. Before removing a test as redundant, identify the surviving assertion that catches the same regression.

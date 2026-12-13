@@ -2,6 +2,7 @@ export ZIG := env("ZIG", `mise which zig 2>/dev/null || echo zig`)
 
 # Required checks for every commit.
 check: check-rust check-web
+    python3 -B -m unittest discover -s scripts
 
 check-rust:
     test "$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" = "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" || (echo "Cargo.toml's rust-version differs from rust-toolchain.toml's channel" >&2; exit 1)
