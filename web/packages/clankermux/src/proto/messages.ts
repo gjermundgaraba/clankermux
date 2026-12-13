@@ -1,5 +1,9 @@
 export const VERSION = 2;
 
+export const KEEPS_ATTACHMENT: readonly ErrorCode[] = ["read_only","not_running","input_overflow"];
+
+export const ACKABLE_ATTENTION_STATES: ReadonlySet<ProgramState> = new Set<ProgramState>(["done","error"]);
+
 /** Each frame type's header byte. */
 export const FrameType = {
   /** Opens the connection: version, client and engine */
@@ -66,6 +70,11 @@ export interface Methods {
   read: { params: ReadParams; result: Read };
   /** The output stream as plain text, from a stream offset. */
   tail: { params: TailParams; result: Tail };
+  /**
+   * Returns the exit and newest output from a completed session's log, even
+   * after removal.
+   */
+  record: { params: RecordParams; result: Recorded };
   /**
    * Writes text, named keys or bytes to the PTY; with `wait`, answers when it
    * ends.
@@ -152,7 +161,7 @@ export interface AttachmentInfo {
 
 /** `Session.attention`: the most urgent record that wants the user. */
 export interface Attention {
-  state: string;
+  state: ProgramState;
   kind?: string;
   app?: string;
   msg?: string;
@@ -300,12 +309,13 @@ export type ErrorCode =
    * Malformed payload, a field the protocol does not define, unknown method, a
    * resume marker above the session's latest, a `subscribe` `after` above the
    * latest event, `read` with `scrollback` and a scope other than `screen`, or
-   * `tail` from past the stream's end or with `max_bytes` 0.
+   * `tail` or `record` from past the stream's end or with an invalid
+   * `max_bytes`.
    */
   | "invalid_request"
   /** `label`, `text` or `attachments` exceeded, or a snapshot failed. */
   | "limit_exceeded"
-  /** No session has the id. */
+  /** No session (or completed log for `record`) has the id. */
   | "no_such_session"
   /** `detach` named no open attachment of the session. */
   | "no_such_attachment"
@@ -322,7 +332,10 @@ export type ErrorCode =
   | "engine_mismatch"
   /** `OPEN` on a channel already in use. */
   | "channel_in_use"
-  /** `INPUT` or `VIEWPORT` on a read-only attachment. */
+  /**
+   * The connection lacks permission for this method, or `INPUT` or `VIEWPORT`
+   * targeted a read-only attachment.
+   */
   | "read_only"
   /** The input would exceed `limits.input_queue`. */
   | "input_overflow"
@@ -492,10 +505,17 @@ export interface Match {
   offset: number;
 }
 
+/**
+ * Minimum access for a method on the trusted proxy. Interact requires a
+ * writable attachment to the requested session on this connection.
+ */
+export type MethodAccess = "watch" | "interact" | "control";
+
 /** One method of `REQUEST`. */
 export interface MethodInfo {
   name: string;
   class: Class;
+  access: MethodAccess;
   summary: string;
   /** JSON Schema of `params`; objects refuse undefined fields. */
   params: unknown;
@@ -549,6 +569,9 @@ export interface Profile {
   scheme?: Scheme;
 }
 
+/** The stored states of a program status record (OSC 7501). */
+export type ProgramState = "idle" | "working" | "done" | "blocked" | "error";
+
 export type ProgressState = "remove" | "set" | "error" | "indeterminate" | "pause";
 
 export interface Read {
@@ -582,6 +605,22 @@ export interface ReadParams {
 
 export type ReadScope = "screen" | "history" | "alternate" | "last_command";
 
+export interface RecordParams {
+  session: string;
+  after: number;
+  /** Newest stream bytes to cover, 1 to 65536, default 65536. */
+  max_bytes?: number;
+}
+
+/** The exit and final output of a completed session, even after removal. */
+export interface Recorded {
+  exit: Exit;
+  /** The final stream offset. */
+  offset: number;
+  /** The newest output after the requested offset, filtered as for `tail`. */
+  tail: Tail;
+}
+
 export interface Reply {
   id: number;
   result: unknown;
@@ -597,13 +636,13 @@ export interface Request {
  * `resize`: a side left out keeps the session's; `policy` left out keeps the
  * session's.
  */
-export interface ResizeParams {
+export type ResizeParams = {
   /** The session's id. */
   session: string;
   cols?: number;
   rows?: number;
   policy?: SizePolicy;
-}
+} & ({ cols: number } | { rows: number } | { policy: SizePolicy });
 
 export interface Resized {
   seq: number;
@@ -743,8 +782,7 @@ export type Status = "running" | "exited" | "restored";
 
 /** `until.status`: a record in one of `states`, or the record `record`. */
 export interface StatusMatch {
-  /** `idle`, `working`, `done`, `blocked`, `error`. */
-  states: string[];
+  states: ProgramState[];
   /** Only the record with this id. */
   record?: string;
 }
@@ -756,8 +794,7 @@ export type StatusReason = "report" | "clear" | "prompt" | "exit" | "restore" | 
 export interface StatusRecord {
   /** The record id; `""` for the root. */
   id: string;
-  /** `idle`, `working`, `done`, `blocked` or `error`. */
-  state: string;
+  state: ProgramState;
   kind?: string;
   /**
    * In `inspect`, resolved from the nearest ancestor when the record has none.
@@ -840,16 +877,16 @@ export interface TailParams {
 }
 
 /** What a wait waits for: one or more facts, the first to hold wins. */
-export interface Until {
+export type Until = {
   /** `true`: the stream ends. */
-  exited?: boolean;
+  exited?: true;
   output?: OutputMatch;
   status?: StatusMatch;
   /** `true`: the next OSC 133 `A`. */
-  prompt?: boolean;
+  prompt?: true;
   /** No output for this long. */
   quiet_ms?: number;
-}
+} & ({ exited: true } | { output: OutputMatch } | { status: StatusMatch } | { prompt: true } | { quiet_ms: number });
 
 /** The `VIEWPORT` payload: a size and a profile in one flat object. */
 export interface Viewport {

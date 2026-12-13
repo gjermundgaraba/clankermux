@@ -4,11 +4,12 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, beforeAll, expect, expectTypeOf, test } from "vitest";
 
 import { Connection, hello } from "../../src/client/connection.ts";
+import { UnixSocketTransport } from "../../src/control/index.ts";
 import type { OutputMatch, SendInput } from "../../src/control/index.ts";
 import { VERSION } from "../../src/proto/index.ts";
-import type { Catalog } from "../../src/proto/index.ts";
+import type { Catalog, ResizeParams, Until } from "../../src/proto/index.ts";
 import { vectors } from "../proto/messages.ts";
-import { StreamTransport, serve } from "./server.ts";
+import { serve } from "./server.ts";
 import type { Served } from "./server.ts";
 
 const manifest = readFileSync(
@@ -24,7 +25,7 @@ let catalog: Catalog;
 beforeAll(async () => {
   served = await serve();
   conn = await Connection.connect(
-    await StreamTransport.connect(served.socket),
+    await UnixSocketTransport.connect(served.socket),
     hello("test")
   );
   catalog = await conn.describe();
@@ -35,9 +36,10 @@ afterAll(async () => {
   await served?.stop();
 });
 
+// `uint64` and the like are schemars' notes on Rust's integer types.
+const ajv = new Ajv2020({ strict: false, validateFormats: false });
+
 function validator(schema: unknown): (value: unknown) => boolean {
-  // `uint64` and the like are schemars' notes on Rust's integer types.
-  const ajv = new Ajv2020({ strict: false, validateFormats: false });
   const root =
     typeof schema === "boolean"
       ? schema
@@ -137,6 +139,49 @@ test("send and output conditions agree on exclusive inputs across types, schemas
       conn.call("wait", { session, until: { output: match } })
     ).rejects.toMatchObject({ code: "invalid_request" });
   }
+});
+
+test("wait and resize require at least one valid option", async () => {
+  const session = "s";
+  const wait = validator(schemaOf("params/wait"));
+  for (const until of [
+    { exited: true, prompt: true },
+    { quiet_ms: 0 },
+    { status: { states: ["done", "error"] } },
+  ] satisfies Until[]) {
+    expect(wait({ session, until })).toBe(true);
+  }
+  expectTypeOf({}).not.toExtend<Until>();
+  expectTypeOf<{ exited: false; quiet_ms: 1 }>().not.toExtend<Until>();
+  expectTypeOf<{ status: { states: ["clear"] } }>().not.toExtend<Until>();
+  for (const until of [
+    {},
+    { exited: false, quiet_ms: 1 },
+    { prompt: false },
+    { status: { states: ["clear"] } },
+  ]) {
+    expect(wait({ session, until })).toBe(false);
+    await expect(conn.call("wait", { session, until })).rejects.toMatchObject({
+      code: "invalid_request",
+    });
+  }
+
+  const resize = validator(schemaOf("params/resize"));
+  expectTypeOf({ session }).not.toExtend<ResizeParams>();
+  expect(resize({ session, rows: 20, policy: "fixed" })).toBe(true);
+  expect(resize({ session })).toBe(false);
+  await expect(conn.call("resize", { session })).rejects.toMatchObject({
+    code: "invalid_request",
+  });
+});
+
+test("only record caps max_bytes at 65536", () => {
+  const record = validator(schemaOf("params/record"));
+  const tail = validator(schemaOf("params/tail"));
+  const params = { session: "s", after: 0 };
+  expect(record({ ...params, max_bytes: 65_536 })).toBe(true);
+  expect(record({ ...params, max_bytes: 65_537 })).toBe(false);
+  expect(tail({ ...params, max_bytes: 65_537 })).toBe(true);
 });
 
 test("every shared vector passes the schema of its frame, method or type", () => {

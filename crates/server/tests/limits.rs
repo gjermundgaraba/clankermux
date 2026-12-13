@@ -190,7 +190,7 @@ fn default_limits_keep_the_largest_replies_under_max_frame() {
     let limits = Limits::default();
     let record = StatusRecord {
         id: worst(128),
-        state: "blocked".into(),
+        state: proto::ProgramState::Blocked,
         kind: Some("permission".into()),
         app: Some(worst(32)),
         title: Some(worst(192)),
@@ -200,7 +200,7 @@ fn default_limits_keep_the_largest_replies_under_max_frame() {
         seen: Some(false),
     };
     let attention = Attention {
-        state: "blocked".into(),
+        state: proto::ProgramState::Blocked,
         kind: Some("permission".into()),
         app: Some(worst(32)),
         msg: Some(worst(2048)),

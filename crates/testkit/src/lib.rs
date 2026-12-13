@@ -1,6 +1,8 @@
 mod wire;
+mod ws;
 
 pub use wire::*;
+pub use ws::WsStream;
 
 use std::future::Future;
 use std::net::SocketAddr;

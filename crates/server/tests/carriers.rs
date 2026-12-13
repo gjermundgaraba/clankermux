@@ -10,7 +10,7 @@ use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::http::StatusCode;
-use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+use tokio_tungstenite::tungstenite::{Bytes, Error as WsError, Message};
 
 async fn full_attach(c: &mut Client) {
     let session = c
@@ -71,7 +71,7 @@ async fn the_websocket_admits_allowed_origins_only() {
         StatusCode::FORBIDDEN
     );
     let accepted = ws.connect(Some("http://allowed")).await.unwrap();
-    let mut c = Client::over(server::ws::WsStream::new(
+    let mut c = Client::over(testkit::WsStream::new(
         accepted,
         Limits::default().max_frame,
     ));
@@ -143,6 +143,29 @@ async fn ends_with_protocol_error(raw: &mut ClientWs) -> String {
         }
     }
     error.expect("ERROR protocol_error before the close")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn websocket_control_messages_leave_the_connection_open() {
+    let server = start(fast_limits());
+    let ws = serve_ws(&server, vec!["http://allowed".into()]).await;
+    let mut raw = greeted(&ws).await;
+    let ping = Bytes::from_static(b"ping");
+    raw.send(Message::Ping(ping.clone())).await.unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(5), raw.next())
+        .await
+        .expect("the server answers pings")
+        .unwrap()
+        .unwrap();
+    assert_eq!(response, Message::Pong(ping));
+    raw.send(Message::Pong(Bytes::new())).await.unwrap();
+    raw.send(json(
+        FrameType::Request,
+        &json!({"id":1, "method":"list", "params":{}}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next(&mut raw).await.0.frame_type, FrameType::Reply);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -279,7 +302,7 @@ async fn proxy_restricts_watch_and_interactive_connections() {
                 .insert("x-clankermux-access", access.parse().unwrap());
         }
         let (ws, _) = tokio_tungstenite::client_async(request, stream).await?;
-        let mut client = Client::over(server::ws::WsStream::new(ws, Limits::default().max_frame));
+        let mut client = Client::over(testkit::WsStream::new(ws, Limits::default().max_frame));
         client.hello().await;
         Ok::<_, WsError>(client)
     };
@@ -291,10 +314,14 @@ async fn proxy_restricts_watch_and_interactive_connections() {
     for mode in ["watch", "interact"] {
         let mut client = connect(mode).await.unwrap();
         let send = json!({"session":session.id,"text":"paste\n"});
-        assert_eq!(
-            client.request("create", json!({})).await.unwrap_err().code,
-            ErrorCode::ReadOnly
-        );
+        client.request("list", json!({})).await.unwrap();
+        for method in ["create", "unknown"] {
+            assert_eq!(
+                client.request(method, json!({})).await.unwrap_err().code,
+                ErrorCode::ReadOnly,
+                "{mode} {method}"
+            );
+        }
         assert_eq!(
             client.request("send", send.clone()).await.unwrap_err().code,
             ErrorCode::ReadOnly
@@ -303,6 +330,17 @@ async fn proxy_restricts_watch_and_interactive_connections() {
             .open(1, json!({"session":session.id,"read_only":false}))
             .await;
         client.bootstrap(1).await;
+        for method in ["ack", "record"] {
+            assert_eq!(
+                client
+                    .request(method, json!({"session":session.id}))
+                    .await
+                    .unwrap_err()
+                    .code,
+                ErrorCode::ReadOnly,
+                "{mode} {method}"
+            );
+        }
         if mode == "watch" {
             client.send(FrameType::Input, 1, b"x").await;
             assert_eq!(client.expect_error(1).await, ErrorCode::ReadOnly);

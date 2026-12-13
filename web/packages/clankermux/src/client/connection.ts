@@ -7,8 +7,6 @@ import {
   VERSION,
 } from "../proto/index.ts";
 import type {
-  Catalog,
-  Description,
   ErrorCode,
   ErrorMessage,
   Event,
@@ -18,6 +16,7 @@ import type {
   Reply,
   Welcome,
 } from "../proto/index.ts";
+import { CatalogClient } from "./sessions.ts";
 
 /** A WebSocket close event's status code and reason. */
 export interface SocketClose {
@@ -91,7 +90,7 @@ export function hello(client: string | Peer, engine?: string): Hello {
   return h;
 }
 
-export class Connection {
+export class Connection extends CatalogClient {
   private nextId = 1;
   private readonly pending = new Map<
     number,
@@ -105,6 +104,7 @@ export class Connection {
   private readonly transport: Transport;
   readonly welcome: Welcome;
   private constructor(transport: Transport, welcome: Welcome) {
+    super();
     this.transport = transport;
     this.welcome = welcome;
 
@@ -181,12 +181,6 @@ export class Connection {
       }
     });
     return { id, reply };
-  }
-
-  describe(): Promise<Catalog>;
-  describe(method: string): Promise<Description>;
-  describe(method?: string): Promise<Catalog | Description> {
-    return this.call("describe", method === undefined ? {} : { method });
   }
 
   open(channel: number, open: unknown, receive: (frame: Frame) => void): void {

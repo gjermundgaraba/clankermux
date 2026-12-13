@@ -12,9 +12,10 @@ use client::{Connection, Endpoint, Error};
 use proto::catalog::{Catalog, DescribeParams, Description};
 use proto::{
     AckParams, Acked, CancelParams, CreateParams, CursorParams, DetachParams, LabelParams,
-    ListParams, OnExit, OutputMatch, Page, Read, ReadFormat, ReadParams, ReadScope, ResizeParams,
-    SendParams, SendWait, Sent, Session, SessionParams, SignalParams, SizePolicy, StatusMatch,
-    SubscribeParams, Subscribed, Tail, TailParams, Until, WaitParams, WaitReason, Waited,
+    ListParams, OnExit, OutputMatch, Page, ProgramState, Read, ReadFormat, ReadParams, ReadScope,
+    ResizeParams, SendParams, SendWait, Sent, Session, SessionParams, SignalParams, SizePolicy,
+    StatusMatch, SubscribeParams, Subscribed, Tail, TailParams, Until, WaitParams, WaitReason,
+    Waited,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -187,7 +188,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ApiCommand {
-    /// The server's methods: name, class and what each does.
+    /// The server's methods, their class, minimum access and summary.
     List,
     /// One method: its params, result, errors and examples.
     Describe { method: String },
@@ -228,7 +229,7 @@ struct Conditions {
         value_name = "STATE,...",
         value_delimiter = ','
     )]
-    status: Vec<String>,
+    status: Vec<ProgramState>,
     /// Until the next prompt (OSC 133 A).
     #[arg(long = "wait-prompt", visible_alias = "prompt")]
     prompt: bool,
@@ -483,7 +484,7 @@ fn session_line(s: &Session) {
             kind: Some(kind),
             ..
         }) => format!("{state}:{kind}"),
-        Some(attention) => attention.state.clone(),
+        Some(attention) => attention.state.to_string(),
         None => String::new(),
     };
     emit(&format!(
@@ -1100,16 +1101,17 @@ async fn api(conn: &Connection, command: ApiCommand, json: bool) -> Result<i32, 
                 .methods
                 .iter()
                 .map(
-                    |m| serde_json::json!({"name": m.name, "class": m.class, "summary": m.summary}),
+                    |m| serde_json::json!({"name": m.name, "class": m.class, "access": m.access, "summary": m.summary}),
                 )
                 .collect();
             print(json, &methods, |_| {
                 let width = catalog.methods.iter().map(|m| m.name.len()).max();
                 for m in &catalog.methods {
                     emit(&format!(
-                        "{:<width$}  {:<8}  {}\n",
+                        "{:<width$}  {:<8}  {:<8}  {}\n",
                         m.name,
                         m.class.to_string(),
+                        m.access.to_string(),
                         m.summary,
                         width = width.unwrap_or(0)
                     ));

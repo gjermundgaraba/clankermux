@@ -177,6 +177,7 @@ fn message_vectors() {
             ("page", _) => same::<Page>(json),
             ("read", _) => same::<Read>(json),
             ("tail", _) => same::<Tail>(json),
+            ("recorded", _) => same::<Recorded>(json),
             ("subscribed", _) => same::<Subscribed>(json),
             ("event", _) => same::<Numbered>(json),
             ("acked", _) => same::<Acked>(json),
@@ -321,6 +322,26 @@ fn method_names_are_unique() {
     let names: std::collections::BTreeSet<&str> =
         catalog.methods.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(names.len(), catalog.methods.len());
+}
+
+#[test]
+fn discovery_names_the_minimum_proxy_access_and_permission_errors() {
+    use catalog::MethodAccess::{Control, Interact, Watch};
+
+    for method in catalog::catalog(None).methods {
+        let expected = match method.name.as_str() {
+            "list" | "subscribe" | "inspect" | "read" | "tail" | "describe" => Watch,
+            "send" => Interact,
+            _ => Control,
+        };
+        assert_eq!(method.access, expected, "{}", method.name);
+        assert_eq!(catalog::method_access(&method.name), Some(expected));
+        assert_eq!(
+            method.errors.contains(&ErrorCode::ReadOnly),
+            expected != Watch
+        );
+    }
+    assert_eq!(catalog::method_access("unknown"), None);
 }
 
 #[test]

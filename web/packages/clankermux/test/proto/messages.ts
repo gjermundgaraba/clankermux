@@ -21,6 +21,8 @@ import type {
   Page,
   Read,
   ReadParams,
+  RecordParams,
+  Recorded,
   Reply,
   Request,
   ResizeParams,
@@ -233,6 +235,16 @@ export const vectors = {
     status: "exited",
     truncated: true,
   } satisfies Read,
+  "recorded/basic": {
+    exit: { code: 0 },
+    offset: 5,
+    tail: {
+      text: "done\n",
+      start_offset: 0,
+      next_offset: 5,
+      complete: true,
+    },
+  } satisfies Recorded,
   "tail/basic": {
     text: "$ ls\nfile\n",
     start_offset: 960,
@@ -368,6 +380,7 @@ export const vectors = {
     max_bytes: 65_536,
   } satisfies TailParams,
   "params/tail-from": { session: SESSION, after: 0 } satisfies TailParams,
+  "params/record": { session: SESSION, after: 0 } satisfies RecordParams,
   "params/send": { session: SESSION, data: "bHMK" } satisfies SendParams,
   "params/send-text": {
     session: SESSION,

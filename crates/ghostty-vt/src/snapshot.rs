@@ -113,6 +113,7 @@ unsafe extern "C" fn read_source(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
+    NeedMore,
     Page,
     Finished,
 }
@@ -127,10 +128,9 @@ pub enum NoTerminal {
 /// owns the terminal it restores until [`Decoder::into_terminal`], because
 /// the library writes history into that terminal on every page.
 ///
-/// The decoder reads whole steps and is unusable after a short read, so
-/// callers check [`Decoder::ready_available`] or
-/// [`Decoder::step_available`] before [`Decoder::ready`] or
-/// [`Decoder::next_page`].
+/// The library cannot recover from a short read. When streaming, check
+/// [`Decoder::ready_available`] before [`Decoder::ready`]. After that,
+/// [`Decoder::next_page`] leaves partial steps buffered and returns [`Step::NeedMore`].
 pub struct Decoder<H: Handler = ()> {
     raw: sys::GhosttySnapshotDecoder,
     source: *mut Source,
@@ -244,11 +244,6 @@ impl<H: Handler> Decoder<H> {
         ready_end(&self.source().data).is_some()
     }
 
-    pub fn step_available(&self) -> bool {
-        let source = self.source();
-        !self.finished && step_end(&source.data, source.next_record).is_some()
-    }
-
     pub fn ready(&mut self) -> Result<&mut Terminal<H>> {
         let mut raw = ptr::null_mut();
         let result = unsafe { sys::ghostty_snapshot_decoder_ready(self.raw, &raw mut raw) };
@@ -263,8 +258,16 @@ impl<H: Handler> Decoder<H> {
 
     pub fn next_page(&mut self) -> Result<Step> {
         self.refuse_replaced_terminal()?;
+        if self.terminal.is_none() {
+            return Err(Error::InvalidValue);
+        }
+        if self.finished {
+            return Ok(Step::Finished);
+        }
         let source = self.source();
-        let end = step_end(&source.data, source.next_record).expect("callers check step_available");
+        let Some(end) = step_end(&source.data, source.next_record) else {
+            return Ok(Step::NeedMore);
+        };
         let has_page = self.step_next()?;
         self.source_mut().next_record = end;
         if !has_page {
@@ -273,6 +276,11 @@ impl<H: Handler> Decoder<H> {
             return Ok(Step::Finished);
         }
         Ok(Step::Page)
+    }
+
+    pub fn drain_pages(&mut self) -> Result<()> {
+        while self.next_page()? == Step::Page {}
+        Ok(())
     }
 
     fn finish(mut self) -> Result<Terminal<H>> {
@@ -420,8 +428,8 @@ mod tests {
                 if decoder.terminal().is_none() && decoder.ready_available() {
                     decoder.ready().unwrap();
                 }
-                while decoder.terminal().is_some() && decoder.step_available() {
-                    decoder.next_page().unwrap();
+                if decoder.terminal().is_some() {
+                    decoder.drain_pages().unwrap();
                 }
             }
             assert!(decoder.finished(), "chunk {chunk}");
@@ -448,10 +456,10 @@ mod tests {
         decoder.ready().unwrap();
         assert_eq!(decoder.source().data.len(), split);
         let mut pages = 0;
-        while decoder.step_available() {
-            let before = decoder.source().next_record;
-            assert_eq!(decoder.next_page().unwrap(), Step::Page);
+        let mut before = decoder.source().next_record;
+        while decoder.next_page().unwrap() == Step::Page {
             assert!(decoder.source().next_record > before);
+            before = decoder.source().next_record;
             assert_eq!(decoder.source().data.len(), split);
             pages += 1;
         }
@@ -541,7 +549,7 @@ mod tests {
         let term = decoder.ready().unwrap();
         assert_eq!(term.scrollback_max_bytes().unwrap(), None);
         term.vt_write(&b"live\r\n".repeat(40_000));
-        while decoder.step_available() && decoder.next_page().unwrap() == Step::Page {}
+        decoder.drain_pages().unwrap();
         let restored = decoder.into_terminal().unwrap();
         assert_eq!(restored.scrollback_max_bytes().unwrap(), Some(limit));
 

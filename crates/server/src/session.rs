@@ -200,7 +200,7 @@ pub fn parse_rgb(value: &str) -> Option<Rgb> {
 pub struct InputUnit {
     pub bytes: Vec<u8>,
     pub permit: OwnedSemaphorePermit,
-    pub done: oneshot::Sender<()>,
+    pub done: Option<oneshot::Sender<()>>,
 }
 
 pub struct InputQueue {
@@ -218,21 +218,19 @@ impl InputQueue {
         (queue, rx)
     }
 
-    pub fn push(&self, bytes: Vec<u8>) -> Option<oneshot::Receiver<()>> {
+    pub fn push(&self, bytes: Vec<u8>, done: Option<oneshot::Sender<()>>) -> Option<()> {
         let permit = self
             .permits
             .clone()
             .try_acquire_many_owned(u32::try_from(bytes.len()).ok()?)
             .ok()?;
-        let (done, wait) = oneshot::channel();
         self.tx
             .send(InputUnit {
                 bytes,
                 permit,
                 done,
             })
-            .ok()?;
-        Some(wait)
+            .ok()
     }
 }
 
@@ -297,6 +295,12 @@ pub struct Pending {
     pub recorded: bool,
 }
 
+#[derive(Clone, Copy)]
+pub enum PtyEnd {
+    Logged,
+    Unlogged,
+}
+
 pub struct Live {
     pub pid: Option<u32>,
     pub pgid: u32,
@@ -305,7 +309,7 @@ pub struct Live {
     pub master: Arc<AsyncFd<OwnedFd>>,
     pub slave_path: String,
     pub input: InputQueue,
-    pub pty_eof: bool,
+    pub pty_end: Option<PtyEnd>,
     pub pending: Option<Pending>,
     pub timer_running: bool,
     pub prompts: VecDeque<u64>,
@@ -494,7 +498,6 @@ impl Session {
     }
 
     pub fn touch(&mut self) {
-        self.revision += 1;
         let now = Instant::now();
         if let Some(unparked) = &mut self.unparked {
             unparked.latest = now;
@@ -543,6 +546,7 @@ impl Session {
         live.last_output = Instant::now();
         self.flush_effects();
         self.wake.notify_waiters();
+        self.revision += 1;
         self.touch();
     }
 
@@ -554,7 +558,7 @@ impl Session {
         let answers = std::mem::take(&mut effects.pty_output);
         let notices = std::mem::take(&mut effects.notices);
         let mut changed = std::mem::take(&mut effects.changed);
-        if !answers.is_empty() && live.input.push(answers).is_none() {
+        if !answers.is_empty() && live.input.push(answers, None).is_none() {
             tracing::warn!(session = self.id, "input queue full; query answers dropped");
         }
         if notices.is_empty() && !changed {
@@ -816,6 +820,7 @@ impl Session {
         live.stream.add_marker(MarkerKind::Resized { cols, rows });
         self.flush_effects();
         self.wake.notify_waiters();
+        self.revision += 1;
         self.touch();
         true
     }
@@ -876,13 +881,13 @@ impl Session {
         if after != before
             && let Some(scheme) = after
             && live.term.mode(2031).unwrap_or(false)
-            && live.input.push(color_scheme_report(scheme)).is_none()
+            && live.input.push(color_scheme_report(scheme), None).is_none()
         {
             tracing::warn!(session = id, "input queue full; scheme report dropped");
         }
     }
 
-    pub fn maybe_end(&mut self) -> Option<proto::Session> {
+    pub fn maybe_end(&mut self) -> Option<(proto::Session, PtyEnd)> {
         if self.exited_at.is_some() {
             return None;
         }
@@ -890,9 +895,7 @@ impl Session {
         let Body::Live(live) = &mut self.body else {
             return None;
         };
-        if !live.pty_eof {
-            return None;
-        }
+        let end = live.pty_end?;
         self.revision += 1;
         self.exited_at = Some(now());
         let effects = live.term.handler_mut();
@@ -908,7 +911,7 @@ impl Session {
         self.announced = announced(&ended);
         self.wake.notify_waiters();
         self.park_due.notify_one();
-        Some(ended)
+        Some((ended, end))
     }
 
     pub fn park_file(&self, at: jiff::Timestamp) -> ParkFile {
@@ -1008,9 +1011,7 @@ pub fn report_coalesced(registry: &Arc<Registry>, session: &Shared, from: u64, r
     });
 }
 
-/// The path of an OSC 7 value: what follows the host of any
-/// `scheme://host/path` (`file://` from most shells, `kitty-shell-cwd://`
-/// from Ghostty's integration), percent-decoded; a bare path as is.
+/// Percent-decode the path in an OSC 7 URI or bare path.
 pub fn pwd_path(value: &str) -> String {
     let path = match value.split_once("://") {
         Some((_, rest)) => rest.find('/').map_or("", |i| &rest[i..]),

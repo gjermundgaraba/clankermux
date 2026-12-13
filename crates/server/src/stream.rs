@@ -162,21 +162,6 @@ mod tests {
     }
 
     #[test]
-    fn marker_count_is_bounded() {
-        let mut s = Stream::new(100, 2);
-        for i in 0..3 {
-            s.add_marker(MarkerKind::Resized { cols: i, rows: 1 });
-        }
-        assert_eq!(
-            s.markers_after(0).map(|m| m.seq).collect::<Vec<_>>(),
-            [2, 3]
-        );
-        assert!(!s.markers_retained_after(0));
-        assert!(s.markers_retained_after(1));
-        assert!(s.markers_retained_after(3));
-    }
-
-    #[test]
     fn full_ring_reuses_its_allocation() {
         let limit = 4 * 1024 * 1024;
         let mut s = Stream::new(limit, 8);
@@ -215,3 +200,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod retention;

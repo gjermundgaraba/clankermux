@@ -33,7 +33,7 @@ export interface WaitOptions {
   signal?: AbortSignal;
 }
 
-export abstract class SessionClient {
+export abstract class CatalogClient {
   protected abstract call<M extends Method>(
     method: M,
     params: Methods[M]["params"],
@@ -46,7 +46,9 @@ export abstract class SessionClient {
   describe(method?: string): Promise<Catalog | Description> {
     return this.call("describe", method === undefined ? {} : { method });
   }
+}
 
+export abstract class SessionClient extends CatalogClient {
   create(params: CreateParams = {}): Promise<Session> {
     return this.call("create", params);
   }

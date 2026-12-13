@@ -15,7 +15,7 @@ import type {
   MouseTracking,
   Terminal,
 } from "../engine/index.ts";
-import { FrameType } from "../proto/index.ts";
+import { ACKABLE_ATTENTION_STATES, FrameType } from "../proto/index.ts";
 import type {
   ErrorMessage,
   Event,
@@ -33,12 +33,14 @@ import type { Action } from "./attachment.ts";
 import { ClientError, Connection, hello } from "./connection.ts";
 import type { ErrorKind, SocketClose, Transport } from "./connection.ts";
 import {
+  attachmentOf,
   closedLink,
   endedWith,
   engineMismatchLink,
   lineOf,
   linkOf,
-  mountMachine,
+  initialMount,
+  transition,
 } from "./link.ts";
 import type { Line, Link, MountEvent, MountSnapshot, Open } from "./link.ts";
 import { Osc52Scanner } from "./osc52.ts";
@@ -213,7 +215,6 @@ const BACKOFF_MIN_MS = 250;
 const BACKOFF_MAX_MS = 5000;
 const APPLICATION_CLOSE_MIN = 4000;
 const APPLICATION_CLOSE_MAX = 4999;
-const ACKABLE_ATTENTION_STATES = new Set(["done", "error"]);
 const ALTERNATE_SCROLL_MODE = 1007;
 const SEND_REQUEST_OVERHEAD_BYTES = 1024;
 
@@ -318,21 +319,6 @@ function pasteChunkSize(limits: Welcome["limits"]): number {
   const bytesFittingAsBase64 =
     Math.floor((limits.control_body - SEND_REQUEST_OVERHEAD_BYTES) / 4) * 3;
   return Math.max(1, Math.min(bytesFittingAsBase64, limits.input_queue));
-}
-
-class InputQueue {
-  private tail: Promise<void> = Promise.resolve();
-
-  stopWaitingOnSendsUnderWay(): void {
-    this.tail = Promise.resolve();
-  }
-
-  enqueueUnlessDetached(
-    attached: () => boolean,
-    send: () => Promise<void>
-  ): void {
-    this.tail = this.tail.then(() => (attached() ? send() : undefined));
-  }
 }
 
 function failureOf(err: unknown): Failure {
@@ -929,12 +915,12 @@ class Hub {
 }
 
 class Mount {
-  private snapshot: MountSnapshot = mountMachine.initialState;
+  private snapshot: MountSnapshot = initialMount;
   private reopenTimer: ReturnType<typeof setTimeout> | undefined;
   private acking = false;
   private viewport: Size;
   private profile: Profile;
-  private active: boolean;
+  private reportViewport: boolean;
   private visible: boolean;
   private readonly readOnly: boolean;
   private readonly ackOnFocus: boolean;
@@ -945,7 +931,7 @@ class Mount {
   private mouseEncoder: MouseEncoder | undefined;
   private mouseTracking: MouseTracking = "none";
   private selected = false;
-  private readonly inputQueue = new InputQueue();
+  private pendingInput = Promise.resolve();
   private readonly clipboard = new Osc52Scanner();
   private paintPending = false;
   private frameInFlight = false;
@@ -960,7 +946,7 @@ class Mount {
 
     this.viewport = init.viewport;
     this.profile = init.profile;
-    this.active = init.active;
+    this.reportViewport = init.active && !init.readOnly;
     this.visible = init.visible;
     this.readOnly = init.readOnly;
     this.ackOnFocus = init.ackOnFocus;
@@ -999,11 +985,13 @@ class Mount {
   }
 
   private get attachment(): Attachment | undefined {
-    return this.snapshot.context.attachment;
+    return attachmentOf(this.snapshot);
   }
 
   private get session(): string | undefined {
-    return this.snapshot.context.session;
+    return "session" in this.snapshot
+      ? this.snapshot.session
+      : lineOf(this.snapshot)?.session;
   }
 
   private post(message: ToPage, options?: StructuredSerializeOptions): void {
@@ -1043,20 +1031,23 @@ class Mount {
 
   private step(event: MountEvent): void {
     const prev = this.snapshot;
-    const [next] = mountMachine.transition(prev, event);
+    const next = transition(prev, event);
     if (next === prev) {
       return;
     }
-    const { attachment } = prev.context;
-    if (attachment && attachment !== next.context.attachment) {
+    const attachment = attachmentOf(prev);
+    if (attachment && attachment !== attachmentOf(next)) {
       this.close(attachment, lineOf(prev));
     }
     if (prev.value === "backoff") {
       clearTimeout(this.reopenTimer);
     }
+    if (lineOf(prev) !== lineOf(next)) {
+      this.pendingInput = Promise.resolve();
+    }
     this.snapshot = next;
     if (next.value === "opening") {
-      this.open(next.context);
+      this.open(next.line);
     }
     if (next.value === "backoff") {
       this.reopenTimer = setTimeout(() => {
@@ -1078,10 +1069,13 @@ class Mount {
     const open = {
       session,
       ...(this.readOnly && { read_only: true }),
-      ...(this.active && { viewport: this.viewport, profile: this.profile }),
+      ...(this.reportViewport && {
+        viewport: this.viewport,
+        profile: this.profile,
+      }),
       ...(resume && { resume }),
     };
-    if (this.active) {
+    if (this.reportViewport) {
       this.sizeTakenByOtherClient = false;
     }
     conn.open(channel, open, (frame) => {
@@ -1162,7 +1156,7 @@ class Mount {
       }
       case "resized": {
         if (
-          this.active &&
+          this.reportViewport &&
           (action.cols !== this.viewport.cols ||
             action.rows !== this.viewport.rows)
         ) {
@@ -1343,13 +1337,11 @@ class Mount {
 
   attach(session: string): void {
     this.step({ type: "page.attach", session, open: this.offerIfLive() });
-    this.inputQueue.stopWaitingOnSendsUnderWay();
     this.hub.reconnectIfEnded();
   }
 
   detach(): void {
     this.step({ type: "page.detach", live: this.hub.live() !== undefined });
-    this.inputQueue.stopWaitingOnSendsUnderWay();
   }
 
   dispose(): void {
@@ -1385,71 +1377,71 @@ class Mount {
     };
   }
 
-  private sendInput(bytes: Uint8Array): void {
-    if (this.typed(bytes)) {
-      this.sendBytes(bytes);
-    }
+  private get writableLine(): Line | undefined {
+    return this.snapshot.value === "attached" &&
+      this.snapshot.described?.status === "running" &&
+      !this.readOnly
+      ? this.snapshot.line
+      : undefined;
   }
 
-  private sendBytes(bytes: Uint8Array): void {
-    const line = lineOf(this.snapshot);
-    if (line) {
-      this.deliver(line.conn, async () => {
-        line.conn.send(FrameType.Input, line.channel, bytes);
-      });
-    }
-  }
-
-  private sendPaste(bytes: Uint8Array): void {
-    if (!this.typed(bytes)) {
-      return;
-    }
-    const { conn } = this.hub;
-    const { session } = this;
-    if (!conn || session === undefined) {
-      return;
-    }
-    this.deliver(conn, async () => {
-      const chunk = pasteChunkSize(conn.welcome.limits);
-      for (let at = 0; at < bytes.length; at += chunk) {
-        await conn.call("send", {
-          session,
-          data: base64(bytes.subarray(at, at + chunk)),
-        });
-      }
-    });
-  }
-
-  private typed(bytes: Uint8Array): boolean {
-    const { attachment } = this;
+  private sendInput(
+    bytes: Uint8Array,
+    kind: "input" | "paste" | "motion" = "input"
+  ): void {
     if (
       bytes.length === 0 ||
       this.readOnly ||
-      !attachment ||
-      attachment.ended()
+      this.attachment?.ended() === true
     ) {
-      return false;
+      return;
     }
-    this.claim();
-    this.backToLive();
-    this.unselect();
-    return true;
+    if (kind !== "motion") {
+      this.claim();
+      this.backToLive();
+      this.unselect();
+    }
+    const line = this.writableLine;
+    if (!line) {
+      if (kind !== "motion") {
+        this.status("Input not sent: no writable session attached");
+      }
+      return;
+    }
+    this.pendingInput = this.pendingInput.then(() =>
+      this.deliver(line, bytes, kind === "paste")
+    );
   }
 
-  private deliver(conn: Connection, send: () => Promise<void>): void {
-    const { attachment } = this;
-    this.inputQueue.enqueueUnlessDetached(
-      () => this.attachment === attachment,
-      async () => {
-        try {
-          await send();
-        } catch (error) {
-          if (conn === this.hub.conn) {
-            this.status(String(error));
-          }
-        }
+  private async deliver(
+    line: Line,
+    bytes: Uint8Array,
+    paste: boolean
+  ): Promise<void> {
+    if (this.writableLine !== line) {
+      return;
+    }
+    try {
+      if (!paste) {
+        line.conn.send(FrameType.Input, line.channel, bytes);
+        return;
       }
-    );
+      const chunk = pasteChunkSize(line.conn.welcome.limits);
+      for (
+        let at = 0;
+        at < bytes.length && this.writableLine === line;
+        at += chunk
+      ) {
+        await line.conn.call("send", {
+          session: line.session,
+          data: base64(bytes.subarray(at, at + chunk)),
+        });
+      }
+    } catch (error) {
+      if (this.writableLine === line) {
+        this.status(String(error));
+      }
+    }
   }
 
   key(input: KeyInput): void {
@@ -1490,14 +1482,7 @@ class Mount {
       input,
       this.cellSize()
     );
-    if (bytes.length === 0) {
-      return;
-    }
-    if (input.action === "press") {
-      this.sendInput(bytes);
-    } else {
-      this.sendBytes(bytes);
-    }
+    this.sendInput(bytes, input.action === "press" ? "input" : "motion");
   }
 
   wheel(message: Extract<ToWorker, { type: "wheel" }>): void {
@@ -1614,20 +1599,20 @@ class Mount {
     if (!term) {
       return;
     }
-    this.sendPaste(term.engine.encodePaste(text, term.mode(2004)));
+    this.sendInput(term.engine.encodePaste(text, term.mode(2004)), "paste");
   }
 
   setViewport(size: Size, profile: Profile, active: boolean): void {
     this.viewport = size;
     this.profile = profile;
-    this.active = active;
+    this.reportViewport = active && !this.readOnly;
     const { attachment } = this;
     if (!attachment || attachment.ended()) {
       return;
     }
     this.applyProfile(attachment.term());
     this.paint();
-    if (active) {
+    if (this.reportViewport) {
       this.report();
     }
   }
@@ -1648,7 +1633,7 @@ class Mount {
     const { attachment } = this;
     if (
       this.sizeTakenByOtherClient &&
-      this.active &&
+      this.reportViewport &&
       attachment &&
       !attachment.ended()
     ) {
@@ -1680,7 +1665,8 @@ class Mount {
     }
     if (
       !this.attachment?.term() ||
-      !ACKABLE_ATTENTION_STATES.has(session.attention?.state ?? "")
+      !session.attention ||
+      !ACKABLE_ATTENTION_STATES.has(session.attention.state)
     ) {
       return;
     }

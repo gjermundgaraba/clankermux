@@ -1,17 +1,15 @@
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::sync::Arc;
 
 use ghostty_vt::formatter::{self, Format, Options, Region, VtExtras};
 use ghostty_vt::{ScrollbackRow, Term, Terminal, snapshot};
-use proto::{ErrorCode, ReadFormat, ReadParams, ReadScope, TailParams};
+use proto::{ErrorCode, ReadFormat, ReadParams, ReadScope, TAIL_MAX_BYTES, TailParams};
 
 use crate::registry::{Fail, Registry, internal};
 use crate::session::{Body, Session, blocking};
 use crate::vt::{Feed, Vt, prefix_len};
 
 pub const REPLY_MARGIN: usize = 4096;
-
-const TAIL_MAX_BYTES: u64 = 64 * 1024;
 
 fn json_len(text: &str) -> usize {
     const BYTE_LENGTHS: [usize; 256] = {
@@ -207,7 +205,7 @@ fn last_command_bytes(s: &Session) -> Result<(Vec<u8>, bool), Fail> {
         .commands
         .current()
         .ok_or_else(|| unavailable("no command output is marked (OSC 133 C)"))?;
-    let output = command.output.unwrap_or(command.start);
+    let output = command.output.expect("current commands have output");
     let Body::Live(live) = &s.body else {
         return Ok((Vec::new(), true));
     };
@@ -332,6 +330,53 @@ pub fn read(registry: &Registry, p: ReadParams) -> Result<Arc<proto::Read>, Fail
     Ok(registry.reads.insert(key, revision, read, bytes))
 }
 
+fn past_end() -> Fail {
+    (
+        ErrorCode::InvalidRequest,
+        "after is past the end of the stream".into(),
+    )
+}
+
+pub fn record(registry: &Registry, p: &proto::RecordParams) -> Result<proto::Recorded, Fail> {
+    let max = p.max_bytes.unwrap_or(TAIL_MAX_BYTES);
+    if !(1..=TAIL_MAX_BYTES).contains(&max) {
+        return Err((
+            ErrorCode::InvalidRequest,
+            format!("max_bytes must be between 1 and {TAIL_MAX_BYTES}"),
+        ));
+    }
+    blocking(|| {
+        let (completion, file) =
+            crate::log::completed(registry.config.log_dir.as_deref(), &p.session)?;
+        let end = completion.offset;
+        if p.after > end {
+            return Err(past_end());
+        }
+        let start = p.after.max(end.saturating_sub(max));
+        let from = start.saturating_sub(1);
+        let mut bytes = vec![0; proto::cap(end - from)];
+        file.read_exact_at(&mut bytes, from).map_err(internal)?;
+        let (previous, data) = bytes.split_at(usize::from(start > 0));
+        let budget = proto::cap(registry.config.limits.max_frame).saturating_sub(REPLY_MARGIN);
+        let mut filter = Filter::new(previous.first().copied(), false);
+        let ran = filter.run([data], data.len(), budget, true);
+        if ran.consumed != data.len() {
+            return Err(internal("record exceeds frame budget, reduce max_bytes"));
+        }
+        Ok(proto::Recorded {
+            exit: completion.exit,
+            offset: end,
+            tail: proto::Tail {
+                text: filter.out,
+                start_offset: start,
+                next_offset: end,
+                complete: true,
+                truncated: start > p.after,
+            },
+        })
+    })
+}
+
 pub fn tail(registry: &Registry, p: &TailParams) -> Result<proto::Tail, Fail> {
     let max = p.max_bytes.unwrap_or(TAIL_MAX_BYTES);
     if max == 0 {
@@ -343,16 +388,10 @@ pub fn tail(registry: &Registry, p: &TailParams) -> Result<proto::Tail, Fail> {
     let budget = proto::cap(registry.config.limits.max_frame).saturating_sub(REPLY_MARGIN);
     let session = registry.get(&p.session)?;
     let s = session.lock().unwrap();
-    let past = || {
-        (
-            ErrorCode::InvalidRequest,
-            "after is past the end of the stream".to_string(),
-        )
-    };
     let Body::Live(live) = &s.body else {
         let end = s.cursor().offset;
         if p.after > end {
-            return Err(past());
+            return Err(past_end());
         }
         return Ok(proto::Tail {
             text: String::new(),
@@ -365,7 +404,7 @@ pub fn tail(registry: &Registry, p: &TailParams) -> Result<proto::Tail, Fail> {
     let stream = &live.stream;
     let end = stream.offset();
     if p.after > end {
-        return Err(past());
+        return Err(past_end());
     }
     let start = p.after.max(stream.retained_start());
     let (first, second) = stream

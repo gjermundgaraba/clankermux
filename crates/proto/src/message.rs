@@ -77,12 +77,12 @@ pub enum ErrorCode {
     /// Malformed payload, a field the protocol does not define, unknown
     /// method, a resume marker above the session's latest, a `subscribe`
     /// `after` above the latest event, `read` with `scrollback` and a
-    /// scope other than `screen`, or `tail` from past the stream's end or
-    /// with `max_bytes` 0.
+    /// scope other than `screen`, or `tail` or `record` from past the stream's
+    /// end or with an invalid `max_bytes`.
     InvalidRequest,
     /// `label`, `text` or `attachments` exceeded, or a snapshot failed.
     LimitExceeded,
-    /// No session has the id.
+    /// No session (or completed log for `record`) has the id.
     NoSuchSession,
     /// `detach` named no open attachment of the session.
     NoSuchAttachment,
@@ -97,7 +97,8 @@ pub enum ErrorCode {
     EngineMismatch,
     /// `OPEN` on a channel already in use.
     ChannelInUse,
-    /// `INPUT` or `VIEWPORT` on a read-only attachment.
+    /// The connection lacks permission for this method, or `INPUT` or
+    /// `VIEWPORT` targeted a read-only attachment.
     ReadOnly,
     /// The input would exceed `limits.input_queue`.
     InputOverflow,
@@ -111,6 +112,13 @@ pub enum ErrorCode {
     /// The server failed, or is stopping.
     Internal,
 }
+
+/// Channel errors that refuse a frame and leave the attachment open.
+pub const KEEPS_ATTACHMENT: &[ErrorCode] = &[
+    ErrorCode::ReadOnly,
+    ErrorCode::NotRunning,
+    ErrorCode::InputOverflow,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ErrorMessage {
@@ -142,13 +150,40 @@ pub enum Exit {
     Signal { signal: String },
 }
 
+/// The stored states of a program status record (OSC 7501).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramState {
+    Idle,
+    Working,
+    Done,
+    Blocked,
+    Error,
+}
+
+impl ProgramState {
+    pub const ACKABLE: &[Self] = &[Self::Done, Self::Error];
+
+    pub fn can_ack(self) -> bool {
+        Self::ACKABLE.contains(&self)
+    }
+}
+
+impl std::str::FromStr for ProgramState {
+    type Err = serde::de::value::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        use serde::de::IntoDeserializer;
+        Self::deserialize(value.into_deserializer())
+    }
+}
+
 /// One program status record (OSC 7501).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct StatusRecord {
     /// The record id; `""` for the root.
     pub id: String,
-    /// `idle`, `working`, `done`, `blocked` or `error`.
-    pub state: String,
+    pub state: ProgramState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// In `inspect`, resolved from the nearest ancestor when the record
@@ -172,7 +207,7 @@ pub struct StatusRecord {
 /// `Session.attention`: the most urgent record that wants the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Attention {
-    pub state: String,
+    pub state: ProgramState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -335,6 +370,16 @@ pub struct Read {
     /// holds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
+}
+
+/// The exit and final output of a completed session, even after removal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Recorded {
+    pub exit: Exit,
+    /// The final stream offset.
+    pub offset: u64,
+    /// The newest output after the requested offset, filtered as for `tail`.
+    pub tail: Tail,
 }
 
 /// `tail`'s result.
@@ -516,6 +561,9 @@ pub enum ReadScope {
     LastCommand,
 }
 
+/// Default stream bytes for `tail` and maximum for `record`.
+pub const TAIL_MAX_BYTES: u64 = 64 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TailParams {
@@ -526,6 +574,17 @@ pub struct TailParams {
     /// Stream bytes to cover, at least 1; default 65536.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1))]
+    pub max_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordParams {
+    pub session: String,
+    pub after: u64,
+    /// Newest stream bytes to cover, 1 to 65536, default 65536.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = TAIL_MAX_BYTES))]
     pub max_bytes: Option<u64>,
 }
 
@@ -599,9 +658,8 @@ pub struct OutputMatch {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatusMatch {
-    /// `idle`, `working`, `done`, `blocked`, `error`.
     #[schemars(length(min = 1))]
-    pub states: Vec<String>,
+    pub states: Vec<ProgramState>,
     /// Only the record with this id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record: Option<String>,
@@ -969,6 +1027,7 @@ pub(crate) use wire_display;
 
 wire_display!(
     ErrorCode,
+    ProgramState,
     Status,
     ClosedReason,
     WaitReason,

@@ -312,10 +312,7 @@ export function mountOn(
     }
   };
 
-  // An input method composes only into an editable element: a textarea
-  // after the canvas takes the focus, invisible but at the cursor so the
-  // input method's window opens there, and shows the composition while
-  // there is one.
+  // Input methods anchor the composition window to a focused editable element.
   const input = document.createElement("textarea");
   input.setAttribute("aria-label", "Terminal input");
   input.setAttribute("autocapitalize", "off");

@@ -68,7 +68,7 @@ impl Lab {
                     .await
                     .unwrap();
                 Connection::handshake(
-                    server::ws::WsStream::new(ws, Limits::default().max_frame),
+                    testkit::WsStream::new(ws, Limits::default().max_frame),
                     hello,
                 )
                 .await

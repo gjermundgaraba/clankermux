@@ -1,6 +1,3 @@
-import { setup, types } from "xstate/fsm";
-import type { FSM, FSMSnapshot } from "xstate/fsm";
-
 import type {
   ClosedReason,
   ErrorCode,
@@ -68,7 +65,9 @@ function linkEnd(code: ErrorCode): LinkEnd {
     : "error";
 }
 
-export function endedWith(err: unknown, retry: boolean): Link {
+type Ended = Extract<Link, { state: "ended" }>;
+
+export function endedWith(err: unknown, retry: boolean): Ended {
   const server = err instanceof ClientError ? err.server : undefined;
   return server
     ? {
@@ -125,319 +124,190 @@ export interface Line {
   conn: Connection;
 }
 
-const CLEARED = {
-  gaveUp: undefined,
-  live: undefined,
-  session: undefined,
-  attachment: undefined,
-  channel: undefined,
-  conn: undefined,
-  described: undefined,
-  exit: undefined,
-  reason: undefined,
-  message: undefined,
-  ended: undefined,
+export type MountSnapshot =
+  | { value: "none"; link: Link | undefined }
+  | { value: "waiting"; session: string; attachment: Attachment | undefined }
+  | { value: "opening"; line: Line }
+  | { value: "attached"; line: Line; described: Session | undefined }
+  | { value: "exited"; line: Line; exit: Exit | undefined }
+  | {
+      value: "closed";
+      line: Line;
+      reason: "stopping" | "closed";
+      message: string | undefined;
+    }
+  | { value: "backoff"; session: string; ended: Ended }
+  | { value: "disposed" };
+
+export type MountEvent =
+  | { type: "hub.live"; open: Open }
+  | { type: "hub.down" }
+  | { type: "page.attach"; session: string; open: Open | undefined }
+  | { type: "page.detach"; live: boolean }
+  | { type: "page.unmount" }
+  | { type: "reopen.due"; open: Open | undefined }
+  | AttachmentEvent;
+
+type AttachmentEvent =
+  | { type: "frame.screen" | "frame.resumed"; session: Session | undefined }
+  | { type: "frame.exited"; exit: Exit | undefined }
+  | { type: "frame.closed"; reason: ClosedReason; message: string | undefined }
+  | { type: "frame.error"; error: ErrorMessage; endsAttachment: boolean }
+  | { type: "attachment.threw"; error: unknown };
+
+export const initialMount: MountSnapshot = { value: "none", link: undefined };
+const connected: MountSnapshot = {
+  value: "none",
+  link: { state: "connected", session: undefined },
 };
 
-type Only<T> = T &
-  Partial<Record<Exclude<keyof typeof CLEARED, keyof T>, undefined>>;
-
-interface Contexts {
-  none: Only<{ gaveUp: Link | undefined; live: boolean }>;
-  waiting: Only<{ session: string; attachment: Attachment | undefined }>;
-  opening: Only<Line>;
-  attached: Only<Line & { described: Session | undefined }>;
-  exited: Only<Line & { exit: Exit | undefined }>;
-  closed: Only<
-    Line & { reason: "stopping" | "closed"; message: string | undefined }
-  >;
-  backoff: Only<{ session: string; ended: Link }>;
-  disposed: Only<object>;
-}
-
-interface Events {
-  "hub.live": { open: Open };
-  "hub.down": object;
-  "page.attach": { session: string; open: Open | undefined };
-  "page.detach": { live: boolean };
-  "page.unmount": object;
-  "frame.screen": { session: Session | undefined };
-  "frame.resumed": { session: Session | undefined };
-  "frame.exited": { exit: Exit | undefined };
-  "frame.closed": { reason: ClosedReason; message: string | undefined };
-  "frame.error": { error: ErrorMessage; endsAttachment: boolean };
-  "attachment.threw": { error: unknown };
-  "reopen.due": { open: Open | undefined };
-}
-
-export type MountSnapshot = {
-  [K in keyof Contexts]: FSMSnapshot<Contexts[K], K>;
-}[keyof Contexts];
-export type MountEvent = {
-  [K in keyof Events]: { type: K } & Events[K];
-}[keyof Events];
-
-const none = (gaveUp: Link | undefined, live: boolean) => ({
-  ...CLEARED,
-  gaveUp,
-  live,
-});
-const waiting = (session: string, attachment: Attachment | undefined) => ({
-  ...CLEARED,
-  session,
-  attachment,
-});
-const line = ({ session, attachment, channel, conn }: Line) => ({
-  ...CLEARED,
-  session,
-  attachment,
-  channel,
-  conn,
-});
-const opening = (
+function attach(
   session: string,
-  attachment: Attachment,
-  { conn, channel }: Open
-) => line({ session, attachment, channel, conn });
-const backoff = (session: string, ended: Link) => ({
-  ...CLEARED,
-  session,
-  ended,
-});
-
-const attach = ({
-  event: { session, open },
-}: {
-  event: Events["page.attach"];
-}) =>
-  open
-    ? {
-        target: "opening" as const,
-        context: opening(session, open.fresh, open),
-      }
-    : { target: "waiting" as const, context: waiting(session, undefined) };
-const detach = ({ event }: { event: Events["page.detach"] }) => ({
-  target: "none" as const,
-  context: none(undefined, event.live),
-});
-const unmount = { target: "disposed" as const, context: CLEARED };
-const lost = ({ context }: { context: Line }) => ({
-  target: "waiting" as const,
-  context: waiting(context.session, context.attachment),
-});
-const screen = ({
-  context,
-  event,
-}: {
-  context: Line;
-  event: Events["frame.screen"];
-}) => ({
-  target: "attached" as const,
-  context: { ...line(context), described: event.session },
-});
-const closed = ({
-  context,
-  event: { reason, message },
-}: {
-  context: Line;
-  event: Events["frame.closed"];
-}) =>
-  reason === "removed" || reason === "detached"
-    ? {
-        target: "none" as const,
-        context: none(closedWith(reason, message), true),
-      }
-    : {
-        target: "closed" as const,
-        context: { ...line(context), reason, message },
-      };
-const refused = ({
-  context,
-  event,
-}: {
-  context: Line;
-  event: Events["frame.error"];
-}) => {
-  if (!event.endsAttachment) {
-    return undefined;
+  open: Open | undefined,
+  previous?: Attachment
+): MountSnapshot {
+  if (!open) {
+    return { value: "waiting", session, attachment: undefined };
   }
-  const { code, message } = event.error;
-  const retry = !UNRETRYABLE_OPEN_ERRORS.has(code);
-  const ended: Link = {
-    state: "ended",
-    reason: linkEnd(code),
-    code,
-    message,
-    retry,
-  };
-  return retry
-    ? { target: "backoff" as const, context: backoff(context.session, ended) }
-    : { target: "none" as const, context: none(ended, true) };
-};
-const threw = ({
-  context,
-  event,
-}: {
-  context: Line;
-  event: Events["attachment.threw"];
-}) => {
-  const desync =
-    event.error instanceof ClientError && event.error.kind === "desync";
-  const ended = endedWith(event.error, desync);
-  return desync
-    ? { target: "backoff" as const, context: backoff(context.session, ended) }
-    : { target: "none" as const, context: none(ended, true) };
-};
+  const { channel, conn, fresh } = open;
+  const attachment = previous?.engine === fresh.engine ? previous : fresh;
+  return { value: "opening", line: { session, attachment, channel, conn } };
+}
 
-const pageTransitions = {
-  "page.attach": attach,
-  "page.detach": detach,
-  "page.unmount": unmount,
-};
+function failed(session: string, ended: Ended): MountSnapshot {
+  return ended.retry
+    ? { value: "backoff", session, ended }
+    : { value: "none", link: ended };
+}
 
-const openTransitions = {
-  ...pageTransitions,
-  "frame.screen": screen,
-  "frame.closed": closed,
-  "frame.error": refused,
-  "attachment.threw": threw,
-  "hub.down": lost,
-};
-
-export const mountMachine: FSM<
-  object,
-  MountEvent,
-  keyof Contexts,
-  MountSnapshot,
-  unknown
-> = setup({
-  schemas: {
-    events: {
-      "hub.live": types<Events["hub.live"]>(),
-      "hub.down": types<Events["hub.down"]>(),
-      "page.attach": types<Events["page.attach"]>(),
-      "page.detach": types<Events["page.detach"]>(),
-      "page.unmount": types<Events["page.unmount"]>(),
-      "frame.screen": types<Events["frame.screen"]>(),
-      "frame.resumed": types<Events["frame.resumed"]>(),
-      "frame.exited": types<Events["frame.exited"]>(),
-      "frame.closed": types<Events["frame.closed"]>(),
-      "frame.error": types<Events["frame.error"]>(),
-      "attachment.threw": types<Events["attachment.threw"]>(),
-      "reopen.due": types<Events["reopen.due"]>(),
-    },
-  },
-  states: {
-    none: { schemas: { context: types<Contexts["none"]>() } },
-    waiting: { schemas: { context: types<Contexts["waiting"]>() } },
-    opening: { schemas: { context: types<Contexts["opening"]>() } },
-    attached: { schemas: { context: types<Contexts["attached"]>() } },
-    exited: { schemas: { context: types<Contexts["exited"]>() } },
-    closed: { schemas: { context: types<Contexts["closed"]>() } },
-    backoff: { schemas: { context: types<Contexts["backoff"]>() } },
-    disposed: { schemas: { context: types<Contexts["disposed"]>() } },
-  },
-}).createFSM({
-  initial: "none",
-  context: none(undefined, false),
-  states: {
-    none: {
-      on: {
-        "hub.live": { target: "none", context: none(undefined, true) },
-        "hub.down": { target: "none", context: none(undefined, false) },
-        "page.attach": attach,
-        "page.unmount": unmount,
-      },
-    },
-    waiting: {
-      on: {
-        "hub.live": ({ context, event: { open } }) => ({
-          target: "opening",
-          context: opening(
-            context.session,
-            context.attachment?.engine === open.fresh.engine
-              ? context.attachment
-              : open.fresh,
-            open
-          ),
-        }),
-        ...pageTransitions,
-      },
-    },
-    opening: {
-      on: {
-        ...openTransitions,
-        "frame.resumed": screen,
-      },
-    },
-    attached: {
-      on: {
-        ...openTransitions,
-        "frame.exited": ({ context, event: { exit } }) => ({
-          target: "exited",
-          context: { ...line(context), exit },
-        }),
-      },
-    },
-    exited: { on: openTransitions },
-    closed: {
-      on: {
-        "hub.down": lost,
-        ...pageTransitions,
-      },
-    },
-    backoff: {
-      on: {
-        "reopen.due": ({ context, event: { open } }) =>
-          open
-            ? {
-                target: "opening",
-                context: opening(context.session, open.fresh, open),
-              }
-            : {
-                target: "waiting",
-                context: waiting(context.session, undefined),
-              },
-        "hub.live": ({ context, event: { open } }) => ({
-          target: "opening",
-          context: opening(context.session, open.fresh, open),
-        }),
-        ...pageTransitions,
-      },
-    },
-    disposed: {},
-  },
-});
-
-export function lineOf(snapshot: MountSnapshot): Line | undefined {
-  switch (snapshot.value) {
-    case "opening":
-    case "attached":
-    case "exited":
-    case "closed": {
-      return snapshot.context;
+export function transition(
+  snapshot: MountSnapshot,
+  event: MountEvent
+): MountSnapshot {
+  if (snapshot.value === "disposed") {
+    return snapshot;
+  }
+  switch (event.type) {
+    case "page.unmount": {
+      return { value: "disposed" };
+    }
+    case "page.detach": {
+      if (snapshot.value === "none") {
+        return snapshot;
+      }
+      return event.live ? connected : initialMount;
+    }
+    case "page.attach": {
+      if (
+        snapshot.value === "waiting" &&
+        !snapshot.attachment &&
+        !event.open &&
+        snapshot.session === event.session
+      ) {
+        return snapshot;
+      }
+      return attach(event.session, event.open);
+    }
+    case "reopen.due": {
+      return snapshot.value === "backoff"
+        ? attach(snapshot.session, event.open)
+        : snapshot;
+    }
+    case "hub.live": {
+      if (snapshot.value === "none") {
+        return connected;
+      }
+      if (snapshot.value === "waiting" || snapshot.value === "backoff") {
+        return attach(snapshot.session, event.open, attachmentOf(snapshot));
+      }
+      return snapshot;
+    }
+    case "hub.down": {
+      if (snapshot.value === "none") {
+        return initialMount;
+      }
+      if ("line" in snapshot) {
+        const { session, attachment } = snapshot.line;
+        return { value: "waiting", session, attachment };
+      }
+      return snapshot;
     }
     default: {
-      return undefined;
+      return applyAttachment(snapshot, event);
     }
   }
+}
+
+function applyAttachment(
+  snapshot: MountSnapshot,
+  event: AttachmentEvent
+): MountSnapshot {
+  if (!("line" in snapshot) || snapshot.value === "closed") {
+    return snapshot;
+  }
+  const { line } = snapshot;
+  switch (event.type) {
+    case "frame.screen":
+    case "frame.resumed": {
+      if (
+        snapshot.value === "attached" &&
+        snapshot.described === event.session
+      ) {
+        return snapshot;
+      }
+      return event.type === "frame.screen" || snapshot.value === "opening"
+        ? { value: "attached", line, described: event.session }
+        : snapshot;
+    }
+    case "frame.exited": {
+      return snapshot.value === "attached"
+        ? { value: "exited", line, exit: event.exit }
+        : snapshot;
+    }
+    case "frame.closed": {
+      const { reason, message } = event;
+      return reason === "removed" || reason === "detached"
+        ? { value: "none", link: closedWith(reason, message) }
+        : { value: "closed", line, reason, message };
+    }
+    case "frame.error": {
+      if (!event.endsAttachment) {
+        return snapshot;
+      }
+      const retry = !UNRETRYABLE_OPEN_ERRORS.has(event.error.code);
+      return failed(
+        line.session,
+        endedWith(ClientError.fromServer(event.error), retry)
+      );
+    }
+    default: {
+      const desync =
+        event.error instanceof ClientError && event.error.kind === "desync";
+      return failed(line.session, endedWith(event.error, desync));
+    }
+  }
+}
+
+export function lineOf(snapshot: MountSnapshot): Line | undefined {
+  return "line" in snapshot ? snapshot.line : undefined;
+}
+
+export function attachmentOf(snapshot: MountSnapshot): Attachment | undefined {
+  return snapshot.value === "waiting"
+    ? snapshot.attachment
+    : lineOf(snapshot)?.attachment;
 }
 
 export function linkOf(snapshot: MountSnapshot): Link | undefined {
   switch (snapshot.value) {
     case "none": {
-      return (
-        snapshot.context.gaveUp ??
-        (snapshot.context.live
-          ? { state: "connected", session: undefined }
-          : undefined)
-      );
+      return snapshot.link;
     }
     case "attached": {
-      return { state: "connected", session: snapshot.context.described };
+      return { state: "connected", session: snapshot.described };
     }
     case "exited": {
-      const { exit } = snapshot.context;
+      const { exit } = snapshot;
       return {
         state: "ended",
         reason: "exited",
@@ -446,10 +316,10 @@ export function linkOf(snapshot: MountSnapshot): Link | undefined {
       };
     }
     case "closed": {
-      return closedWith(snapshot.context.reason, snapshot.context.message);
+      return closedWith(snapshot.reason, snapshot.message);
     }
     case "backoff": {
-      return snapshot.context.ended;
+      return snapshot.ended;
     }
     default: {
       return undefined;

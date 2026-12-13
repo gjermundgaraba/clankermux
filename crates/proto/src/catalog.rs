@@ -7,9 +7,9 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     AckParams, Acked, CancelParams, Cancelled, ChannelKind, CreateParams, DetachParams, Empty,
-    ErrorCode, FrameType, LabelParams, ListParams, Page, Payload, Read, ReadParams, ResizeParams,
-    SendParams, Sent, Session, SessionParams, SignalParams, SubscribeParams, Subscribed, Tail,
-    TailParams, VERSION, WaitParams, Waited,
+    ErrorCode, FrameType, LabelParams, ListParams, Page, Payload, Read, ReadParams, RecordParams,
+    Recorded, ResizeParams, SendParams, Sent, Session, SessionParams, SignalParams,
+    SubscribeParams, Subscribed, Tail, TailParams, VERSION, WaitParams, Waited,
 };
 
 pub(crate) const VECTORS: &str = include_str!("../vectors/messages.json");
@@ -26,7 +26,17 @@ pub enum Class {
     Stream,
 }
 
-crate::message::wire_display!(Class, Direction, Payload);
+/// Minimum access for a method on the trusted proxy. Interact requires a
+/// writable attachment to the requested session on this connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MethodAccess {
+    Watch,
+    Interact,
+    Control,
+}
+
+crate::message::wire_display!(Class, Direction, MethodAccess, Payload);
 
 /// `describe`: one method, or the whole catalog.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -80,6 +90,7 @@ pub enum Described {
 pub struct MethodInfo {
     pub name: String,
     pub class: Class,
+    pub access: MethodAccess,
     pub summary: String,
     /// JSON Schema of `params`; objects refuse undefined fields.
     pub params: Value,
@@ -144,6 +155,7 @@ pub struct ErrorInfo {
 struct Spec {
     name: &'static str,
     class: Class,
+    access: MethodAccess,
     params: fn(&mut SchemaGenerator) -> schemars::Schema,
     result: fn(&mut SchemaGenerator) -> schemars::Schema,
     errors: &'static [ErrorCode],
@@ -153,7 +165,7 @@ struct Spec {
 
 macro_rules! methods {
     ($(
-        $variant:ident $name:literal $class:ident ($params:ty) -> $result:ty,
+        $variant:ident $name:literal $class:ident $access:ident ($params:ty) -> $result:ty,
         errors [$($error:ident),*],
         examples [$(($p:literal, $r:literal)),*],
         $summary:literal;
@@ -162,12 +174,20 @@ macro_rules! methods {
             vec![$(Spec {
                 name: $name,
                 class: Class::$class,
+                access: MethodAccess::$access,
                 params: |g| g.subschema_for::<$params>(),
                 result: |g| g.subschema_for::<$result>(),
                 errors: &[$(ErrorCode::$error),*],
                 examples: &[$(($p, $r)),*],
                 summary: $summary,
             }),*]
+        }
+
+        pub fn method_access(method: &str) -> Option<MethodAccess> {
+            match method {
+                $($name => Some(MethodAccess::$access),)*
+                _ => None,
+            }
         }
 
         /// A request's method, with its params.
@@ -196,71 +216,75 @@ macro_rules! methods {
 }
 
 methods! {
-    Create "create" Mutation (CreateParams) -> Session,
+    Create "create" Mutation Control (CreateParams) -> Session,
         errors [InvalidRequest, LimitExceeded, Internal],
         examples [("params/create", "session/created")],
         "Starts a session: a program on a new PTY.";
-    List "list" Read (ListParams) -> Page,
+    List "list" Read Watch (ListParams) -> Page,
         errors [InvalidRequest],
         examples [("params/list-first", "page/with-next"), ("params/list", "page/last")],
         "A page of sessions, ordered by id, without their records.";
-    Inspect "inspect" Read (SessionParams) -> Session,
+    Inspect "inspect" Read Watch (SessionParams) -> Session,
         errors [InvalidRequest, NoSuchSession],
         examples [("params/inspect", "session/inspect")],
         "One session, with its program status records.";
-    End "end" Mutation (SessionParams) -> Empty,
+    End "end" Mutation Control (SessionParams) -> Empty,
         errors [InvalidRequest, NoSuchSession, NotRunning, SignalFailed],
         examples [("params/end", "empty/basic")],
         "Sends SIGHUP to the session's processes.";
-    Signal "signal" Mutation (SignalParams) -> Empty,
+    Signal "signal" Mutation Control (SignalParams) -> Empty,
         errors [InvalidRequest, NoSuchSession, NotRunning, SignalFailed],
         examples [("params/signal", "empty/basic")],
         "Sends a signal, by name, to the session's processes.";
-    Remove "remove" Mutation (SessionParams) -> Empty,
+    Remove "remove" Mutation Control (SessionParams) -> Empty,
         errors [InvalidRequest, NoSuchSession, Running, Internal],
         examples [("params/remove", "empty/basic")],
         "Deletes a session that is not running, with its files.";
-    Label "label" Mutation (LabelParams) -> Session,
+    Label "label" Mutation Control (LabelParams) -> Session,
         errors [InvalidRequest, NoSuchSession, LimitExceeded],
         examples [("params/label", "session/running")],
         "Sets the session's label.";
-    Resize "resize" Mutation (ResizeParams) -> Empty,
+    Resize "resize" Mutation Control (ResizeParams) -> Empty,
         errors [InvalidRequest, NoSuchSession, NotRunning],
         examples [("params/resize", "empty/basic"), ("params/resize-policy", "empty/basic")],
         "Sets the session's size, its size policy, or both.";
-    Read "read" Read (ReadParams) -> Read,
+    Read "read" Read Watch (ReadParams) -> Read,
         errors [InvalidRequest, NoSuchSession, ScopeUnavailable, Internal],
         examples [("params/read", "read/running"), ("params/read-scoped", "read/truncated")],
         "The session's screen, history or last command, as text, VT or HTML.";
-    Tail "tail" Read (TailParams) -> Tail,
+    Tail "tail" Read Watch (TailParams) -> Tail,
         errors [InvalidRequest, NoSuchSession, Internal],
         examples [("params/tail", "tail/basic"), ("params/tail-from", "tail/truncated")],
         "The output stream as plain text, from a stream offset.";
-    Send "send" Mutation (SendParams) -> Sent,
+    Record "record" Read Control (RecordParams) -> Recorded,
+        errors [InvalidRequest, NoSuchSession, Internal],
+        examples [("params/record", "recorded/basic")],
+        "Returns the exit and newest output from a completed session's log, even after removal.";
+    Send "send" Mutation Interact (SendParams) -> Sent,
         errors [InvalidRequest, NoSuchSession, NotRunning, InputOverflow, Cancelled, Internal],
         examples [("params/send", "sent/plain"), ("params/send-text", "sent/wait")],
         "Writes text, named keys or bytes to the PTY; with `wait`, answers when it ends.";
-    Wait "wait" Read (WaitParams) -> Waited,
+    Wait "wait" Read Control (WaitParams) -> Waited,
         errors [InvalidRequest, NoSuchSession, NotRunning, Cancelled],
         examples [("params/wait", "waited/status-done"), ("params/wait-output", "waited/timeout")],
         "Answers when the session exits, its output matches, a record is in a state, a prompt shows or output stops.";
-    Cancel "cancel" Mutation (CancelParams) -> Cancelled,
+    Cancel "cancel" Mutation Control (CancelParams) -> Cancelled,
         errors [InvalidRequest],
         examples [("params/cancel", "cancelled/yes")],
         "Ends a pending `wait`, or `send` with `wait`, of this connection.";
-    Detach "detach" Mutation (DetachParams) -> Empty,
+    Detach "detach" Mutation Control (DetachParams) -> Empty,
         errors [InvalidRequest, NoSuchSession, NoSuchAttachment, LimitExceeded],
         examples [("params/detach", "empty/basic")],
         "Ends an attachment of any connection.";
-    Subscribe "subscribe" Stream (SubscribeParams) -> Subscribed,
+    Subscribe "subscribe" Stream Watch (SubscribeParams) -> Subscribed,
         errors [InvalidRequest],
         examples [("params/subscribe", "subscribed/first"), ("params/subscribe-after", "subscribed/after")],
         "Starts `EVENT` frames on this connection: from now, or replayed after a `seq`.";
-    Ack "ack" Mutation (AckParams) -> Acked,
+    Ack "ack" Mutation Control (AckParams) -> Acked,
         errors [InvalidRequest, NoSuchSession],
         examples [("params/ack", "acked/basic")],
         "Marks `done` and `error` records seen.";
-    Describe "describe" Read (DescribeParams) -> Described,
+    Describe "describe" Read Watch (DescribeParams) -> Described,
         errors [InvalidRequest],
         examples [],
         "This catalog, or one method of it.";
@@ -352,10 +376,16 @@ pub fn catalog(release: Option<&str>) -> Catalog {
         .map(|spec| MethodInfo {
             name: spec.name.into(),
             class: spec.class,
+            access: spec.access,
             summary: spec.summary.into(),
             params: (spec.params)(&mut server_reads).to_value(),
             result: (spec.result)(&mut server_writes).to_value(),
-            errors: spec.errors.to_vec(),
+            errors: spec
+                .errors
+                .iter()
+                .copied()
+                .chain((spec.access != MethodAccess::Watch).then_some(ErrorCode::ReadOnly))
+                .collect(),
             examples: spec
                 .examples
                 .iter()
@@ -387,24 +417,7 @@ pub fn catalog(release: Option<&str>) -> Catalog {
         .into_iter()
         .map(|(name, schema)| (name.clone(), schema.clone()))
         .collect();
-    for schema in defs.values_mut() {
-        tidy(schema);
-    }
-    for method in &mut methods {
-        tidy(&mut method.params);
-        tidy(&mut method.result);
-    }
-
-    exclusive_fields(
-        &mut defs["SendParams"],
-        &["text", "keys", "data"],
-        |field, properties| {
-            if field == "keys" {
-                properties.insert("paste".into(), json!({"const":false}));
-            }
-        },
-    );
-    exclusive_fields(&mut defs["OutputMatch"], &["text", "regex"], |_, _| {});
+    wire_constraints(&mut methods, &mut defs);
 
     let events = variants(&defs["Event"])
         .map(|branch| event_info(branch, &vectors))
@@ -507,6 +520,51 @@ pub(crate) fn description(schema: &Value) -> &str {
         .unwrap_or_default()
 }
 
+fn wire_constraints(methods: &mut [MethodInfo], defs: &mut Map<String, Value>) {
+    for schema in defs.values_mut() {
+        normalize_wire_schema(schema);
+    }
+    for method in methods {
+        normalize_wire_schema(&mut method.params);
+        normalize_wire_schema(&mut method.result);
+    }
+
+    exclusive_fields(
+        &mut defs["SendParams"],
+        &["text", "keys", "data"],
+        |field, properties| {
+            if field == "keys" {
+                properties.insert("paste".into(), json!({"const":false}));
+            }
+        },
+    );
+    exclusive_fields(&mut defs["OutputMatch"], &["text", "regex"], |_, _| {});
+
+    for flag in ["exited", "prompt"] {
+        defs["Until"]["properties"][flag]["const"] = json!(true);
+    }
+    require_any(
+        &mut defs["Until"],
+        &["exited", "output", "status", "prompt", "quiet_ms"],
+    );
+    require_any(&mut defs["ResizeParams"], &["cols", "rows", "policy"]);
+}
+
+fn require_any(schema: &mut Value, names: &[&str]) {
+    schema["anyOf"] = names.iter().map(|&name| {
+        json!({"type": "object", "required": [name], "properties": {(name): field_schema(schema, name)}})
+    }).collect();
+}
+
+fn field_schema(schema: &Value, name: &str) -> Value {
+    let mut field = schema["properties"][name].clone();
+    field
+        .as_object_mut()
+        .expect("field schema")
+        .remove("description");
+    field
+}
+
 fn exclusive_fields(
     schema: &mut Value,
     names: &[&str],
@@ -518,12 +576,7 @@ fn exclusive_fields(
             .iter()
             .map(|field| (field.to_string(), Value::Bool(false)))
             .collect();
-        let mut chosen = schema["properties"][name].clone();
-        chosen
-            .as_object_mut()
-            .expect("field schema")
-            .remove("description");
-        properties.insert(name.to_string(), chosen);
+        properties.insert(name.to_string(), field_schema(schema, name));
         refine(name, &mut properties);
         branches.push(json!({"type":"object", "required":[name], "properties":properties}));
     }
@@ -534,13 +587,9 @@ fn variants(schema: &Value) -> impl Iterator<Item = &Value> {
     schema["oneOf"].as_array().into_iter().flatten()
 }
 
-/// Optional fields as the wire has them: absent, never `null` (schemars
-/// lets an `Option` be `null` as well, which serde reads as absent, but
-/// the protocol leaves an absent field out); and descriptions with doc
-/// comments' line breaks undone.
-fn tidy(schema: &mut Value) {
+fn normalize_wire_schema(schema: &mut Value) {
     if let Value::Array(items) = schema {
-        items.iter_mut().for_each(tidy);
+        items.iter_mut().for_each(normalize_wire_schema);
         return;
     }
     let required: BTreeSet<String> = required(schema).into_iter().map(String::from).collect();
@@ -557,11 +606,12 @@ fn tidy(schema: &mut Value) {
     if let Some(Value::Object(properties)) = map.get_mut("properties") {
         for (name, property) in properties.iter_mut() {
             if !required.contains(name) {
+                // Schemars allows null for Option. The wire omits absent fields.
                 without_null(property);
             }
         }
     }
-    map.values_mut().for_each(tidy);
+    map.values_mut().for_each(normalize_wire_schema);
 }
 
 fn without_null(schema: &mut Value) {

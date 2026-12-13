@@ -9,7 +9,7 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | [mise](https://mise.jdx.dev) | installs zig, just and minisign from `mise.toml` (`mise install`) |
 | Rust | `rust-toolchain.toml`, which rustup installs on first use |
 | pnpm | `packageManager` in `web/package.json`, Node from `.node-version` |
-| Playwright Chromium | for the browser tests: `cd web && pnpm install && pnpm -C apps/client browsers` |
+| Playwright Chromium | run `just browsers` for the browser tests and smoke check |
 
 ## Commands
 
@@ -24,7 +24,7 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | `just dev-serve` | release server: state and socket in `target/dev/`, `wss://127.0.0.1:7438/` with a self-signed certificate, origins `http://app.clankerspace-dev.localhost:10094` and `http://127.0.0.1:8787` |
 | `cd web/apps/client && pnpm build && pnpm serve` | demo page on `http://127.0.0.1:8787/?ws=wss://127.0.0.1:7438/`; after `just check`, which installs `web/` and builds the wasm |
 | `target/release/clankermux --socket target/dev/sock create` | a session on the dev server |
-| `node web/apps/client/scripts/headless.mjs <page url> <socket> <session id> <screenshot.png>` | a development smoke check: drives the demo page in headless Chrome over the DevTools protocol, types a line, saves a screenshot, and checks through `read` that the line reached the session's screen; plain ASCII only, so it says nothing about modifiers or layouts |
+| `node web/apps/client/scripts/headless.mjs <page url> <socket> <session id> <screenshot.png>` | Playwright opens the demo page on the given session in headless Chromium, types an ASCII `echo` command, checks the echoed input and output with `read` over the Unix socket, and saves a screenshot. This smoke check does not cover modifiers or keyboard layouts. |
 
 `just dev-serve` makes its self-signed certificate once, in `target/dev/`, because a loopback `--ws` without certificate files asks Tailscale for one. The demo page's server (`pnpm serve`) listens on loopback unless `--host` names another address. Without `?ws=`, the page connects to port 7438 on its own host, which works only when the page is served on the node's tailnet name (`--host <node>.<tailnet>.ts.net`, the name on the server's certificate), not on loopback; the server must then list the page's origin (`--origin http://<host>:<port>`).
 
@@ -56,6 +56,10 @@ The browser test measures keydown to drawing the echoed glyph on the canvas over
 | 124 | A wait timed out |
 | 130 | A wait was cancelled with Ctrl-C |
 | child's | A wait that ended with the session's exit (`wait --exit`, `send --exit`, `create --wait`): its code, or 128 plus the signal's number; 1 for a `restored` session, which has none |
+
+## Completed output
+
+With `serve --log-dir DIR`, a control client can recover a command after session removal. Use `clankermux api call record '{"session":"<uuid>","after":0,"max_bytes":36864}'` to read the exit status and the last 36 KiB of PTY output as filtered text. The server publishes `<id>.exit` only after flushing the log and checks its final byte count before returning the record. Earlier exit files lack that count and remain available on disk only.
 
 ## Parks
 

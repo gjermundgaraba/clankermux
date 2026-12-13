@@ -11,8 +11,14 @@ check-rust:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace
 
-check-web: wasm fixtures
-    cd web && pnpm install --frozen-lockfile && pnpm check && pnpm -r typecheck && pnpm -r test && pnpm -r build
+_web-deps:
+    pnpm -C web install --frozen-lockfile
+
+browsers: _web-deps
+    pnpm -C web/apps/client browsers
+
+check-web: wasm fixtures _web-deps
+    cd web && pnpm check && pnpm -r typecheck && pnpm -r test && pnpm -r build
 
 # Build ghostty-vt.wasm from the vendored tree.
 wasm:

@@ -292,9 +292,9 @@ async fn keep_parks_at_exit_and_restores_as_exited() {
     assert_eq!(
         records
             .iter()
-            .map(|r| (r.id.as_str(), r.state.as_str()))
+            .map(|r| (r.id.as_str(), r.state))
             .collect::<Vec<_>>(),
-        vec![("last", "error")]
+        vec![("last", proto::ProgramState::Error)]
     );
     assert!(c.read(&session.id, 0).await.text.contains("done-keep"));
 }
@@ -364,7 +364,10 @@ async fn program_status_records_follow_the_protocol() {
         _ => None,
     })
     .await;
-    assert_eq!((record.id.as_str(), record.state.as_str()), ("", "working"));
+    assert_eq!(
+        (record.id.as_str(), record.state),
+        ("", proto::ProgramState::Working)
+    );
     assert_eq!(
         (record.app.as_deref(), record.progress),
         (Some("cargo"), Some(40))
@@ -475,8 +478,8 @@ async fn loading_keeps_the_newest_complete_generation_only() {
         offset: 7,
         marker: 2,
         program_status: Some(vec![
-            record("", "working", None),
-            record("k", "done", Some("a")),
+            record("", proto::ProgramState::Working, None),
+            record("k", proto::ProgramState::Done, Some("a")),
         ]),
         ..file.session
     };
@@ -604,10 +607,10 @@ fn park_file(id: &str) -> server::park::ParkFile {
     }
 }
 
-fn record(id: &str, state: &str, app: Option<&str>) -> StatusRecord {
+fn record(id: &str, state: proto::ProgramState, app: Option<&str>) -> StatusRecord {
     StatusRecord {
         id: id.into(),
-        state: state.into(),
+        state,
         kind: None,
         app: app.map(Into::into),
         title: None,

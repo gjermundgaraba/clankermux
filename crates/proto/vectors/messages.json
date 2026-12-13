@@ -448,6 +448,16 @@
     "status": "exited",
     "truncated": true
   },
+  "recorded/basic": {
+    "exit": { "code": 0 },
+    "offset": 5,
+    "tail": {
+      "text": "done\n",
+      "start_offset": 0,
+      "next_offset": 5,
+      "complete": true
+    }
+  },
   "tail/basic": {
     "text": "$ ls\nfile\n",
     "start_offset": 960,
@@ -778,6 +788,10 @@
     "max_bytes": 65536
   },
   "params/tail-from": {
+    "session": "0f1e2d3c-0000-4000-8000-000000000001",
+    "after": 0
+  },
+  "params/record": {
     "session": "0f1e2d3c-0000-4000-8000-000000000001",
     "after": 0
   },

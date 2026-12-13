@@ -3,7 +3,13 @@ import { expect, test } from "vitest";
 import type { Attachment } from "../../src/client/attachment.ts";
 import { ClientError } from "../../src/client/connection.ts";
 import type { Connection } from "../../src/client/connection.ts";
-import { linkOf, mountMachine } from "../../src/client/link.ts";
+import {
+  attachmentOf,
+  initialMount,
+  lineOf,
+  linkOf,
+  transition,
+} from "../../src/client/link.ts";
 import type {
   Link,
   MountEvent,
@@ -25,9 +31,9 @@ function offer(engine: Engine = defaultEngine): Open {
 }
 
 function run(...events: MountEvent[]): MountSnapshot {
-  let snapshot = mountMachine.initialState;
+  let snapshot = initialMount;
   for (const event of events) {
-    [snapshot] = mountMachine.transition(snapshot, event);
+    snapshot = transition(snapshot, event);
   }
   return snapshot;
 }
@@ -49,9 +55,9 @@ test("a reopen timer that fires after a detach or a new attach is rejected", () 
     live: true,
   });
   expect(detached.value).toBe("none");
-  expect(
-    mountMachine.transition(detached, { type: "reopen.due", open: offer() })[0]
-  ).toBe(detached);
+  expect(transition(detached, { type: "reopen.due", open: offer() })).toBe(
+    detached
+  );
 
   const reattached = run(...attached(), retryable, {
     type: "page.attach",
@@ -60,21 +66,20 @@ test("a reopen timer that fires after a detach or a new attach is rejected", () 
   });
   expect(reattached.value).toBe("opening");
   expect(
-    mountMachine.transition(reattached, {
+    transition(reattached, {
       type: "reopen.due",
       open: offer(),
-    })[0]
+    })
   ).toBe(reattached);
 
   const due = run(...attached(), retryable);
   expect(due.value).toBe("backoff");
-  expect(
-    mountMachine.transition(due, { type: "reopen.due", open: offer() })[0].value
-  ).toBe("opening");
-  expect(
-    mountMachine.transition(due, { type: "reopen.due", open: undefined })[0]
-      .value
-  ).toBe("waiting");
+  expect(transition(due, { type: "reopen.due", open: offer() }).value).toBe(
+    "opening"
+  );
+  expect(transition(due, { type: "reopen.due", open: undefined }).value).toBe(
+    "waiting"
+  );
 });
 
 test("linkOf projects every state onto the Link the page sees today", () => {
@@ -204,6 +209,17 @@ test("linkOf projects every state onto the Link the page sees today", () => {
   }
 });
 
+test("duplicate connection and screen events preserve the current snapshot", () => {
+  const open = offer();
+  const connected = run({ type: "hub.live", open });
+  expect(transition(connected, { type: "hub.live", open: offer() })).toBe(
+    connected
+  );
+  const s = session("s");
+  const live = run(...attached(s));
+  expect(transition(live, { type: "frame.screen", session: s })).toBe(live);
+});
+
 test("an error that keeps the attachment changes nothing, and a disposed mount takes no event", () => {
   const live = run(...attached());
   const kept = {
@@ -211,7 +227,7 @@ test("an error that keeps the attachment changes nothing, and a disposed mount t
     error: { code: "read_only", message: "read only" },
     endsAttachment: false,
   } as const;
-  expect(mountMachine.transition(live, kept)[0]).toBe(live);
+  expect(transition(live, kept)).toBe(live);
 
   const disposed = run(...attached(), { type: "page.unmount" });
   for (const event of [
@@ -219,7 +235,7 @@ test("an error that keeps the attachment changes nothing, and a disposed mount t
     { type: "page.detach", live: true },
     { type: "reopen.due", open: offer() },
   ] as MountEvent[]) {
-    expect(mountMachine.transition(disposed, event)[0]).toBe(disposed);
+    expect(transition(disposed, event)).toBe(disposed);
   }
 });
 
@@ -230,50 +246,42 @@ test("a mount that lets go of its attachment holds no channel, connection or att
     message: undefined,
   });
   expect(gaveUp.value).toBe("none");
-  const [waiting] = mountMachine.transition(gaveUp, {
+  const waiting = transition(gaveUp, {
     type: "page.attach",
     session: "t",
     open: undefined,
   });
   expect(waiting.value).toBe("waiting");
   for (const snapshot of [gaveUp, waiting]) {
-    expect(snapshot.context).toMatchObject({
-      attachment: undefined,
-      channel: undefined,
-      conn: undefined,
-      described: undefined,
-    });
+    expect(lineOf(snapshot)).toBeUndefined();
+    expect(attachmentOf(snapshot)).toBeUndefined();
   }
 
   const lost = run(...attached(), { type: "hub.down" });
-  expect(lost.value).toBe("waiting");
-  expect(lost.context).toMatchObject({
-    session: "s",
-    channel: undefined,
-    conn: undefined,
-  });
-  expect(lost.context.attachment).toBeDefined();
+  expect(lost).toMatchObject({ value: "waiting", session: "s" });
+  expect(lineOf(lost)).toBeUndefined();
+  expect(attachmentOf(lost)).toBeDefined();
 });
 
 test("reconnecting with the same engine preserves the attachment, while a new engine replaces it", () => {
   const lost = run(...attached(), { type: "hub.down" });
-  const prior = lost.context.attachment!;
+  const prior = attachmentOf(lost)!;
 
   const sameEngineOffer = offer(defaultEngine);
-  const [same] = mountMachine.transition(lost, {
+  const same = transition(lost, {
     type: "hub.live",
     open: sameEngineOffer,
   });
   expect(same.value).toBe("opening");
-  expect(same.context.attachment).toBe(prior);
+  expect(attachmentOf(same)).toBe(prior);
 
   const otherEngine = {} as Engine;
   const otherEngineOffer = offer(otherEngine);
-  const [switched] = mountMachine.transition(lost, {
+  const switched = transition(lost, {
     type: "hub.live",
     open: otherEngineOffer,
   });
   expect(switched.value).toBe("opening");
-  expect(switched.context.attachment).toBe(otherEngineOffer.fresh);
-  expect(switched.context.attachment).not.toBe(prior);
+  expect(attachmentOf(switched)).toBe(otherEngineOffer.fresh);
+  expect(attachmentOf(switched)).not.toBe(prior);
 });

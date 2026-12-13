@@ -19,6 +19,7 @@ const NAMED: &[&str] = &[
     "Waited",
     "Read",
     "Tail",
+    "Recorded",
     "Limits",
     "Catalog",
     "Description",
@@ -92,12 +93,13 @@ fn render(what: &str, catalog: &Catalog) -> Result<String, String> {
                 }),
             ),
             "methods" => table(
-                &["Method", "Class", "Params", "Result", "Errors"],
+                &["Method", "Class", "Access", "Params", "Result", "Errors"],
                 catalog.methods.iter().map(|m| {
                     let params = field_names(resolve(&m.params, defs));
                     vec![
                         format!("`{}`", m.name),
                         m.class.to_string(),
+                        m.access.to_string(),
                         if params.is_empty() {
                             String::new()
                         } else {
@@ -138,6 +140,7 @@ pub fn method(description: &Description) -> String {
     let m = &description.method;
     let defs = &description.defs;
     let mut out = format!("# {}\n\n{} ({})\n\n", m.name, m.summary, m.class);
+    let _ = writeln!(out, "Minimum proxy access: `{}`\n", m.access);
     out.push_str("## Params\n\n");
     let params = resolve(&m.params, defs);
     out.push_str(&about(params));

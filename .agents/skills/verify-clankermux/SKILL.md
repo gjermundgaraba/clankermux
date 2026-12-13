@@ -13,7 +13,7 @@ Use the Rust toolchain in `rust-toolchain.toml`, Node from `.node-version`, pnpm
 
 ```bash
 mise install
-(cd web && pnpm install --frozen-lockfile && pnpm -C apps/client browsers)
+just browsers
 just check
 just release-build
 verify=.agents/skills/verify-clankermux/scripts/verify.mjs
@@ -49,6 +49,8 @@ If the checks fail, inspect `actions.jsonl` in the printed directory for the ser
 `all` runs these six journeys in order. For a complete pass also run `just check`. It includes the native attachment, transport and client suites in the map. A focused pass should cover every changed entry point. Record uncovered paths and the reason. For latency work add `just measure` on an idle machine and compare the same workload on both commits.
 
 Use the release CLI for independent observations of browser state. In the browser use roles, names and the focusable `#screen` canvas. Wait for the matching session, text, attachment count or removal before each dependent action. Send only synthetic input to the run's own sessions. When adding a new case, keep the command and the observed effect together and use a bounded wait.
+
+For stream or resume changes, run [verify-stream-retention](../verify-stream-retention/SKILL.md) to check byte and marker eviction. Pair it with [attach-resume](features/attachments.md) to see whether a reconnecting viewer gets the missing output or a fresh snapshot.
 
 ## Evidence
 

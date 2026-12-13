@@ -1399,6 +1399,7 @@ name = "testkit"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "futures-util",
  "ghostty-vt",
  "proto",
  "rcgen",

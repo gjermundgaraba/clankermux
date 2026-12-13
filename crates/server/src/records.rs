@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use ghostty_vt::{ProgramStatus, ProgramStatusKind, ProgramStatusState};
-use proto::{Attention, StatusRecord};
+use proto::{Attention, ProgramState, StatusRecord};
 
 #[derive(Default)]
 pub struct Records {
@@ -22,39 +22,16 @@ pub struct Loaded {
     pub dropped: Vec<String>,
 }
 
-const fn state_name(state: ProgramStatusState) -> &'static str {
-    match state {
-        ProgramStatusState::Idle => "idle",
-        ProgramStatusState::Working => "working",
-        ProgramStatusState::Done => "done",
-        ProgramStatusState::Blocked => "blocked",
-        ProgramStatusState::Error => "error",
-        ProgramStatusState::Clear => panic!("clear sets no record"),
-    }
-}
-
-pub const STATES: [&str; 5] = [
-    state_name(ProgramStatusState::Idle),
-    state_name(ProgramStatusState::Working),
-    state_name(ProgramStatusState::Done),
-    state_name(ProgramStatusState::Blocked),
-    state_name(ProgramStatusState::Error),
-];
-
 fn transient(record: &StatusRecord) -> bool {
-    matches!(record.state.as_str(), "working" | "blocked")
-}
-
-fn seeable(state: &str) -> bool {
-    matches!(state, "done" | "error")
+    matches!(record.state, ProgramState::Working | ProgramState::Blocked)
 }
 
 fn urgency(record: &StatusRecord) -> Option<u8> {
-    match record.state.as_str() {
-        "blocked" => Some(0),
-        "error" if record.seen != Some(true) => Some(1),
-        "done" if record.seen != Some(true) => Some(2),
-        "working" => Some(3),
+    match record.state {
+        ProgramState::Blocked => Some(0),
+        ProgramState::Error if record.seen != Some(true) => Some(1),
+        ProgramState::Done if record.seen != Some(true) => Some(2),
+        ProgramState::Working => Some(3),
         _ => None,
     }
 }
@@ -86,24 +63,30 @@ impl Records {
     }
 
     pub fn apply(&mut self, report: ProgramStatus, max: usize, now: &str) -> Change {
-        if report.state == ProgramStatusState::Clear {
-            let beneath = |id: &str| {
-                report.id.is_empty()
-                    || id == report.id
-                    || id.starts_with(&format!("{}/", report.id))
-            };
-            let cleared: Vec<String> = self
-                .by_id
-                .keys()
-                .filter(|id| beneath(id))
-                .cloned()
-                .collect();
-            for id in &cleared {
-                self.by_id.remove(id);
+        let state = match report.state {
+            ProgramStatusState::Idle => ProgramState::Idle,
+            ProgramStatusState::Working => ProgramState::Working,
+            ProgramStatusState::Done => ProgramState::Done,
+            ProgramStatusState::Blocked => ProgramState::Blocked,
+            ProgramStatusState::Error => ProgramState::Error,
+            ProgramStatusState::Clear => {
+                let beneath = |id: &str| {
+                    report.id.is_empty()
+                        || id == report.id
+                        || id.starts_with(&format!("{}/", report.id))
+                };
+                let cleared: Vec<String> = self
+                    .by_id
+                    .keys()
+                    .filter(|id| beneath(id))
+                    .cloned()
+                    .collect();
+                for id in &cleared {
+                    self.by_id.remove(id);
+                }
+                return Change::Cleared(cleared);
             }
-            return Change::Cleared(cleared);
-        }
-        let state = state_name(report.state);
+        };
         // The engine clears `kind` outside `blocked` and `progress` outside
         // `working` and `blocked` or 0..=100 (terminal.h).
         let kind = match report.kind {
@@ -114,14 +97,14 @@ impl Records {
         };
         let record = StatusRecord {
             id: report.id,
-            state: state.into(),
+            state,
             kind: kind.map(String::from),
             app: text(report.app),
             title: text(report.title),
             msg: text(report.message),
             progress: report.progress,
             updated_at: now.into(),
-            seen: seeable(state).then_some(false),
+            seen: state.can_ack().then_some(false),
         };
         let new = !self.by_id.contains_key(&record.id);
         self.insert(record.clone());
@@ -223,7 +206,7 @@ impl Records {
             })
             .min_by_key(|(_, key)| *key)?;
         Some(Attention {
-            state: record.state.clone(),
+            state: record.state,
             kind: record.kind.clone(),
             app: self.app(record),
             msg: record.msg.clone(),
@@ -248,10 +231,10 @@ mod tests {
         }
     }
 
-    fn record(id: &str, state: &str, updated_at: &str) -> StatusRecord {
+    fn record(id: &str, state: ProgramState, updated_at: &str) -> StatusRecord {
         StatusRecord {
             id: id.into(),
-            state: state.into(),
+            state,
             kind: None,
             app: None,
             title: None,
@@ -280,7 +263,7 @@ mod tests {
     fn reports_replace_clear_and_evict() {
         let mut r = Records::default();
         let c = set(r.apply(report(ProgramStatusState::Working, "", "cargo"), 2, "t1"));
-        assert_eq!(c.state, "working");
+        assert_eq!(c.state, ProgramState::Working);
         assert_eq!(c.app.as_deref(), Some("cargo"));
         assert!(c.progress.is_none());
         r.apply(report(ProgramStatusState::Done, "deploy", ""), 2, "t2");
@@ -340,9 +323,9 @@ mod tests {
             records: loaded,
             dropped,
         } = Records::load(vec![
-            record("c", "done", "t1"),
-            record("b", "error", "t2"),
-            record("a", "working", "t3"),
+            record("c", ProgramState::Done, "t1"),
+            record("b", ProgramState::Error, "t2"),
+            record("a", ProgramState::Working, "t3"),
         ]);
         let ids: Vec<_> = loaded.all().into_iter().map(|x| x.id).collect();
         assert_eq!(ids, vec!["c".to_string(), "b".to_string()], "in file order");
@@ -394,7 +377,7 @@ mod tests {
         let attention = |r: &Records| r.attention().map(|a| (a.state, a.record));
         assert_eq!(
             attention(&r),
-            Some(("error".into(), "x".into())),
+            Some((ProgramState::Error, "x".into())),
             "a parent before its newer child"
         );
         let mut blocked = report(ProgramStatusState::Blocked, "b/c", "");
@@ -404,24 +387,30 @@ mod tests {
         let a = r.attention().unwrap();
         assert_eq!(
             (
-                a.state.as_str(),
+                a.state,
                 a.kind.as_deref(),
                 a.msg.as_deref(),
                 a.app.as_deref(),
                 a.record.as_str()
             ),
-            ("blocked", Some("question"), Some("Go?"), Some("app"), "b/c"),
+            (
+                ProgramState::Blocked,
+                Some("question"),
+                Some("Go?"),
+                Some("app"),
+                "b/c"
+            ),
             "blocked first, its app from the root"
         );
         r.apply(report(ProgramStatusState::Clear, "b", ""), 10, "t");
         r.ack(Some(&["x".to_string(), "x/child".to_string()]));
         assert_eq!(
             attention(&r),
-            Some(("done".into(), "d2".into())),
+            Some((ProgramState::Done, "d2".into())),
             "the newest done"
         );
         r.ack(None);
-        assert_eq!(attention(&r), Some(("working".into(), "w".into())));
+        assert_eq!(attention(&r), Some((ProgramState::Working, "w".into())));
         r.apply(report(ProgramStatusState::Clear, "w", ""), 10, "t");
         assert_eq!(attention(&r), None);
     }

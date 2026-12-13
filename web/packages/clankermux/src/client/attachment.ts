@@ -1,6 +1,6 @@
 import { Decoder } from "../engine/index.ts";
 import type { Engine, Terminal } from "../engine/index.ts";
-import { FrameType, parseOutput } from "../proto/index.ts";
+import { FrameType, KEEPS_ATTACHMENT, parseOutput } from "../proto/index.ts";
 import type {
   Attached,
   Closed,
@@ -35,12 +35,6 @@ type State =
     }
   | { kind: "streaming"; term: Terminal }
   | { kind: "ended"; term: Terminal | undefined; serverClosed: boolean };
-
-const KEEPS_ATTACHMENT = new Set<ErrorMessage["code"]>([
-  "read_only",
-  "not_running",
-  "input_overflow",
-]);
 
 const MAX_HELD_BYTES = 4 * 1024 * 1024;
 const HELD_FRAME_OVERHEAD_BYTES = 64;
@@ -158,13 +152,8 @@ export class Attachment {
         const { decoder } = this.state;
         decoder.push(frame.payload);
         if (decoder.terminal()) {
-          while (decoder.stepAvailable()) {
-            if (!decoder.nextPage()) {
-              break;
-            }
-          }
-        } else if (decoder.readyAvailable()) {
-          decoder.ready();
+          decoder.drainPages();
+        } else if (decoder.ready()) {
           actions.push({ type: "screen" });
         }
         break;
@@ -186,11 +175,7 @@ export class Attachment {
         if (!decoder.terminal()) {
           throw ClientError.protocol("SNAPSHOT_END before READY");
         }
-        while (decoder.stepAvailable()) {
-          if (!decoder.nextPage()) {
-            break;
-          }
-        }
+        decoder.drainPages();
         if (!decoder.finished()) {
           throw ClientError.protocol("SNAPSHOT_END before FINISH");
         }
@@ -246,7 +231,7 @@ export class Attachment {
       }
       case FrameType.Error: {
         const error = json(frame) as ErrorMessage;
-        if (!KEEPS_ATTACHMENT.has(error.code)) {
+        if (!KEEPS_ATTACHMENT.includes(error.code)) {
           this.end(true);
         }
         actions.push({ type: "error", error });
