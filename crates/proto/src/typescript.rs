@@ -6,6 +6,16 @@ use crate::catalog::{Catalog, description, ref_name, required};
 
 pub fn module(catalog: &Catalog) -> String {
     let mut out = format!("export const VERSION = {};\n\n", catalog.protocol);
+    let _ = writeln!(
+        out,
+        "export const KEEPS_ATTACHMENT: readonly ErrorCode[] = {};\n",
+        serde_json::to_string(crate::KEEPS_ATTACHMENT).expect("error codes")
+    );
+    let _ = writeln!(
+        out,
+        "export const ACKABLE_ATTENTION_STATES: ReadonlySet<ProgramState> = new Set<ProgramState>({});\n",
+        serde_json::to_string(crate::ProgramState::ACKABLE).expect("program states")
+    );
     out.push_str("/** Each frame type's header byte. */\nexport const FrameType = {\n");
     for frame in &catalog.frames {
         out.push_str(&doc(&frame.summary, "  "));

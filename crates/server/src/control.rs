@@ -147,6 +147,7 @@ pub fn dispatch(
             }
         }
         Call::Read(p) => writer.reply(id, read::read(registry, p)?.as_ref()),
+        Call::Record(p) => writer.reply(id, read::record(registry, &p)?),
         Call::Tail(p) => writer.reply(id, read::tail(registry, &p)?),
     }
     Ok(())
@@ -235,10 +236,9 @@ fn send(
             timeout.map(Duration::from_millis),
         )
     });
-    let written = s
-        .running()?
-        .input
-        .push(bytes)
+    let (done, written) = oneshot::channel();
+    live.input
+        .push(bytes, Some(done))
         .ok_or((ErrorCode::InputOverflow, "input queue full".into()))?;
     s.touch();
     let claim = armed.as_ref().map(|_| register(pending, id));

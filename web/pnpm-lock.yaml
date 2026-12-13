@@ -215,10 +215,6 @@ importers:
         version: 1.66.0
 
   packages/clankermux:
-    dependencies:
-      xstate:
-        specifier: 6.0.0-beta.12
-        version: 6.0.0-beta.12
     devDependencies:
       '@types/ws':
         specifier: ^8.18.2
@@ -1903,10 +1899,6 @@ packages:
       utf-8-validate:
         optional: true
 
-  xstate@6.0.0-beta.12:
-    resolution: {integrity: sha512-ivs4Ke/Fs5bGKrSumv1xkWj9RY83sMehvDYKl6DsperkGuT0o5mqiu9PK4vaKBYThdEeqLWQbTW1zWVJnCwxNg==}
-    hasBin: true
-
   yaml@2.9.1:
     resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
     engines: {node: '>= 14.6'}
@@ -3204,8 +3196,6 @@ snapshots:
       string-width: 8.3.0
 
   ws@8.23.2: {}
-
-  xstate@6.0.0-beta.12: {}
 
   yaml@2.9.1: {}
 

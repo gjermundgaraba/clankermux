@@ -446,26 +446,6 @@ export class Engine {
       }
     });
   }
-
-  encodePaste(text: string, bracketed: boolean): Uint8Array {
-    const data = new TextEncoder().encode(text);
-    if (data.length === 0) {
-      return data;
-    }
-    return this.withBytes(data, (src) =>
-      this.growing("ghostty_paste_encode", data.length + 16, (buf, cap, len) =>
-        this.call(
-          "ghostty_paste_encode",
-          src,
-          data.length,
-          bracketed ? 1 : 0,
-          buf,
-          cap,
-          len
-        )
-      )
-    );
-  }
 }
 
 export class Terminal {

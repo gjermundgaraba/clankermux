@@ -19,6 +19,7 @@ regex = { workspace = true }
 rustix = { workspace = true, features = ["stdio"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
 tokio-tungstenite = { workspace = true }
@@ -28,7 +29,6 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
-tempfile = { workspace = true }
 testkit = { workspace = true }
 
 [lints]

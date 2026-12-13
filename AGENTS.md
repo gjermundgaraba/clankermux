@@ -4,7 +4,7 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 
 Code carries no comments except legal headers, foreign/platform gotchas we cannot change, public-API docs, issue/RFC links, and lint-required directives; express intent through names and types.
 
-Set up with `mise install` (zig and just from `mise.toml`), then `cd web && pnpm install && pnpm -C apps/client browsers` (Playwright's Chromium for the browser tests), then `just check`.
+Run `mise install` for the pinned tools, `just browsers` for the web dependencies and Playwright Chromium, then `just check`.
 
 ## Working on a change
 
@@ -14,6 +14,7 @@ Follow the [design principles](.agents/principles.md) and use the [project skill
 - Use `architecture` for design, `deslop` for unnecessary complexity, `no-comments` for the comment rule above, `blast-radius` for downstream risks and `correct` for recurring mistakes.
 - Follow the [reviewer guide](.agents/reviewers.md) when reviewing and `review-findings` when acting on findings. Use `technical-writing` and `unslop` for prose.
 - Use `landing-a-change` to prepare a PR and the [handoff guide](.agents/handoff.md) to report the result. Run `just check` before every commit. Use `verify-clankermux` for live proof and `maintain-verification-skill` when its map needs updating.
+- Use [verify-stream-retention](.agents/skills/verify-stream-retention/SKILL.md) for changes to output retention, marker eviction or resume cursors.
 
 ## Test rule
 

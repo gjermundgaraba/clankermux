@@ -1429,23 +1429,88 @@ async fn log_survives_session_removal_and_protected_environment_wins() {
         ],
     );
     let conn = connect_when_up(dir.path()).await;
+    let mut events = conn.events();
+    conn.call::<_, Subscribed>("subscribe", json!({}))
+        .await
+        .unwrap();
     let session = create(&conn, json!({
-        "argv":["/bin/sh","-c",r#"printf '%s:%s' "$XDG_STATE_HOME" "$CUSTOM"; head -c 70000 /dev/zero; exit 7"#],
+        "argv":["/bin/sh","-c",r#"printf '%s:%s' "$XDG_STATE_HOME" "$CUSTOM"; head -c 70000 /dev/zero; printf 'A\007B'; exit 7"#],
         "env":{"XDG_STATE_HOME":"override", "CUSTOM":"fresh"},
         "on_exit":"remove"
     })).await;
-    let path = logs.join(session.id);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while !path.with_extension("exit").exists() {
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Event::SessionRemoved { id } = events.recv().await.unwrap().event
+                && id == session.id
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let path = logs.join(&session.id);
     let log = std::fs::read(path.with_extension("log")).unwrap();
     let expected = format!("{}/state:fresh", dir.path().display());
     assert!(log.starts_with(expected.as_bytes()));
-    assert_eq!(log.len(), expected.len() + 70000);
-    let exit: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(path.with_extension("exit")).unwrap()).unwrap();
-    assert_eq!(exit["code"], 7);
+    assert_eq!(log.len(), expected.len() + 70003);
+    let params = json!({"session":session.id,"after":0,"max_bytes":3});
+    let recorded: Recorded = conn.call("record", &params).await.unwrap();
+    assert_eq!(recorded.exit, Exit::Code { code: 7 });
+    assert_eq!(recorded.offset, log.len() as u64);
+    assert_eq!(recorded.tail.text, "AB");
+    assert_eq!(recorded.tail.start_offset, recorded.offset - 3);
+    assert_eq!(recorded.tail.next_offset, recorded.offset);
+    assert!(recorded.tail.truncated && recorded.tail.complete);
+
+    std::fs::write(path.with_extension("log"), b"short").unwrap();
+    let err = conn
+        .call::<_, Recorded>("record", &params)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, client::Error::Server(e) if e.code == ErrorCode::Internal));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_log_is_never_published_as_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let _server = tokio::process::Command::new("/bin/sh")
+        .args(["-c", r#"trap '' XFSZ && ulimit -f 1 && exec "$@""#, "limit"])
+        .arg(env!("CARGO_BIN_EXE_clankermux"))
+        .arg("--socket")
+        .arg(dir.path().join("sock"))
+        .args(["serve", "--log-dir"])
+        .arg(dir.path())
+        .env("XDG_STATE_HOME", dir.path().join("state"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let conn = connect_when_up(dir.path()).await;
+    let mut events = conn.events();
+    conn.call::<_, Subscribed>("subscribe", json!({}))
+        .await
+        .unwrap();
+    let session = create(
+        &conn,
+        json!({
+            "argv":["/bin/sh","-c","printf '%08000dDONE' 0"],
+            "on_exit":"keep"
+        }),
+    )
+    .await;
+    let ended = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Event::SessionExited { session } = events.recv().await.unwrap().event {
+                break session;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(ended.offset, 8004);
+    let path = dir.path().join(session.id);
+    assert!(path.with_extension("log").metadata().unwrap().len() < ended.offset);
+    assert!(!path.with_extension("exit").exists());
 }

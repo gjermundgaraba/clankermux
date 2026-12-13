@@ -4,7 +4,6 @@ use proto::{CursorParams, ErrorCode, Match, StreamCursor, Until, WaitReason, Wai
 use regex::bytes::Regex;
 use tokio::time::Instant;
 
-use crate::records::STATES;
 use crate::registry::Fail;
 use crate::session::{Body, Session, Shared};
 use crate::vt::{Feed, Vt, prefix_len};
@@ -21,7 +20,7 @@ enum Needle {
 pub struct Facts {
     exited: bool,
     output: Option<Needle>,
-    status: Option<(Vec<String>, Option<String>)>,
+    status: Option<(Vec<proto::ProgramState>, Option<String>)>,
     prompt: bool,
     quiet: Option<Duration>,
 }
@@ -53,9 +52,6 @@ impl Facts {
             Some(s) => {
                 if s.states.is_empty() {
                     return Err(invalid("until.status.states is empty".into()));
-                }
-                if let Some(bad) = s.states.iter().find(|st| !STATES.contains(&st.as_str())) {
-                    return Err(invalid(format!("until.status: unknown state {bad:?}")));
                 }
                 Some((s.states, s.record))
             }

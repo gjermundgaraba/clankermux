@@ -1,12 +1,14 @@
 use std::io;
-use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
-use futures_util::{Sink, Stream};
-use proto::{HEADER_LEN, parse_frame, parse_header};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use futures_util::{
+    SinkExt, StreamExt,
+    stream::{SplitSink, SplitStream},
+};
+use proto::catalog::MethodAccess as Access;
+use proto::{HEADER_LEN, Header, parse_frame};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
@@ -15,7 +17,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::Registry;
-use crate::connection::{Access, serve_with_access};
+use crate::connection::{FrameReader, FrameWriter, invalid, serve_with_access};
 use crate::tls::Tls;
 
 fn proxy_access(request: &Request) -> Result<Access, Option<&'static str>> {
@@ -46,7 +48,7 @@ pub async fn serve_proxy(listener: TcpListener, registry: Arc<Registry>) -> io::
             if let Ok(Ok((ws, access))) =
                 tokio::time::timeout_at(accepted + timeout, handshake).await
             {
-                serve_with_access(ws, registry, accepted, access).await;
+                serve_socket(ws, registry, accepted, access).await;
             }
         }
     })
@@ -83,7 +85,7 @@ pub async fn serve_ws(
                 .await
             };
             match tokio::time::timeout_at(accepted + timeout, handshake).await {
-                Ok(Ok((ws, access))) => serve_with_access(ws, registry, accepted, access).await,
+                Ok(Ok((ws, access))) => serve_socket(ws, registry, accepted, access).await,
                 Ok(Err(error)) => tracing::debug!(%error, "WebSocket handshake failed"),
                 Err(_) => tracing::debug!("WebSocket handshake timed out"),
             }
@@ -96,7 +98,7 @@ async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
     max_frame: u64,
     authorize: impl FnOnce(&Request) -> Result<Access, Option<&'static str>> + Unpin,
-) -> io::Result<(WsStream<S>, Access)> {
+) -> io::Result<(WebSocketStream<S>, Access)> {
     let mut granted = None;
     let check = |request: &Request, response: Response| {
         let access = authorize(request).map_err(|body| {
@@ -115,7 +117,50 @@ async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(
         .await
         .map_err(other)?;
     let access = granted.expect("successful upgrade ran the authorization callback");
-    Ok((WsStream::new(ws, max_frame), access))
+    Ok((ws, access))
+}
+
+async fn serve_socket<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    socket: WebSocketStream<S>,
+    registry: Arc<Registry>,
+    accepted: tokio::time::Instant,
+    access: Access,
+) {
+    let (writer, reader) = socket.split();
+    serve_with_access(reader, writer, registry, accepted, access).await;
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> FrameReader for SplitStream<WebSocketStream<S>> {
+    type Payload = Bytes;
+
+    async fn read_frame(&mut self, max_frame: u64) -> io::Result<Option<(Header, Bytes)>> {
+        while let Some(message) = self.next().await {
+            match message.map_err(other)? {
+                Message::Binary(bytes) => {
+                    let (header, _) = parse_frame(&bytes, max_frame).map_err(invalid)?;
+                    return Ok(Some((header, bytes.slice(HEADER_LEN..))));
+                }
+                Message::Ping(_) | Message::Pong(_) => {}
+                Message::Close(_) => break,
+                _ => return Err(invalid("frames travel as binary messages")),
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> FrameWriter
+    for SplitSink<WebSocketStream<S>, Message>
+{
+    async fn send_frame(&mut self, frame: Vec<u8>) -> io::Result<()> {
+        self.send(Message::Binary(frame.into()))
+            .await
+            .map_err(other)
+    }
+
+    async fn finish(&mut self) -> io::Result<()> {
+        self.close().await.map_err(other)
+    }
 }
 
 /// Normalizes a browser origin to lowercase scheme and host, omitting a
@@ -159,119 +204,12 @@ fn message_ceiling(max_frame: u64) -> usize {
     usize::try_from(max_frame).map_or(usize::MAX, |n| n.saturating_add(HEADER_LEN))
 }
 
-pub struct WsStream<S> {
-    ws: WebSocketStream<S>,
-    max_frame: u64,
-    incoming: Bytes,
-    pos: usize,
-    outgoing: Vec<u8>,
-}
-
-impl<S> WsStream<S> {
-    pub fn new(ws: WebSocketStream<S>, max_frame: u64) -> Self {
-        Self {
-            ws,
-            max_frame,
-            incoming: Bytes::new(),
-            pos: 0,
-            outgoing: Vec::new(),
-        }
-    }
-}
-
-fn frame_len(bytes: &[u8], max_frame: u64) -> Option<usize> {
-    let head = bytes.get(..HEADER_LEN)?;
-    let header = parse_header(head.try_into().unwrap(), max_frame).ok()?;
-    Some(HEADER_LEN + header.length as usize)
-}
-
 fn other(error: tokio_tungstenite::tungstenite::Error) -> io::Error {
     use tokio_tungstenite::tungstenite::Error;
     match error {
         Error::Io(e) => e,
-        Error::Capacity(e) => io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
+        Error::Capacity(e) => invalid(e),
         e => io::Error::other(e),
-    }
-}
-
-fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, error)
-}
-
-impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for WsStream<S> {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        let this = self.get_mut();
-        loop {
-            if this.pos < this.incoming.len() {
-                let n = buf.remaining().min(this.incoming.len() - this.pos);
-                buf.put_slice(&this.incoming[this.pos..this.pos + n]);
-                this.pos += n;
-                return Poll::Ready(Ok(()));
-            }
-            match ready!(Pin::new(&mut this.ws).poll_next(cx)) {
-                Some(Ok(Message::Binary(bytes))) => {
-                    if let Err(error) = parse_frame(&bytes, this.max_frame) {
-                        return Poll::Ready(Err(invalid(error)));
-                    }
-                    this.incoming = bytes;
-                    this.pos = 0;
-                }
-                // tungstenite answers a ping with the next read.
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
-                Some(Ok(Message::Close(_))) | None => return Poll::Ready(Ok(())),
-                Some(Ok(_)) => {
-                    return Poll::Ready(Err(invalid("frames travel as binary messages")));
-                }
-                Some(Err(e)) => return Poll::Ready(Err(other(e))),
-            }
-        }
-    }
-}
-
-impl<S: AsyncRead + AsyncWrite + Unpin> WsStream<S> {
-    fn send_frames(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        while let Some(len) = frame_len(&self.outgoing, self.max_frame)
-            && len <= self.outgoing.len()
-        {
-            ready!(Pin::new(&mut self.ws).poll_ready(cx)).map_err(other)?;
-            let frame: Vec<u8> = self.outgoing.drain(..len).collect();
-            Pin::new(&mut self.ws)
-                .start_send(Message::Binary(frame.into()))
-                .map_err(other)?;
-        }
-        Poll::Ready(Ok(()))
-    }
-}
-
-impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for WsStream<S> {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        let this = self.get_mut();
-        ready!(this.send_frames(cx))?;
-        this.outgoing.extend_from_slice(buf);
-        if let Poll::Ready(Err(e)) = this.send_frames(cx) {
-            return Poll::Ready(Err(e));
-        }
-        Poll::Ready(Ok(buf.len()))
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let this = self.get_mut();
-        ready!(this.send_frames(cx))?;
-        Pin::new(&mut this.ws).poll_flush(cx).map_err(other)
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().ws)
-            .poll_close(cx)
-            .map_err(other)
     }
 }
 

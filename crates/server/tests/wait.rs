@@ -165,7 +165,11 @@ async fn each_until_fires() {
         json!({"session": s.id, "until": {"status": {"states": ["working"], "record": "a"}}}),
     )
     .await;
-    assert_eq!(w.record.unwrap().state, "working", "already holds: at once");
+    assert_eq!(
+        w.record.unwrap().state,
+        proto::ProgramState::Working,
+        "already holds: at once"
+    );
 
     let s = c
         .create(json!({"argv": ["/bin/sh", "-c",

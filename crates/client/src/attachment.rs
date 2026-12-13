@@ -1,4 +1,4 @@
-use ghostty_vt::snapshot::{Decoder, Step};
+use ghostty_vt::snapshot::Decoder;
 use ghostty_vt::{Handler, Terminal};
 use proto::{
     Attached, Closed, ErrorMessage, Exit, Exited, FrameType, Gap, Resized, Resume, Session,
@@ -10,10 +10,7 @@ use crate::connection::{Error, Frame};
 const MAX_HELD_BYTES: usize = 4 * 1024 * 1024;
 
 pub(crate) fn keeps_attachment(code: proto::ErrorCode) -> bool {
-    matches!(
-        code,
-        proto::ErrorCode::ReadOnly | proto::ErrorCode::NotRunning | proto::ErrorCode::InputOverflow
-    )
+    proto::KEEPS_ATTACHMENT.contains(&code)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -126,9 +123,7 @@ impl<H: Handler + Default> Attachment<H> {
                         actions.push(Action::Screen);
                     }
                 } else {
-                    while decoder.step_available()
-                        && decoder.next_page().map_err(engine)? == Step::Page
-                    {}
+                    decoder.drain_pages().map_err(engine)?;
                 }
             }
             FrameType::SnapshotReady => {
@@ -230,7 +225,7 @@ impl<H: Handler + Default> Attachment<H> {
         if decoder.terminal().is_none() {
             return Err(Error::Protocol("SNAPSHOT_END before READY".into()));
         }
-        while decoder.step_available() && decoder.next_page().map_err(engine)? == Step::Page {}
+        decoder.drain_pages().map_err(engine)?;
         if !decoder.finished() {
             return Err(Error::Protocol("SNAPSHOT_END before FINISH".into()));
         }

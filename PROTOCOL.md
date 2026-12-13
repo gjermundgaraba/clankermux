@@ -120,25 +120,26 @@ server produced them. The exception is a wait: a `wait`, or a `send` with
 processed and answered.
 
 <!-- generated: methods -->
-| Method      | Class    | Params                                                            | Result                 | Errors |
-| ----------- | -------- | ----------------------------------------------------------------- | ---------------------- | ------ |
-| `create`    | mutation | `label?, argv?, cwd?, env?, cols?, rows?, on_exit?, size_policy?` | Session                | `invalid_request`, `limit_exceeded`, `internal` |
-| `list`      | read     | `after?`                                                          | Page                   | `invalid_request` |
-| `inspect`   | read     | `session`                                                         | Session                | `invalid_request`, `no_such_session` |
-| `end`       | mutation | `session`                                                         | `{}`                   | `invalid_request`, `no_such_session`, `not_running`, `signal_failed` |
-| `signal`    | mutation | `session, signal`                                                 | `{}`                   | `invalid_request`, `no_such_session`, `not_running`, `signal_failed` |
-| `remove`    | mutation | `session`                                                         | `{}`                   | `invalid_request`, `no_such_session`, `running`, `internal` |
-| `label`     | mutation | `session, label`                                                  | Session                | `invalid_request`, `no_such_session`, `limit_exceeded` |
-| `resize`    | mutation | `session, cols?, rows?, policy?`                                  | `{}`                   | `invalid_request`, `no_such_session`, `not_running` |
-| `read`      | read     | `session, scrollback?, format?, scope?`                           | Read                   | `invalid_request`, `no_such_session`, `scope_unavailable`, `internal` |
-| `tail`      | read     | `session, after, max_bytes?`                                      | Tail                   | `invalid_request`, `no_such_session`, `internal` |
-| `send`      | mutation | `session, text?, keys?, data?, paste?, wait?`                     | Sent                   | `invalid_request`, `no_such_session`, `not_running`, `input_overflow`, `cancelled`, `internal` |
-| `wait`      | read     | `session, until, after?, timeout_ms?`                             | Waited                 | `invalid_request`, `no_such_session`, `not_running`, `cancelled` |
-| `cancel`    | mutation | `id`                                                              | `{cancelled}`          | `invalid_request` |
-| `detach`    | mutation | `session, channel, reason?`                                       | `{}`                   | `invalid_request`, `no_such_session`, `no_such_attachment`, `limit_exceeded` |
-| `subscribe` | stream   | `after?, incarnation?`                                            | Subscribed             | `invalid_request` |
-| `ack`       | mutation | `session, record_ids?`                                            | `{record_ids}`         | `invalid_request`, `no_such_session` |
-| `describe`  | read     | `method?`                                                         | Description \| Catalog | `invalid_request` |
+| Method      | Class    | Access   | Params                                                            | Result                 | Errors |
+| ----------- | -------- | -------- | ----------------------------------------------------------------- | ---------------------- | ------ |
+| `create`    | mutation | control  | `label?, argv?, cwd?, env?, cols?, rows?, on_exit?, size_policy?` | Session                | `invalid_request`, `limit_exceeded`, `internal`, `read_only` |
+| `list`      | read     | watch    | `after?`                                                          | Page                   | `invalid_request` |
+| `inspect`   | read     | watch    | `session`                                                         | Session                | `invalid_request`, `no_such_session` |
+| `end`       | mutation | control  | `session`                                                         | `{}`                   | `invalid_request`, `no_such_session`, `not_running`, `signal_failed`, `read_only` |
+| `signal`    | mutation | control  | `session, signal`                                                 | `{}`                   | `invalid_request`, `no_such_session`, `not_running`, `signal_failed`, `read_only` |
+| `remove`    | mutation | control  | `session`                                                         | `{}`                   | `invalid_request`, `no_such_session`, `running`, `internal`, `read_only` |
+| `label`     | mutation | control  | `session, label`                                                  | Session                | `invalid_request`, `no_such_session`, `limit_exceeded`, `read_only` |
+| `resize`    | mutation | control  | `session, cols?, rows?, policy?`                                  | `{}`                   | `invalid_request`, `no_such_session`, `not_running`, `read_only` |
+| `read`      | read     | watch    | `session, scrollback?, format?, scope?`                           | Read                   | `invalid_request`, `no_such_session`, `scope_unavailable`, `internal` |
+| `tail`      | read     | watch    | `session, after, max_bytes?`                                      | Tail                   | `invalid_request`, `no_such_session`, `internal` |
+| `record`    | read     | control  | `session, after, max_bytes?`                                      | Recorded               | `invalid_request`, `no_such_session`, `internal`, `read_only` |
+| `send`      | mutation | interact | `session, text?, keys?, data?, paste?, wait?`                     | Sent                   | `invalid_request`, `no_such_session`, `not_running`, `input_overflow`, `cancelled`, `internal`, `read_only` |
+| `wait`      | read     | control  | `session, until, after?, timeout_ms?`                             | Waited                 | `invalid_request`, `no_such_session`, `not_running`, `cancelled`, `read_only` |
+| `cancel`    | mutation | control  | `id`                                                              | `{cancelled}`          | `invalid_request`, `read_only` |
+| `detach`    | mutation | control  | `session, channel, reason?`                                       | `{}`                   | `invalid_request`, `no_such_session`, `no_such_attachment`, `limit_exceeded`, `read_only` |
+| `subscribe` | stream   | watch    | `after?, incarnation?`                                            | Subscribed             | `invalid_request` |
+| `ack`       | mutation | control  | `session, record_ids?`                                            | `{record_ids}`         | `invalid_request`, `no_such_session`, `read_only` |
+| `describe`  | read     | watch    | `method?`                                                         | Description \| Catalog | `invalid_request` |
 <!-- end generated -->
 
 - `create`: `argv` defaults to the user's login shell, `cwd` to the server
@@ -238,6 +239,15 @@ processed and answered.
     is a CR is removed, so CR LF (with a sequence such as `ESC [ K`
     between them or not) is one newline, and a progress line redrawn
     after CR is a line each time; TAB is kept.
+- `record` returns a completed session's exit and final stream offset,
+  even after removal, while the server retains its log. The `tail` field
+  covers the newest `max_bytes` stream bytes after `after` (1 to 65536,
+  default 65536). It sets `truncated` when this limit moves `start_offset`
+  past `after`. It filters the bytes as a `tail` starting at `start_offset`,
+  keeping any partial first line. Without a completion marker the server
+  returns `no_such_session`. If a marker exists but lacks a final offset,
+  the log is missing or its length differs from the offset, the server
+  returns `internal` and no output.
 - `send` takes exactly one of `text` (UTF-8, written as typed), `keys`
   (key names, see Keys) and `data` (base64 bytes). With `paste: true`,
   `text` or `data` is encoded as the engine encodes a paste: control
@@ -323,7 +333,8 @@ processed and answered.
   Subscribed with the first page and changes nothing, one with `after`
   is `invalid_request`.
 - `describe` answers the catalog of the protocol this server speaks:
-  each method with its class, the JSON Schemas (2020-12) of its `params`
+  each method with its class, minimum proxy `access` (see [Trusted proxy](#trusted-proxy)),
+  the JSON Schemas (2020-12) of its `params`
   and `result`, the codes its `ERROR` can carry and examples, then the
   events, the frames and the error codes. A schema refers to the shared
   definitions as `#/$defs/NAME`, `$defs` being a field of the reply, so a
@@ -332,9 +343,9 @@ processed and answered.
   fields, as the server refuses undefined fields; result and event
   schemas leave it unset, as a client ignores fields it does not know.
   An optional field is absent, never `null`. A schema holds the bounds
-  of a single field (`minimum`, `minLength`, `minItems`); a rule across
-  fields, such as `send`'s one payload, is in the type's description
-  and the text here. With `method`, the reply is a Description:
+  of a single field (`minimum`, `minLength`, `minItems`) and constraints
+  across fields, such as `send`'s one payload and `wait`'s requirement for
+  at least one condition. With `method`, the reply is a Description:
   that method and the definitions it refers to; a name that is not a
   method is `invalid_request`. A class is `read` (answers from the
   server's state and changes nothing), `mutation` or `stream` (starts
@@ -394,6 +405,16 @@ Read
 | `truncated` | bool?                               | Present and true when lines were left out: cut to fit `max_frame`, or, for `last_command`, bytes the stream no longer holds. |
 <!-- end generated -->
 
+Recorded
+
+<!-- generated: type Recorded -->
+| Field    | Type               | Meaning |
+| -------- | ------------------ | ------- |
+| `exit`   | {code} \| {signal} | |
+| `offset` | int                | The final stream offset. |
+| `tail`   | Tail               | The newest output after the requested offset, filtered as for `tail`. |
+<!-- end generated -->
+
 Tail
 
 <!-- generated: type Tail -->
@@ -434,15 +455,16 @@ Description
 MethodInfo
 
 <!-- generated: type MethodInfo -->
-| Field      | Type                             | Meaning |
-| ---------- | -------------------------------- | ------- |
-| `name`     | string                           | |
-| `class`    | `read` \| `mutation` \| `stream` | |
-| `summary`  | string                           | |
-| `params`   | any                              | JSON Schema of `params`; objects refuse undefined fields. |
-| `result`   | any                              | JSON Schema of `REPLY.result`; objects may gain fields. |
-| `errors`   | ErrorCode[]                      | The codes its `ERROR` can carry. |
-| `examples` | {params, result}[]               | |
+| Field      | Type                               | Meaning |
+| ---------- | ---------------------------------- | ------- |
+| `name`     | string                             | |
+| `class`    | `read` \| `mutation` \| `stream`   | |
+| `access`   | `watch` \| `interact` \| `control` | |
+| `summary`  | string                             | |
+| `params`   | any                                | JSON Schema of `params`; objects refuse undefined fields. |
+| `result`   | any                                | JSON Schema of `REPLY.result`; objects may gain fields. |
+| `errors`   | ErrorCode[]                        | The codes its `ERROR` can carry. |
+| `examples` | {params, result}[]                 | |
 <!-- end generated -->
 
 ### Session
@@ -550,17 +572,17 @@ moment, as the protocol describes. At most `limits.records` records are
 kept per session; beyond that the least recently updated is evicted.
 
 <!-- generated: type StatusRecord -->
-| Field        | Type    | Meaning |
-| ------------ | ------- | ------- |
-| `id`         | string  | The record id; `""` for the root. |
-| `state`      | string  | `idle`, `working`, `done`, `blocked` or `error`. |
-| `kind`       | string? | |
-| `app`        | string? | In `inspect`, resolved from the nearest ancestor when the record has none. |
-| `title`      | string? | |
-| `msg`        | string? | |
-| `progress`   | int?    | 0 to 100. |
-| `updated_at` | string  | RFC 3339. |
-| `seen`       | bool?   | On `done` and `error` records only: false until `ack`. |
+| Field        | Type                                                  | Meaning |
+| ------------ | ----------------------------------------------------- | ------- |
+| `id`         | string                                                | The record id; `""` for the root. |
+| `state`      | `idle` \| `working` \| `done` \| `blocked` \| `error` | |
+| `kind`       | string?                                               | |
+| `app`        | string?                                               | In `inspect`, resolved from the nearest ancestor when the record has none. |
+| `title`      | string?                                               | |
+| `msg`        | string?                                               | |
+| `progress`   | int?                                                  | 0 to 100. |
+| `updated_at` | string                                                | RFC 3339. |
+| `seen`       | bool?                                                 | On `done` and `error` records only: false until `ack`. |
 <!-- end generated -->
 
 `seen` is on `done` and `error` records only: false when reported, true
@@ -1018,16 +1040,16 @@ an attachment channel it ends the attachment, except `read_only`,
 | -------------------- | ------- |
 | `protocol_error`     | A connection error under Framing; the connection closes. |
 | `version_mismatch`   | `HELLO.version` is not 2; the connection closes. |
-| `invalid_request`    | Malformed payload, a field the protocol does not define, unknown method, a resume marker above the session's latest, a `subscribe` `after` above the latest event, `read` with `scrollback` and a scope other than `screen`, or `tail` from past the stream's end or with `max_bytes` 0. |
+| `invalid_request`    | Malformed payload, a field the protocol does not define, unknown method, a resume marker above the session's latest, a `subscribe` `after` above the latest event, `read` with `scrollback` and a scope other than `screen`, or `tail` or `record` from past the stream's end or with an invalid `max_bytes`. |
 | `limit_exceeded`     | `label`, `text` or `attachments` exceeded, or a snapshot failed. |
-| `no_such_session`    | No session has the id. |
+| `no_such_session`    | No session (or completed log for `record`) has the id. |
 | `no_such_attachment` | `detach` named no open attachment of the session. |
 | `not_running`        | `status` is not `running`, or the stream has ended; for a wait, nothing matched before the stream ended. |
 | `running`            | `remove` on a running session. |
 | `signal_failed`      | `end` or `signal` found no process to signal. |
 | `engine_mismatch`    | Engine ids differ. |
 | `channel_in_use`     | `OPEN` on a channel already in use. |
-| `read_only`          | `INPUT` or `VIEWPORT` on a read-only attachment. |
+| `read_only`          | The connection lacks permission for this method, or `INPUT` or `VIEWPORT` targeted a read-only attachment. |
 | `input_overflow`     | The input would exceed `limits.input_queue`. |
 | `too_slow`           | Second gap during a bootstrap. |
 | `cancelled`          | A `cancel` ended the request. |

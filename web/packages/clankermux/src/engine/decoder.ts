@@ -17,28 +17,21 @@ const TAG_FINISH = 6;
  * skips Kitty records (tags 8 to 10) whole, as it does any unknown record. */
 const LAST_KNOWN_TAG = 7;
 
-function recordAt(
-  buf: Uint8Array,
-  len: number,
-  pos: number
-): [number, number] | undefined {
-  if (pos + RECORD_HEADER_LEN > len) {
+function recordAt(view: DataView, pos: number): [number, number] | undefined {
+  if (pos + RECORD_HEADER_LEN > view.byteLength) {
     return undefined;
   }
-  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   const tag = view.getUint16(pos, true);
   const payload = view.getUint32(pos + TAG_LEN, true);
   const end = pos + RECORD_HEADER_LEN + payload;
-  return end <= len ? [tag, end] : undefined;
+  return end <= view.byteLength ? [tag, end] : undefined;
 }
 
-export function readyEnd(
-  buf: Uint8Array,
-  len = buf.length
-): number | undefined {
+export function readyEnd(buf: Uint8Array): number | undefined {
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   let pos = ENVELOPE_LEN;
   for (;;) {
-    const record = recordAt(buf, len, pos);
+    const record = recordAt(view, pos);
     if (!record) {
       return undefined;
     }
@@ -53,14 +46,11 @@ export function readyEnd(
  * it has not returned: just past the next PAGE or FINISH. After a PAGE the
  * decoder also reads the next known record header, which must be buffered
  * too and starts the next step. */
-export function stepEnd(
-  buf: Uint8Array,
-  start: number,
-  len = buf.length
-): number | undefined {
+export function stepEnd(buf: Uint8Array, start: number): number | undefined {
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   let pos = start;
   for (;;) {
-    const record = recordAt(buf, len, pos);
+    const record = recordAt(view, pos);
     if (!record) {
       return undefined;
     }
@@ -69,28 +59,23 @@ export function stepEnd(
       return end;
     }
     if (tag === TAG_PAGE) {
-      return afterPage(buf, len, end);
+      return afterPage(view, end);
     }
     pos = end;
   }
 }
 
-function afterPage(
-  buf: Uint8Array,
-  len: number,
-  start: number
-): number | undefined {
+function afterPage(view: DataView, start: number): number | undefined {
   let pos = start;
-  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   for (;;) {
-    if (pos + RECORD_HEADER_LEN > len) {
+    if (pos + RECORD_HEADER_LEN > view.byteLength) {
       return undefined;
     }
     const tag = view.getUint16(pos, true);
     if (tag >= 1 && tag <= LAST_KNOWN_TAG) {
       return pos;
     }
-    const record = recordAt(buf, len, pos);
+    const record = recordAt(view, pos);
     if (!record) {
       return undefined;
     }
@@ -148,27 +133,16 @@ export class Decoder {
   }
 
   private get source(): Uint8Array {
-    return this.engine.memory.subarray(
-      this.buffer,
-      this.buffer + this.capacity
-    );
+    return this.engine.memory.subarray(this.buffer, this.buffer + this.filled);
   }
 
-  readyAvailable(): boolean {
-    return readyEnd(this.source, this.filled) !== undefined;
-  }
-
-  stepAvailable(): boolean {
-    return (
-      !this.complete &&
-      stepEnd(this.source, this.consumed, this.filled) !== undefined
-    );
-  }
-
-  ready(): Terminal {
-    const end = readyEnd(this.source, this.filled);
+  ready(): Terminal | undefined {
+    if (this.term) {
+      return this.term;
+    }
+    const end = readyEnd(this.source);
     if (end === undefined) {
-      throw new Error("READY not buffered");
+      return undefined;
     }
     this.term = new Terminal(
       this.engine,
@@ -184,33 +158,36 @@ export class Decoder {
     return this.term;
   }
 
-  nextPage(): boolean {
-    const end = stepEnd(this.source, this.consumed, this.filled);
-    if (end === undefined) {
-      throw new Error("next page not buffered");
+  drainPages(): void {
+    const { term } = this;
+    if (!term) {
+      throw new Error("cannot decode history before READY");
     }
-    const before =
-      this.declaredScrollback === undefined
-        ? 0
-        : this.term!.primaryResidentBytes;
-    const page = this.engine.present(
-      "ghostty_snapshot_decoder_next",
-      this.decoder
-    );
-    this.consumed = end;
-    if (page) {
+    while (!this.complete) {
+      const end = stepEnd(this.source, this.consumed);
+      if (end === undefined) {
+        return;
+      }
+      const before =
+        this.declaredScrollback === undefined ? 0 : term.primaryResidentBytes;
+      const page = this.engine.present(
+        "ghostty_snapshot_decoder_next",
+        this.decoder
+      );
+      this.consumed = end;
+      if (!page) {
+        this.complete = true;
+        this.restoreScrollbackBudget();
+        return;
+      }
       this.historyPages += 1;
       if (this.declaredScrollback !== undefined) {
-        const after = this.term!.primaryResidentBytes;
+        const after = term.primaryResidentBytes;
         if (after > before) {
           this.restoredBytes += after - before;
         }
       }
-    } else {
-      this.complete = true;
-      this.restoreScrollbackBudget();
     }
-    return page;
   }
 
   terminal(): Terminal | undefined {

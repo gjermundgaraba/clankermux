@@ -21,12 +21,13 @@ use tokio_util::task::TaskTracker;
 use crate::cache::Recent;
 use crate::commands::Commands;
 use crate::connection::Writer;
+use crate::log;
 use crate::park;
 use crate::pty;
 use crate::records::{self, Records};
 use crate::session::{
-    Body, Effects, InputQueue, InputUnit, Live, Parked, SNAPSHOT_RETRY, Session, Shared, Unparked,
-    blocking, check_size, default_color, now, snapshot_with_retry,
+    Body, Effects, InputQueue, InputUnit, Live, Parked, PtyEnd, SNAPSHOT_RETRY, Session, Shared,
+    Unparked, blocking, check_size, default_color, now, snapshot_with_retry,
 };
 use crate::stream::Stream;
 
@@ -123,22 +124,6 @@ impl State {
 }
 
 impl Registry {
-    fn output_log(&self, id: &str) -> Result<Option<File>, Fail> {
-        self.config
-            .log_dir
-            .as_ref()
-            .map(|dir| {
-                use std::os::unix::fs::OpenOptionsExt;
-                File::options()
-                    .create_new(true)
-                    .write(true)
-                    .mode(0o600)
-                    .open(dir.join(format!("{id}.log")))
-            })
-            .transpose()
-            .map_err(internal)
-    }
-
     pub fn new(config: Config) -> io::Result<Arc<Self>> {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         std::fs::DirBuilder::new()
@@ -527,7 +512,7 @@ impl Registry {
             cell_height: None,
         })?;
         let id = uuid::Uuid::new_v4().to_string();
-        let log = self.output_log(&id)?;
+        let log = log::create(self.config.log_dir.as_deref(), &id).map_err(internal)?;
         let mut env = BTreeMap::from([("TERM".to_string(), "xterm-ghostty".to_string())]);
         env.extend(
             params
@@ -555,7 +540,6 @@ impl Registry {
             })?;
         let pid = child.id().expect("a just spawned child has a pid");
         // SAFETY: the master is an owned, non-blocking fd registered once.
-        // A failure drops the child, which tokio reaps when it exits.
         let master = Arc::new(unsafe { AsyncFd::register(pty.master) }.map_err(internal)?);
         let (input, input_rx) = InputQueue::new(proto::cap(limits.input_queue));
         let created = Instant::now();
@@ -567,7 +551,7 @@ impl Registry {
             master: master.clone(),
             slave_path: pty.slave_path,
             input,
-            pty_eof: false,
+            pty_end: None,
             pending: None,
             timer_running: false,
             prompts: VecDeque::new(),
@@ -608,25 +592,16 @@ impl Registry {
         Ok(snapshot)
     }
 
-    fn ended(self: &Arc<Self>, session: &Shared, ended: Option<proto::Session>) {
-        let Some(snapshot) = ended else { return };
+    fn ended(self: &Arc<Self>, session: &Shared, ended: Option<(proto::Session, PtyEnd)>) {
+        let Some((snapshot, end)) = ended else { return };
         let events = session.lock().unwrap().take_events();
         self.emit_all(events);
         let remove = snapshot.on_exit == OnExit::Remove;
         let id = snapshot.id.clone();
-        if let Some(dir) = &self.config.log_dir {
-            use std::os::unix::fs::OpenOptionsExt;
-            let result = File::options()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(dir.join(format!("{id}.exit")))
-                .and_then(|file| {
-                    serde_json::to_writer(file, &snapshot.exit).map_err(io::Error::other)
-                });
-            if let Err(error) = result {
-                tracing::error!(session = id, %error, "terminal exit status was not recorded");
-            }
+        if let (PtyEnd::Logged, Some(dir), Some(exit)) = (end, &self.config.log_dir, &snapshot.exit)
+            && let Err(error) = blocking(|| log::finish(dir, &id, exit, snapshot.offset))
+        {
+            tracing::error!(session = id, %error, "terminal exit status was not recorded");
         }
         self.emit(Event::SessionExited { session: snapshot });
         if self.is_stopping() {
@@ -803,13 +778,21 @@ async fn read_pty(
     let mut since_yield = 0;
     loop {
         let Ok(mut guard) = master.readable().await else {
+            log = None;
             break;
         };
         match guard
             .try_io(|fd| rustix::io::read(fd.get_ref(), &mut buf).map_err(std::io::Error::from))
         {
             // EOF, or EIO: how Linux reports the slave side closing.
-            Ok(Ok(0) | Err(_)) => break,
+            Ok(Ok(0)) => break,
+            Ok(Err(err)) if err.raw_os_error() == Some(libc::EIO) => break,
+            Ok(Err(err)) if err.kind() == io::ErrorKind::Interrupted => {}
+            Ok(Err(err)) => {
+                tracing::error!(error = %err, "terminal read failed");
+                log = None;
+                break;
+            }
             Ok(Ok(n)) => {
                 if let Some(file) = &mut log
                     && let Err(err) = file.write_all(&buf[..n]).await
@@ -835,15 +818,20 @@ async fn read_pty(
             Err(_would_block) => {}
         }
     }
-    if let Some(mut file) = log
-        && let Err(err) = file.flush().await
-    {
-        tracing::error!(error = %err, "terminal log flush failed");
-    }
+    let end = match log {
+        None => PtyEnd::Unlogged,
+        Some(mut file) => match file.flush().await {
+            Ok(()) => PtyEnd::Logged,
+            Err(err) => {
+                tracing::error!(error = %err, "terminal log flush failed");
+                PtyEnd::Unlogged
+            }
+        },
+    };
     let ended = {
         let mut s = session.lock().unwrap();
         if let Some(live) = s.live_mut() {
-            live.pty_eof = true;
+            live.pty_end = Some(end);
         }
         s.maybe_end()
     };
@@ -887,7 +875,9 @@ async fn write_input(master: Arc<AsyncFd<OwnedFd>>, mut rx: mpsc::UnboundedRecei
             }
         }
         drop(permit);
-        let _ = done.send(());
+        if let Some(done) = done {
+            let _ = done.send(());
+        }
     }
 }
 

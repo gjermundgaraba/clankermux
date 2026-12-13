@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use proto::catalog::{MethodAccess as Access, method_access};
 use proto::{
     ErrorCode, ErrorMessage, FrameDecoder, FrameType, Header, Hello, Open, Viewport, Welcome,
     encode_json_frame,
@@ -21,27 +22,15 @@ pub const HIGH_WATER: usize = 256 * 1024;
 
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 
-enum Outgoing {
-    Frame(Vec<u8>),
-    Last(Vec<u8>),
+struct Outgoing {
+    frame: Vec<u8>,
+    last: bool,
 }
 
 enum Writable {
     Ok { id: u64, session: Shared },
     Missing,
     ReadOnly,
-}
-
-impl Outgoing {
-    fn bytes(&self) -> &[u8] {
-        match self {
-            Outgoing::Frame(bytes) | Outgoing::Last(bytes) => bytes,
-        }
-    }
-
-    fn is_last(&self) -> bool {
-        matches!(self, Outgoing::Last(_))
-    }
 }
 
 #[derive(Clone)]
@@ -64,14 +53,14 @@ impl Writer {
             self.closing.store(true, Ordering::Release);
             self.overflow.notify_one();
         }
-        self.tx.send(Outgoing::Frame(frame)).is_ok()
+        self.tx.send(Outgoing { frame, last: false }).is_ok()
     }
 
     pub fn send_last(&self, frame: Vec<u8>) {
         if self.closing.swap(true, Ordering::AcqRel) {
             return;
         }
-        let _ = self.tx.send(Outgoing::Last(frame));
+        let _ = self.tx.send(Outgoing { frame, last: true });
     }
 
     pub fn is_closed(&self) -> bool {
@@ -120,34 +109,85 @@ impl Writer {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Access {
-    Watch,
-    Interact,
-    Control,
-}
-
 pub async fn serve_connection<S: AsyncRead + AsyncWrite + Send + 'static>(
     stream: S,
     registry: Arc<Registry>,
     accepted: tokio::time::Instant,
 ) {
-    serve_with_access(stream, registry, accepted, Access::Control).await;
+    let (stream, writer) = tokio::io::split(stream);
+    let reader = StreamReader {
+        stream,
+        decoder: FrameDecoder::default(),
+        buf: vec![0; 64 * 1024],
+    };
+    serve_with_access(reader, writer, registry, accepted, Access::Control).await;
 }
 
-pub(crate) async fn serve_with_access<S: AsyncRead + AsyncWrite + Send + 'static>(
+pub(crate) trait FrameReader: Send {
+    type Payload: AsRef<[u8]> + Send;
+    fn read_frame(
+        &mut self,
+        max_frame: u64,
+    ) -> impl Future<Output = io::Result<Option<(Header, Self::Payload)>>> + Send;
+}
+
+struct StreamReader<S> {
     stream: S,
+    decoder: FrameDecoder,
+    buf: Vec<u8>,
+}
+
+impl<S: AsyncRead + Unpin + Send> FrameReader for StreamReader<S> {
+    type Payload = Vec<u8>;
+
+    async fn read_frame(&mut self, max_frame: u64) -> io::Result<Option<(Header, Vec<u8>)>> {
+        loop {
+            if let Some(frame) = self.decoder.next_frame(max_frame).map_err(invalid)? {
+                return Ok(Some(frame));
+            }
+            let n = self.stream.read(&mut self.buf).await?;
+            if n == 0 {
+                return Ok(None);
+            }
+            self.decoder.push(&self.buf[..n]);
+        }
+    }
+}
+
+pub(crate) fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+pub(crate) trait FrameWriter: Send + 'static {
+    fn send_frame(&mut self, frame: Vec<u8>) -> impl Future<Output = io::Result<()>> + Send;
+    fn finish(&mut self) -> impl Future<Output = io::Result<()>> + Send;
+}
+
+impl<S: AsyncWrite + Send + 'static> FrameWriter for tokio::io::WriteHalf<S> {
+    async fn send_frame(&mut self, frame: Vec<u8>) -> io::Result<()> {
+        self.write_all(&frame).await?;
+        self.flush().await
+    }
+
+    async fn finish(&mut self) -> io::Result<()> {
+        self.shutdown().await
+    }
+}
+
+pub(crate) async fn serve_with_access(
+    mut reader: impl FrameReader,
+    socket: impl FrameWriter,
     registry: Arc<Registry>,
     accepted: tokio::time::Instant,
     access: Access,
 ) {
-    let (mut reader, socket) = tokio::io::split(stream);
+    let limits = registry.config.limits;
     let (tx, rx) = mpsc::unbounded_channel::<Outgoing>();
     let writer = Writer {
         tx,
         queued: Arc::new(AtomicUsize::new(0)),
         drained: Arc::new(Notify::new()),
-        ceiling: HIGH_WATER + 4 * proto::cap(registry.config.limits.max_frame),
+        ceiling: HIGH_WATER + 4 * proto::cap(limits.max_frame),
         overflow: Arc::new(Notify::new()),
         closing: Arc::new(AtomicBool::new(false)),
     };
@@ -165,29 +205,19 @@ pub(crate) async fn serve_with_access<S: AsyncRead + AsyncWrite + Send + 'static
         access,
         registry,
         writer,
-        decoder: FrameDecoder::default(),
         hello: None,
         subscribed: false,
         pending: control::Pending::default(),
         channels: HashMap::new(),
     };
-    let mut buf = vec![0u8; 64 * 1024];
-    let hello_deadline =
-        accepted + Duration::from_millis(state.registry.config.limits.hello_timeout);
+    let hello_timeout =
+        tokio::time::sleep_until(accepted + Duration::from_millis(limits.hello_timeout));
+    tokio::pin!(hello_timeout);
     let mut flush = true;
     loop {
-        let read = async {
-            if state.hello.is_some() {
-                reader.read(&mut buf).await
-            } else {
-                match tokio::time::timeout_at(hello_deadline, reader.read(&mut buf)).await {
-                    Ok(n) => n,
-                    Err(_) => Ok(0),
-                }
-            }
-        };
-        let n = tokio::select! {
-            n = read => n,
+        let frame = tokio::select! {
+            frame = reader.read_frame(limits.max_frame) => frame,
+            () = &mut hello_timeout, if state.hello.is_none() => break,
             () = overflow.notified() => {
                 tracing::warn!("client stopped reading; closing");
                 flush = false;
@@ -195,15 +225,15 @@ pub(crate) async fn serve_with_access<S: AsyncRead + AsyncWrite + Send + 'static
             }
             () = shutdown.cancelled() => break,
         };
-        match n {
+        let (header, payload) = match frame {
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
                 state.fatal(ErrorCode::ProtocolError, e.to_string());
                 break;
             }
-            Ok(0) | Err(_) => break,
-            Ok(n) => state.decoder.push(&buf[..n]),
-        }
-        if state.drain().await.is_break() {
+            Ok(None) | Err(_) => break,
+            Ok(Some(frame)) => frame,
+        };
+        if state.receive(header, payload.as_ref()).await.is_break() {
             break;
         }
     }
@@ -221,42 +251,33 @@ pub(crate) async fn serve_with_access<S: AsyncRead + AsyncWrite + Send + 'static
     write_task.abort();
 }
 
-async fn write_queued<W: AsyncWrite + Unpin>(
-    mut socket: W,
+async fn write_queued(
+    mut socket: impl FrameWriter,
     mut rx: mpsc::UnboundedReceiver<Outgoing>,
     queued: Arc<AtomicUsize>,
     drained: Arc<Notify>,
     mut close: oneshot::Receiver<()>,
 ) {
     loop {
-        let outgoing = tokio::select! {
+        let Outgoing { frame, last } = tokio::select! {
             next = rx.recv() => match next {
                 Some(next) => next,
                 None => break,
             },
-            _ = &mut close => {
+            _ = &mut close, if !rx.is_closed() => {
                 rx.close();
-                while let Ok(outgoing) = rx.try_recv() {
-                    if socket.write_all(outgoing.bytes()).await.is_err() || outgoing.is_last() {
-                        break;
-                    }
-                }
-                let _ = socket.flush().await;
-                break;
+                continue;
             }
         };
-        let bytes = outgoing.bytes();
-        if socket.write_all(bytes).await.is_err()
-            || socket.flush().await.is_err()
-            || outgoing.is_last()
-        {
+        let len = frame.len();
+        if socket.send_frame(frame).await.is_err() || last {
             break;
         }
-        if queued.fetch_sub(bytes.len(), Ordering::AcqRel) - bytes.len() <= HIGH_WATER {
+        if queued.fetch_sub(len, Ordering::AcqRel) - len <= HIGH_WATER {
             drained.notify_waiters();
         }
     }
-    let _ = socket.shutdown().await;
+    let _ = socket.finish().await;
 }
 
 pub fn error_frame(channel: u32, code: ErrorCode, message: String) -> Vec<u8> {
@@ -275,7 +296,6 @@ struct Connection {
     access: Access,
     registry: Arc<Registry>,
     writer: Writer,
-    decoder: FrameDecoder,
     hello: Option<Hello>,
     subscribed: bool,
     pending: control::Pending,
@@ -291,60 +311,50 @@ impl Connection {
         self.writer.send_last(error_frame(0, code, message.into()));
     }
 
-    async fn drain(&mut self) -> ControlFlow<()> {
+    async fn receive(&mut self, header: Header, payload: &[u8]) -> ControlFlow<()> {
         let limits = self.registry.config.limits;
-        loop {
-            let (header, payload) = match self.decoder.next_frame(limits.max_frame) {
-                Ok(Some(frame)) => frame,
-                Ok(None) => return ControlFlow::Continue(()),
-                Err(err) => {
-                    self.fatal(ErrorCode::ProtocolError, err.to_string());
-                    return ControlFlow::Break(());
-                }
-            };
-            let Header {
-                frame_type,
-                channel,
-                ..
-            } = header;
-            if frame_type.is_server()
-                || !frame_type.allowed_on(channel)
-                || (frame_type.is_json() && payload.len() > proto::cap(limits.control_body))
-            {
-                self.fatal(
-                    ErrorCode::ProtocolError,
-                    format!(
-                        "{frame_type:?} on channel {channel} with {} bytes",
-                        payload.len()
-                    ),
-                );
-                return ControlFlow::Break(());
-            }
-            if frame_type == FrameType::Hello {
-                if self.hello.is_some() {
-                    self.fatal(ErrorCode::ProtocolError, "second HELLO");
-                    return ControlFlow::Break(());
-                }
-                self.hello(&payload)?;
-                continue;
-            }
-            if self.hello.is_none() {
-                self.fatal(ErrorCode::ProtocolError, "frame before HELLO");
-                return ControlFlow::Break(());
-            }
-            match frame_type {
-                FrameType::Request => self.request(&payload)?,
-                FrameType::Open => self.open(channel, &payload).await,
-                FrameType::Input => self.input(channel, &payload),
-                FrameType::Viewport => self.viewport(channel, &payload),
-                FrameType::Close => {
-                    if let Some(handle) = self.handle(channel) {
-                        handle.close();
-                    }
-                }
-                _ => {}
-            }
+        let Header {
+            frame_type,
+            channel,
+            ..
+        } = header;
+        if frame_type.is_server()
+            || !frame_type.allowed_on(channel)
+            || (frame_type.is_json() && payload.len() > proto::cap(limits.control_body))
+        {
+            self.fatal(
+                ErrorCode::ProtocolError,
+                format!(
+                    "{frame_type:?} on channel {channel} with {} bytes",
+                    payload.len()
+                ),
+            );
+            return ControlFlow::Break(());
         }
+        if frame_type == FrameType::Hello {
+            if self.hello.is_some() {
+                self.fatal(ErrorCode::ProtocolError, "second HELLO");
+                return ControlFlow::Break(());
+            }
+            return self.hello(payload);
+        }
+        if self.hello.is_none() {
+            self.fatal(ErrorCode::ProtocolError, "frame before HELLO");
+            return ControlFlow::Break(());
+        }
+        match frame_type {
+            FrameType::Request => self.request(payload)?,
+            FrameType::Open => self.open(channel, payload).await,
+            FrameType::Input => self.input(channel, payload),
+            FrameType::Viewport => self.viewport(channel, payload),
+            FrameType::Close => {
+                if let Some(handle) = self.handle(channel) {
+                    handle.close();
+                }
+            }
+            _ => {}
+        }
+        ControlFlow::Continue(())
     }
 
     fn hello(&mut self, payload: &[u8]) -> ControlFlow<()> {
@@ -432,9 +442,9 @@ impl Connection {
         if self.access == Access::Control {
             return true;
         }
-        match request.method.as_str() {
-            "list" | "subscribe" | "inspect" | "read" | "tail" | "describe" => true,
-            "send" if self.access == Access::Interact => {
+        match method_access(&request.method) {
+            Some(Access::Watch) => true,
+            Some(Access::Interact) if self.access == Access::Interact => {
                 let Some(id) = request.params["session"].as_str() else {
                     return false;
                 };
@@ -566,8 +576,10 @@ impl Connection {
         };
         let pushed = {
             let mut s = session.lock().unwrap();
-            let pushed = s.running().map(|live| live.input.push(payload.to_vec()));
-            if let Ok(Some(_)) = pushed {
+            let pushed = s
+                .running()
+                .map(|live| live.input.push(payload.to_vec(), None));
+            if let Ok(Some(())) = pushed {
                 s.touch();
                 if let Some(a) = s.attached.iter_mut().find(|a| a.id == id) {
                     a.last_input = Some(session::now());
@@ -578,7 +590,7 @@ impl Connection {
         match pushed {
             Err((code, message)) => self.error(channel, code, message),
             Ok(None) => self.error(channel, ErrorCode::InputOverflow, "input queue full"),
-            Ok(Some(_)) => {}
+            Ok(Some(())) => {}
         }
     }
 

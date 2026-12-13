@@ -167,11 +167,9 @@ fn decode_in_chunks(bytes: &[u8], chunk: usize) -> (Terminal, usize) {
             decoder.ready().unwrap();
             ready = true;
         }
-        while decoder.step_available() {
-            if decoder.next_page().unwrap() == snapshot::Step::Page {
-                pages += 1;
-                decoder.terminal().unwrap().vt_write(b"\x1b]2;between\x07");
-            }
+        while decoder.next_page().unwrap() == snapshot::Step::Page {
+            pages += 1;
+            decoder.terminal().unwrap().vt_write(b"\x1b]2;between\x07");
         }
     }
     assert!(
@@ -236,8 +234,9 @@ fn decoder_reports_finish_and_releases_an_unfinished_terminal() {
     let mut decoder = snapshot::Decoder::new().unwrap();
     decoder.push(&bytes[..ready]);
     assert!(decoder.terminal().is_none());
+    assert_eq!(decoder.next_page(), Err(Error::InvalidValue));
     decoder.ready().unwrap();
-    assert!(!decoder.step_available());
+    assert_eq!(decoder.next_page().unwrap(), snapshot::Step::NeedMore);
     assert!(!decoder.finished());
     let mut partial = decoder.into_terminal().unwrap();
     assert_eq!((partial.cols(), partial.rows()), (20, 4));
@@ -246,9 +245,9 @@ fn decoder_reports_finish_and_releases_an_unfinished_terminal() {
     let mut decoder = snapshot::Decoder::new().unwrap();
     decoder.push(&bytes);
     decoder.ready().unwrap();
-    while decoder.step_available() && decoder.next_page().unwrap() == snapshot::Step::Page {}
+    decoder.drain_pages().unwrap();
     assert!(decoder.finished());
-    assert!(!decoder.step_available());
+    assert_eq!(decoder.next_page().unwrap(), snapshot::Step::Finished);
     assert!(decoder.into_terminal().is_ok());
 }
 

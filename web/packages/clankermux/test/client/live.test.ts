@@ -8,10 +8,11 @@ import { Attachment } from "../../src/client/attachment.ts";
 import type { Action } from "../../src/client/attachment.ts";
 import { Connection, hello } from "../../src/client/connection.ts";
 import type { SocketClose, Transport } from "../../src/client/connection.ts";
+import { UnixSocketTransport } from "../../src/control/index.ts";
 import { ENGINE, Engine } from "../../src/engine/index.ts";
 import { FrameType } from "../../src/proto/index.ts";
 import type { Event, Frame, Read, Session } from "../../src/proto/index.ts";
-import { StreamTransport, serve } from "./server.ts";
+import { serve } from "./server.ts";
 import type { Served } from "./server.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -64,7 +65,7 @@ afterAll(() => served?.stop());
 
 async function connect(): Promise<Connection> {
   return await Connection.connect(
-    await StreamTransport.connect(served.socket),
+    await UnixSocketTransport.connect(served.socket),
     hello("test", ENGINE)
   );
 }

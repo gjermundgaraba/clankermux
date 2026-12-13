@@ -72,29 +72,28 @@ test("the decoder steps through a snapshot as its bytes arrive", () => {
   decoder.setMaxContinuationBytes(1 << 20);
   const ready = readyEnd(bytes)!;
   decoder.push(bytes.subarray(0, ready - 1));
-  expect(decoder.readyAvailable()).toBe(false);
+  expect(decoder.ready()).toBeUndefined();
+  expect(() => {
+    decoder.drainPages();
+  }).toThrow("before READY");
   decoder.push(bytes.subarray(ready - 1, ready));
-  expect(decoder.readyAvailable()).toBe(true);
-  const term = decoder.ready();
+  const term = decoder.ready()!;
   expect([term.cols, term.rows]).toEqual([20, 5]);
   const before = term.scrollbackRows;
-  expect(decoder.stepAvailable()).toBe(false);
+  decoder.drainPages();
+  expect(term.scrollbackRows).toBe(before);
   const page = stepEnd(bytes, ready)!;
   decoder.push(bytes.subarray(ready, page));
-  expect(decoder.stepAvailable()).toBe(false);
+  decoder.drainPages();
+  expect(term.scrollbackRows).toBe(before);
   const nextHeader = page + 10;
   decoder.push(bytes.subarray(page, nextHeader));
-  expect(decoder.stepAvailable()).toBe(true);
-  expect(decoder.nextPage()).toBe(true);
+  decoder.drainPages();
   expect(term.scrollbackRows).toBeGreaterThan(before);
   decoder.push(bytes.subarray(nextHeader));
-  while (decoder.stepAvailable()) {
-    if (!decoder.nextPage()) {
-      break;
-    }
-  }
+  decoder.drainPages();
   expect(decoder.finished()).toBe(true);
-  expect(decoder.stepAvailable()).toBe(false);
+  decoder.drainPages();
   const released = decoder.release()!;
   expect(released.formatPlain()).toBe(
     readFileSync(`${here}fixtures/history.txt`, "utf-8")
@@ -302,9 +301,7 @@ test("under the kitty protocol's disambiguation, text that shift made goes as te
   term.free();
 });
 
-test("paste is encoded for the PTY and modes are queried", () => {
-  expect(text(engine.encodePaste("a\nb", false))).toBe("a\rb");
-  expect(text(engine.encodePaste("a\nb", true))).toBe("\x1B[200~a\nb\x1B[201~");
+test("terminal modes and dimensions follow writes and resizes", () => {
   const term = engine.terminalNew(10, 2);
   expect(term.mode(2004)).toBe(false);
   term.write(utf8("\x1B[?2004h"));
@@ -452,14 +449,10 @@ test("scrollback budget lifts for cross-target page growth and stays bounded aft
 
   const streaming = new Decoder(engine, bytes.length);
   streaming.push(bytes);
-  const term = streaming.ready();
+  const term = streaming.ready()!;
   expect(term.scrollbackMaxBytes).toBeUndefined();
   term.write(utf8("live output\r\n".repeat(4000)));
-  while (streaming.stepAvailable()) {
-    if (!streaming.nextPage()) {
-      break;
-    }
-  }
+  streaming.drainPages();
   const restored = streaming.release()!;
   expect(restored.scrollbackMaxBytes).toBe(oneShotBudget);
   expect(restored.primaryResidentBytes).toBeLessThanOrEqual(oneShotBudget);

@@ -355,21 +355,21 @@ async fn status_event(c: &mut Client) -> (Result<StatusRecord, Vec<String>>, Sta
     .await
 }
 
-async fn attention_changed(c: &mut Client) -> Option<(String, String)> {
+async fn attention_changed(c: &mut Client) -> Option<(proto::ProgramState, String)> {
     event_where(c, |e| match e {
         Event::SessionChanged { session } => Some(
             session
                 .attention
                 .as_ref()
-                .map(|a| (a.state.clone(), a.record.clone())),
+                .map(|a| (a.state, a.record.clone())),
         ),
         _ => None,
     })
     .await
 }
 
-fn attention(state: &str, record: &str) -> (String, String) {
-    (state.into(), record.into())
+fn attention(state: proto::ProgramState, record: &str) -> (proto::ProgramState, String) {
+    (state, record.into())
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -387,12 +387,12 @@ async fn ack_marks_done_and_error_seen_and_attention_follows() {
     let (record, reason) = status_event(&mut c).await;
     let record = record.unwrap();
     assert_eq!(
-        (record.state.as_str(), record.seen, reason),
-        ("working", None, StatusReason::Report)
+        (record.state, record.seen, reason),
+        (proto::ProgramState::Working, None, StatusReason::Report)
     );
     assert_eq!(
         attention_changed(&mut c).await,
-        Some(attention("working", ""))
+        Some(attention(proto::ProgramState::Working, ""))
     );
 
     c.ok("send", report(&id, "state=done:id=a")).await;
@@ -400,7 +400,7 @@ async fn ack_marks_done_and_error_seen_and_attention_follows() {
     assert_eq!(record.unwrap().seen, Some(false));
     assert_eq!(
         attention_changed(&mut c).await,
-        Some(attention("done", "a"))
+        Some(attention(proto::ProgramState::Done, "a"))
     );
 
     c.ok(
@@ -411,7 +411,7 @@ async fn ack_marks_done_and_error_seen_and_attention_follows() {
     assert!(status_event(&mut c).await.0.is_ok());
     assert_eq!(
         attention_changed(&mut c).await,
-        Some(attention("blocked", "b"))
+        Some(attention(proto::ProgramState::Blocked, "b"))
     );
     let listed = c.list().await.sessions.remove(0).attention.unwrap();
     assert_eq!(
@@ -432,7 +432,7 @@ async fn ack_marks_done_and_error_seen_and_attention_follows() {
     );
     assert_eq!(
         attention_changed(&mut c).await,
-        Some(attention("done", "a"))
+        Some(attention(proto::ProgramState::Done, "a"))
     );
 
     let acked: Acked = from(
@@ -457,7 +457,7 @@ async fn ack_marks_done_and_error_seen_and_attention_follows() {
     assert_eq!(record.unwrap().seen, Some(false));
     assert_eq!(
         attention_changed(&mut c).await,
-        Some(attention("error", "a"))
+        Some(attention(proto::ProgramState::Error, "a"))
     );
     c.ok("send", report(&id, "state=clear:id=a")).await;
     let (removed, reason) = status_event(&mut c).await;
@@ -494,7 +494,7 @@ async fn records_beyond_the_limit_evict_the_least_recently_updated() {
     c.ok("send", report(&id, "state=working:id=v")).await;
     assert_eq!(
         attention_changed(&mut c).await,
-        Some(attention("working", "v"))
+        Some(attention(proto::ProgramState::Working, "v"))
     );
     c.ok("signal", json!({"session": id, "signal": "KILL"}))
         .await;

@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 import { beforeAll, expect, test } from "vitest";
 
 import { Decoder, ENGINE, Engine } from "../../src/engine/index.ts";
-import type { Terminal } from "../../src/engine/index.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const fixtures = `${here}fixtures/`;
@@ -45,16 +44,10 @@ test.each(names)(
     for (const piece of [1, 7]) {
       const decoder = new Decoder(engine, bytes.length);
       decoder.setMaxContinuationBytes(1 << 20);
-      let term: Terminal | undefined;
       for (let pos = 0; pos < bytes.length; pos += piece) {
         decoder.push(bytes.subarray(pos, pos + piece));
-        if (!term && decoder.readyAvailable()) {
-          term = decoder.ready();
-        }
-        if (term) {
-          while (decoder.stepAvailable()) {
-            decoder.nextPage();
-          }
+        if (decoder.ready()) {
+          decoder.drainPages();
         }
       }
       expect(decoder.finished(), `${piece}-byte pieces`).toBe(true);

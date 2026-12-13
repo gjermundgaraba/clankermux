@@ -1,0 +1,44 @@
+---
+name: verify-stream-retention
+description: Check the Rust stream against a complete output history when changing byte retention, resize markers, ring limits or resume cursors. Use for bounded verification and property-based testing of Clankermux replay.
+---
+
+# Verify stream retention
+
+A viewer can replay a gap only if every missing byte and marker is still available. If the server accepts a cursor after losing a resize, a returning Cosmos Bot viewer can render output at the wrong width.
+
+## Run
+
+Install [the pinned Rust toolchain](../../../rust-toolchain.toml) and run `mise install` for Zig. From the repository root, run both checks together.
+
+```bash
+ZIG=$(mise which zig) cargo test --locked -p server --lib stream::retention
+```
+
+Require both tests below to pass. They also run in `just check`. Rust can enumerate these small histories against the actual [Stream](../../../crates/server/src/stream.rs) without another runtime. The [reference model](../../../crates/server/src/stream/retention.rs) keeps every byte and marker and derives the expected suffix once the history ends.
+
+- `all_short_histories` exhausts 16,380 cases. It runs all histories of zero through five events with byte limits 0–3 and marker limits 0–2. Histories run shortest first. Each event is a resize adding one column or an append of `[1]`, `[2,3]` or `[4,5,6,7]`.
+- `arbitrary_histories` uses proptest to sample up to 64 events, arbitrary chunks of 0–64 bytes, byte limits 0–128 and marker limits 0–16. Set `PROPTEST_CASES=4096` for a longer run. These samples extend coverage beyond the exhaustive bound.
+
+## Check the contract
+
+Read [Stream, offsets and markers](../../../PROTOCOL.md#stream-offsets-and-markers). Each event is one exclusive call to `Stream::append` or `Stream::add_marker`.
+
+- `offset` counts all bytes. `retained_start` identifies the oldest byte that fits. `read` through `read_slices` must deliver each retained suffix exactly, including the empty suffix at the end. The test also queries one position beyond each boundary when possible.
+- `latest_seq` counts every marker. `markers_after` must return the retained sequence numbers and offsets in order for every marker cursor from zero to the latest. Markers at the first retained offset count, even when several resizes share that offset. `markers_retained_after` must reject any gap missing a marker.
+
+This checks sequential retention at the stated bounds. It omits exit ordering, marker payloads, counter overflow, concurrent clients, snapshot choice and delivery over the wire. Run [attach-resume](../verify-clankermux/features/attachments.md) for the viewer's outcome.
+
+## Investigate and maintain
+
+On failure, save the limits, trace, failing cursor and expected and actual values. For proptest keep the minimized input. Replay the events against the protocol by hand. Report a reproducible discrepancy in the implementation before changing the model. If the contract intentionally changed, update the protocol, reference model and bounds together.
+
+In a scratch copy, try discarding markers at `offset <= start` in `append`. A resize followed by one byte with both limits set to one should retain the resize. Also try keeping the prefix of an oversized append. With one byte of space, appending `[2,3]` should keep `[3]`. Confirm each variant fails independently, restore the original source and rerun both tests.
+
+The last production code reviewed was `685b79b2788e49c0ea6cd77c705fcce6708bc5dd`. Compare the current code with that sync commit.
+
+```bash
+git diff 685b79b2788e49c0ea6cd77c705fcce6708bc5dd -- crates/server/src/stream.rs crates/server/src/stream/retention.rs PROTOCOL.md
+```
+
+Advance the sync commit only after matching the code to the contract, exercising a broken variant for each changed invariant and rerunning the checks. See the [Cursor verification workflow](https://github.com/cursor/plugins/tree/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/create-formal-verification-skill) for choosing another target.

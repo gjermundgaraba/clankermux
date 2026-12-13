@@ -156,6 +156,12 @@ async function start(
   };
 }
 
+function channelInputs(server: FakeSocket) {
+  return server.sent
+    .filter((f) => f.header.type === FrameType.Input)
+    .map((f) => [f.header.channel, new TextDecoder().decode(f.payload)]);
+}
+
 function key(code: string, extra: Partial<KeyInput> = {}): KeyInput {
   return {
     code,
@@ -546,8 +552,14 @@ test("ack on focus: only when the page opted in, the terminal has the focus and 
   worker.mount(1, "s", { ackOnFocus: true });
   worker.mount(2, "t");
   const server = await socket(0);
-  const done = { ...session("s"), attention: { state: "done", record: "" } };
-  const t = { ...session("t"), attention: { state: "done", record: "" } };
+  const done: Session = {
+    ...session("s"),
+    attention: { state: "done", record: "" },
+  };
+  const t: Session = {
+    ...session("t"),
+    attention: { state: "done", record: "" },
+  };
   await server.serve([done, t], { latest: 1 });
   bootstrap(server, await server.opened("s"), done);
   bootstrap(server, await server.opened("t"), t);
@@ -623,13 +635,13 @@ test("ack on focus: only when the page opted in, the terminal has the focus and 
   expect(acks()).toHaveLength(2);
 });
 
-test("a read-only terminal opens read-only and sends no input", async () => {
+test("a read-only terminal repaints locally without reporting its viewport or sending input", async () => {
   const worker = await start();
   worker.mount(1, "s", { readOnly: true });
   const server = await socket(0);
   await server.serve([session("s")]);
   const channel = await server.opened("s");
-  expect(server.bodies(FrameType.Open).at(-1)!.body).toMatchObject({
+  expect(server.bodies(FrameType.Open).at(-1)!.body).toEqual({
     session: "s",
     read_only: true,
   });
@@ -637,11 +649,20 @@ test("a read-only terminal opens read-only and sends no input", async () => {
   await vi.waitFor(() => {
     expect(worker.scrollbar()).toBeDefined();
   });
+  const before = worker.posted.length;
+  for (const cols of [96, 102, 120]) {
+    worker.to(1, {
+      type: "viewport",
+      size: { cols, rows: 24 },
+      profile: { bg: "#102030" },
+      active: true,
+    });
+  }
+  expect(worker.posted.slice(before).map((m) => m.type)).toContain("frame");
+  expect(server.bodies(FrameType.Viewport)).toEqual([]);
   worker.to(1, { type: "key", input: key("KeyA", { key: "a" }) });
   worker.to(1, { type: "paste", text: "pasted" });
-  await new Promise((resolve) => {
-    setTimeout(resolve, 20);
-  });
+  await Promise.resolve();
   expect(server.sent.filter((f) => f.header.type === FrameType.Input)).toEqual(
     []
   );
@@ -877,7 +898,7 @@ test("a detach while the connection is down opens nothing when it comes back", a
   expect(next.bodies(FrameType.Open)).toEqual([]);
 });
 
-test("a paste while the connection reconnects goes to its session on the new connection", async () => {
+test("input during subscribe or reopen is rejected and never replayed", async () => {
   const worker = await start();
   worker.mount(1, "s");
   const server = await socket(0);
@@ -893,12 +914,93 @@ test("a paste while the connection reconnects goes to its session on the new con
   server.close();
   const next = await socket(1);
   await next.welcome();
-  await next.request("subscribe");
-  worker.to(1, { type: "paste", text: "pasted" });
-  expect((await next.request("send")).params).toEqual({
-    session: "s",
-    data: btoa("pasted"),
+  const subscribe = await next.request("subscribe");
+  const rejected = () => {
+    const before = worker.screens().length;
+    worker.to(1, { type: "paste", text: "stale" });
+    worker.to(1, { type: "text", text: "k" });
+    expect(worker.screens().slice(before)).toEqual([
+      "Input not sent: no writable session attached",
+      "Input not sent: no writable session attached",
+    ]);
+  };
+  rejected();
+  next.push(FrameType.Reply, 0, {
+    id: subscribe.id,
+    result: { oldest: 1, latest: 0, gap: false },
   });
+  const channel = await next.opened("s");
+  rejected();
+  next.push(FrameType.Attached, channel, {
+    offset: 0,
+    marker: 0,
+    cols: 10,
+    rows: 3,
+    session: session("s"),
+  });
+  await vi.waitFor(() => {
+    expect(worker.screens().at(-1)).toBe("resumed");
+  });
+  worker.to(1, { type: "paste", text: "fresh" });
+  worker.to(1, { type: "text", text: "a" });
+  const paste = await next.request("send");
+  expect(paste.params).toEqual({
+    session: "s",
+    data: btoa("fresh"),
+    paste: true,
+  });
+  expect(channelInputs(next)).toEqual([]);
+  next.push(FrameType.Reply, 0, { id: paste.id, result: { at: 0 } });
+  await vi.waitFor(() => {
+    expect(channelInputs(next)).toEqual([[channel, "a"]]);
+  });
+});
+
+test("switching sessions during a paste discards the remaining chunks and queued keys", async () => {
+  const worker = await start();
+  worker.mount(1, "s");
+  const server = await socket(0);
+  await server.serve([session("s"), session("t")]);
+  bootstrap(server, await server.opened("s"), session("s"), "\x1B[?2004h");
+  await vi.waitFor(() => {
+    expect(worker.screens().at(-1)).toBe("attached");
+  });
+  const text = `a${"🌍".repeat(30_000)}`;
+  worker.to(1, { type: "paste", text });
+  worker.to(1, { type: "text", text: "stale" });
+  const first = await server.request("send");
+  expect(server.bodies(FrameType.Request)).toHaveLength(2);
+  server.push(FrameType.Reply, 0, { id: first.id, result: { at: 0 } });
+  const second = await server.request("send", first.id);
+  const sent = [first, second]
+    .map(({ params }) => {
+      expect(params.paste).toBe(true);
+      return new TextDecoder("utf-8", { fatal: true }).decode(
+        Buffer.from(String(params.data), "base64")
+      );
+    })
+    .join("");
+  expect(sent.length).toBeLessThan(text.length);
+  expect(sent).toBe(text.slice(0, sent.length));
+  worker.to(1, { type: "attach", session: "t" });
+  server.push(FrameType.Reply, 0, { id: second.id, result: { at: 0 } });
+  const channel = await server.opened("t");
+  bootstrap(server, channel, session("t"));
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: session("t"),
+    });
+  });
+  worker.to(1, { type: "text", text: "b" });
+  await vi.waitFor(() => {
+    expect(channelInputs(server)).toEqual([[channel, "b"]]);
+  });
+  expect(server.bodies(FrameType.Request).map((r) => r.body.method)).toEqual([
+    "subscribe",
+    "send",
+    "send",
+  ]);
 });
 
 test("a key while the connection is down clears the selection and goes back to the live screen, and sends nothing", async () => {

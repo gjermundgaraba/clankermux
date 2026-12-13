@@ -12,7 +12,7 @@ async fn the_rust_client_speaks_over_a_websocket() {
         .await
         .unwrap();
     let conn = Connection::handshake(
-        server::ws::WsStream::new(ws, Limits::default().max_frame),
+        testkit::WsStream::new(ws, Limits::default().max_frame),
         hello("test", Some(ghostty_vt::ENGINE)),
     )
     .await

@@ -3,6 +3,7 @@ mod cache;
 mod commands;
 mod connection;
 mod control;
+mod log;
 pub mod park;
 pub mod pty;
 mod read;

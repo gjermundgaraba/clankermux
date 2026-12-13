@@ -9,7 +9,7 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | [mise](https://mise.jdx.dev) | installs zig, just and minisign from `mise.toml` (`mise install`) |
 | Rust | `rust-toolchain.toml`, which rustup installs on first use |
 | pnpm | `packageManager` in `web/package.json`, Node from `.node-version` |
-| Playwright Chromium | for the browser tests: `cd web && pnpm install && pnpm -C apps/client browsers` |
+| Playwright Chromium | run `just browsers` for the browser tests and smoke check |
 
 ## Commands
 
@@ -24,7 +24,7 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | `just dev-serve` | release server: state and socket in `target/dev/`, `wss://127.0.0.1:7438/` with a self-signed certificate, origins `http://app.clankerspace-dev.localhost:10094` and `http://127.0.0.1:8787` |
 | `cd web/apps/client && pnpm build && pnpm serve` | demo page on `http://127.0.0.1:8787/?ws=wss://127.0.0.1:7438/`; after `just check`, which installs `web/` and builds the wasm |
 | `target/release/clankermux --socket target/dev/sock create` | a session on the dev server |
-| `node web/apps/client/scripts/headless.mjs <page url> <socket> <session id> <screenshot.png>` | a development smoke check: drives the demo page in headless Chrome over the DevTools protocol, types a line, saves a screenshot, and checks through `read` that the line reached the session's screen; plain ASCII only, so it says nothing about modifiers or layouts |
+| `node web/apps/client/scripts/headless.mjs <page url> <socket> <session id> <screenshot.png>` | Playwright opens the demo page on the given session in headless Chromium, types an ASCII `echo` command, checks the echoed input and output with `read` over the Unix socket, and saves a screenshot. This smoke check does not cover modifiers or keyboard layouts. |
 
 `just dev-serve` makes its self-signed certificate once, in `target/dev/`, because a loopback `--ws` without certificate files asks Tailscale for one. The demo page's server (`pnpm serve`) listens on loopback unless `--host` names another address. Without `?ws=`, the page connects to port 7438 on its own host, which works only when the page is served on the node's tailnet name (`--host <node>.<tailnet>.ts.net`, the name on the server's certificate), not on loopback; the server must then list the page's origin (`--origin http://<host>:<port>`).
 
@@ -57,6 +57,10 @@ The browser test measures keydown to drawing the echoed glyph on the canvas over
 | 130 | A wait was cancelled with Ctrl-C |
 | child's | A wait that ended with the session's exit (`wait --exit`, `send --exit`, `create --wait`): its code, or 128 plus the signal's number; 1 for a `restored` session, which has none |
 
+## Completed output
+
+With `serve --log-dir DIR`, a control client can recover a command after session removal. Use `clankermux api call record '{"session":"<uuid>","after":0,"max_bytes":36864}'` to read the exit status and the last 36 KiB of PTY output as filtered text. The server publishes `<id>.exit` only after flushing the log and checks its final byte count before returning the record. Earlier exit files lack that count and remain available on disk only.
+
 ## Parks
 
 `serve` parks each session so that a server that dies without a signal restores it (PROTOCOL.md, "Persisted state"). A test can shorten the park times, then kill a server soon after typing and find the line parked: `clankermux serve --park-timing 300,0.2,0.2,1`.
@@ -67,7 +71,7 @@ Bump `version` in `crates/clankermux/Cargo.toml` and/or `web/packages/clankermux
 
 ### Versions
 
-- **Unreleased** uses libghostty-vt 1.1.0 in the server and browser. Deploy the matching `ghostty-vt@1.1.0` WebAssembly build with the server. Park format 3 stores the terminal once, as a snapshot. The server skips saves with a different format or engine and leaves their files on disk. The wire protocol stays at version 2. TLS now uses the AWS-LC provider in rustls.
+- **Unreleased** uses libghostty-vt 1.1.0 in the server and browser. Deploy the matching `ghostty-vt@1.1.0` WebAssembly build with the server. Park format 3 stores the terminal once, as a snapshot. The server skips saves with a different format or engine and leaves their files on disk. The wire protocol stays at version 2. Upgrade the daemon before using `api list` or `api describe` from the new CLI. Both commands require the new `access` field on each method. TLS now uses the AWS-LC provider in rustls.
 - **0.10.0** adds an optional trusted loopback WebSocket proxy listener and per-connection permissions. See [Carriers](PROTOCOL.md#carriers) before enabling it. Use `serve --preserve-env` to keep inherited environment values over session overrides. `--log-dir DIR` records raw PTY output in `<id>.log` and exit status in `<id>.exit` (JSON). Logs may include secrets. Choose a private directory and manage file retention separately. `--remove-grace-ms` sets how long sessions with `on_exit: remove` remain after exit. The engine remains ghostty-vt@1.0.2.
 - **0.9.0**: libghostty-vt vt-1.0.2 (was vt-1.0.1), with upstream's terminal fixes, in the server and the web package's engine. The engine id is now `ghostty-vt@1.0.2` (was `ghostty-vt@1.0.1`), so a 0.8 page cannot open a terminal on a 0.9 server, nor a 0.9 page on a 0.8 server (`engine_mismatch`): deploy them together. Sessions parked by 0.8 still load, but attaching to one answers `engine_mismatch`, and so does a `vt` or `html` `read` of its screen and history; their text still comes from `screen.txt`. The protocol is still version 2, and the park format is unchanged.
 - **0.8.1**: the web package depends on `xstate` 6.0.0-beta.6 (was 6.0.0-alpha.71), and the release binaries are built with Rust 1.100.1 and zig 0.17.1 (were 1.98 and 0.17.0). The protocol, the engine id and the park format are unchanged.
