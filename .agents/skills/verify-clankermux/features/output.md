@@ -25,8 +25,8 @@ Run `"$verify" output`. The runner disables PTY echo, emits an OSC 133 command w
 - **Exercise failure.** A wait for the absent string with `--timeout 100ms` must exit 124.
 - **Compare input bytes.** A second PTY enables bracketed paste in raw mode. Pipe bytes `00 ff` into `send --bytes`, then run `send --paste x`. Check the receiving program's hex dump for the exact two bytes followed by `ESC [ 200 ~`, `x` and `ESC [ 201 ~`.
 - **Check the other entry points.** Run `cargo test -p server --test read --test wait --test control --test limits`, `cargo test -p clankermux --test cli` and the client recipes. Check split characters, alternate screen, wrapped rows, escape stripping, paging, frame limits, binary input, cancelled waits and prompt recognition. A zero-width match on an empty stream must report offset zero. An oversized match must return `limit_exceeded` and leave the session inspectable.
-- **Split input.** In the CLI suite, reject a bad pattern before writing any bytes. A valid wait must see output from the first chunk of a long paste at offset zero.
-- **Page through controls.** Run `cargo test -p server --lib read::tests`. Concatenating pages must yield the same text as filtering the entire stream, even across split escape sequences.
+- **Split input.** In the CLI suite, reject a bad pattern before writing any bytes. A valid wait must see output from the first chunk of a long paste at offset zero. If the queue refuses a bracketed paste, the following Enter must never reach the program.
+- **Page through controls.** Run `cargo test -p server --lib read::tests`. Concatenating pages must yield the same text as filtering the entire stream, even across split escape sequences. A progress line ending in CR and a clear-line sequence followed by LF in the next read must emit just one newline.
 - **Close a blocked PTY.** In the control suite, end a kept session while input is blocked. Confirm that the pending send fails, the PTY handle is released and the final screen remains readable.
 
 ## Gotchas

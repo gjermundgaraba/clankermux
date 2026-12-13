@@ -20,6 +20,11 @@ async fn max_frame_bounds_every_frame() {
         .unwrap();
     let (_, body) = c.recv_json().await;
     assert_eq!(body["id"], 1);
+    assert_eq!(
+        c.err(&"a".repeat(MAX - 44), json!({})).await,
+        ErrorCode::InvalidRequest
+    );
+    c.ok("list", json!({})).await;
     let _ = c
         .stream
         .write_all(&encode_frame(FrameType::Request, 0, &vec![b' '; MAX + 1]))

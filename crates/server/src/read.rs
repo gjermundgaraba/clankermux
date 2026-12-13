@@ -253,7 +253,10 @@ impl FileStamp {
     }
 }
 
-pub fn read(registry: &Registry, p: ReadParams) -> Result<Arc<proto::Read>, Fail> {
+pub fn read(
+    registry: &Registry,
+    p: ReadParams,
+) -> Result<Arc<Box<serde_json::value::RawValue>>, Fail> {
     let format = p.format.unwrap_or_default();
     let rows = Rows::of(&p)?;
     let limits = &registry.config.limits;
@@ -317,7 +320,6 @@ pub fn read(registry: &Registry, p: ReadParams) -> Result<Arc<proto::Read>, Fail
             })?
         }
     };
-    let bytes = text.capacity();
     let read = proto::Read {
         text,
         cols: size.cols,
@@ -327,7 +329,9 @@ pub fn read(registry: &Registry, p: ReadParams) -> Result<Arc<proto::Read>, Fail
         status,
         truncated,
     };
-    Ok(registry.reads.insert(key, revision, read, bytes))
+    let result = serde_json::value::to_raw_value(&read).map_err(internal)?;
+    let bytes = result.get().len();
+    Ok(registry.reads.insert(key, revision, result, bytes))
 }
 
 fn past_end() -> Fail {
@@ -477,17 +481,19 @@ impl Filter {
             unfinished: false,
         };
         let mut boundary = (0, 0);
+        let mut after_cr = false;
         let mut consumed = 0;
         for mut bytes in chunks {
             while let Some((&byte, rest)) = bytes.split_first() {
                 if self.vt == Vt::Ground && self.utf8.is_empty() {
-                    let continuing_crlf = self.previous == Some(b'\r')
-                        && consumed > boundary.0 + 1
-                        && matches!(byte, b'\n' | 0x1b);
-                    boundary = (consumed, self.out.len());
-                    if consumed >= max && !self.skip_cut && !continuing_crlf {
-                        return done(consumed);
+                    let cr = self.previous == Some(b'\r');
+                    if !(after_cr && cr && matches!(byte, b'\n' | 0x1b)) {
+                        boundary = (consumed, self.out.len());
+                        if consumed >= max && !self.skip_cut {
+                            return done(consumed);
+                        }
                     }
+                    after_cr = cr && byte == 0x1b;
                     if !self.skip_cut && consumed < max {
                         let limit = bytes.len().min(max - consumed).min(budget - self.json);
                         let n = self.plain(&bytes[..limit]);
@@ -511,7 +517,10 @@ impl Filter {
                 bytes = rest;
             }
         }
-        if self.vt == Vt::Ground && self.utf8.is_empty() {
+        if self.vt == Vt::Ground
+            && self.utf8.is_empty()
+            && !(after_cr && self.previous == Some(b'\r'))
+        {
             return done(consumed);
         }
         if !ended {
@@ -714,6 +723,12 @@ mod tests {
 
     #[test]
     fn pages_commit_only_the_text_before_the_returned_cursor() {
+        let progress = b"progress\r\x1b[K";
+        let (text, next, unfinished) = filter(progress, 99, false);
+        assert_eq!((text.as_str(), next, unfinished), ("progress\n", 9, true));
+        let mut page = Filter::new(Some(progress[next - 1]), false);
+        page.run([&progress[next..], b"\nfinished"], 99, 99, false);
+        assert_eq!(page.out, "finished");
         assert_eq!(filter(b"a\x1b[\n1", 99, false), ("a".into(), 1, true));
         let mut f = Filter::new(None, false);
         let page = f.run([b"a\x1b[\n\t1m".as_slice()], 99, 3, false);
@@ -740,7 +755,7 @@ mod tests {
             while at < bytes.len() {
                 let mut page = Filter::new(bytes[..at].last().copied(), false);
                 let mid = split.clamp(at, bytes.len());
-                let result = page.run([&bytes[at..mid], &bytes[mid..]], max, usize::MAX, false);
+                let result = page.run([&bytes[at..mid], &bytes[mid..]], max, usize::MAX, true);
                 prop_assert!(result.consumed > 0);
                 at += result.consumed;
                 joined.push_str(&page.out);

@@ -11,7 +11,7 @@ use proto::{
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use crate::connection::{Writer, error_frame};
+use crate::connection::Writer;
 use crate::registry::{Fail, Registry};
 use crate::session::{
     Attachment, SNAPSHOT_RETRY, Session, Shared, Source, now, printable, snapshot_with_retry,
@@ -291,7 +291,7 @@ impl Task {
         match ending {
             Ending::Closed(closed) => self.send_json(FrameType::Closed, &closed),
             Ending::Error(code, message) => {
-                self.writer.send(error_frame(self.channel, code, message));
+                self.writer.error(self.channel, code, message);
             }
         }
     }

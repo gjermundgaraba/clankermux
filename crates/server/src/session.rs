@@ -218,20 +218,26 @@ impl InputQueue {
         (queue, rx)
     }
 
-    pub fn push(&self, bytes: Vec<u8>, done: Option<oneshot::Sender<()>>) -> Option<()> {
+    fn push(&self, bytes: Vec<u8>, done: Option<oneshot::Sender<()>>) -> Result<(), Fail> {
+        let full = || (ErrorCode::InputOverflow, "input queue full".into());
+        let len = u32::try_from(bytes.len()).map_err(|_| full())?;
         let permit = self
             .permits
             .clone()
-            .try_acquire_many_owned(u32::try_from(bytes.len()).ok()?)
-            .ok()?;
+            .try_acquire_many_owned(len)
+            .map_err(|_| full())?;
         self.tx
             .send(InputUnit {
                 bytes,
                 permit,
                 done,
             })
-            .ok()
+            .map_err(|_| closed_pty())
     }
+}
+
+fn closed_pty() -> Fail {
+    (ErrorCode::NotRunning, "the PTY has closed".into())
 }
 
 pub fn check_size(size: &Size) -> Result<(), Fail> {
@@ -314,12 +320,16 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn input(&self) -> Result<&InputQueue, Fail> {
+    pub fn push_input(
+        &self,
+        bytes: Vec<u8>,
+        done: Option<oneshot::Sender<()>>,
+    ) -> Result<(), Fail> {
         self.pty
             .as_ref()
-            .map(|pty| &pty.input)
-            .filter(|queue| !queue.tx.is_closed())
-            .ok_or_else(|| (ErrorCode::NotRunning, "the PTY has closed".into()))
+            .ok_or_else(closed_pty)?
+            .input
+            .push(bytes, done)
     }
 }
 
@@ -566,10 +576,9 @@ impl Session {
         let notices = std::mem::take(&mut effects.notices);
         let mut changed = std::mem::take(&mut effects.changed);
         if !answers.is_empty()
-            && let Some(pty) = &live.pty
-            && pty.input.push(answers, None).is_none()
+            && let Err((_, message)) = live.push_input(answers, None)
         {
-            tracing::warn!(session = self.id, "input queue full; query answers dropped");
+            tracing::warn!(session = self.id, %message, "query answers dropped");
         }
         if notices.is_empty() && !changed {
             return;
@@ -893,10 +902,9 @@ impl Session {
         if after != before
             && let Some(scheme) = after
             && live.term.mode(2031).unwrap_or(false)
-            && let Some(pty) = &live.pty
-            && pty.input.push(color_scheme_report(scheme), None).is_none()
+            && let Err((_, message)) = live.push_input(color_scheme_report(scheme), None)
         {
-            tracing::warn!(session = id, "input queue full; scheme report dropped");
+            tracing::warn!(session = id, %message, "scheme report dropped");
         }
     }
 

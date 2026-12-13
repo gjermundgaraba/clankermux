@@ -892,12 +892,21 @@ async fn send_chunks(
                         message,
                     }
                 })?;
+                pending = Some(conn.begin(
+                    "send",
+                    SendParams {
+                        session: session.to_string(),
+                        text: Some(String::new()),
+                        wait: Some(wait),
+                        ..Default::default()
+                    },
+                )?);
+            } else {
+                params.wait = Some(wait);
+                return conn.begin("send", params).map(Some);
             }
-            params.wait = Some(wait);
-            pending = Some(conn.begin("send", params)?);
-        } else {
-            conn.request("send", params).await?;
         }
+        conn.request("send", params).await?;
     }
     Ok(pending)
 }
@@ -1376,10 +1385,9 @@ async fn send(conn: &Connection, target: &Target, json: bool, args: SendArgs) ->
     } else {
         0
     };
-    let mut queue = proto::cap(limits.input_queue);
+    let queue = proto::cap(limits.input_queue);
     let mut budget = proto::cap(limits.control_body.min(limits.max_frame)).saturating_sub(1024);
     if let Some(wait) = &wait {
-        queue /= 2;
         budget = budget.saturating_sub(serde_json::to_vec(wait).unwrap().len());
         if budget < proto::json_char_len('\0') {
             return Err(Fail::Usage("wait leaves no room for input".into()));

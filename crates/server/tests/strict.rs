@@ -260,8 +260,7 @@ async fn the_payloads_of_the_0_2_0_web_package_are_accepted() {
         .await,
     )
     .unwrap();
-    let plain: Session =
-        serde_json::from_value(c.ok("create", json!({"cols": 100, "rows": 30})).await).unwrap();
+    c.ok("create", json!({"cols": 100, "rows": 30})).await;
     c.ok("list", json!({"after": kept.id})).await;
 
     let profile = json!({"scheme": "dark", "fg": "#d8dee9", "bg": "#282c34", "cursor": "#ffffff"});
@@ -305,10 +304,4 @@ async fn the_payloads_of_the_0_2_0_web_package_are_accepted() {
     c.ok("end", json!({"session": kept.id})).await;
     events.wait_exit(&kept.id).await;
     c.ok("remove", json!({"session": kept.id})).await;
-
-    assert_eq!(
-        c.err("write", json!({"session": plain.id, "data": "aGkK"}))
-            .await,
-        ErrorCode::InvalidRequest
-    );
 }

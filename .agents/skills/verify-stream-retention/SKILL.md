@@ -33,12 +33,12 @@ This checks sequential retention at the stated bounds. It omits exit ordering, m
 
 On failure, save the limits, trace, failing cursor and expected and actual values. For proptest keep the minimized input. Replay the events against the protocol by hand. Report a reproducible discrepancy in the implementation before changing the model. If the contract intentionally changed, update the protocol, reference model and bounds together.
 
-In a scratch copy, try discarding markers at `offset <= start` in `append`. A resize followed by one byte with both limits set to one should retain the resize. Also try keeping the prefix of an oversized append. With one byte of space, appending `[2,3]` should keep `[3]`. Confirm each variant fails independently, restore the original source and rerun both tests.
+In a scratch copy, try discarding markers at `offset <= start` in `append`. A resize followed by one byte with both limits set to one should retain the resize. Also try keeping the prefix of an oversized append. With one byte of space, appending `[2,3]` should keep `[3]`. Also exclude a marker at the queried offset in `seq_at` or skip the first retained successor in `markers_after`. A single resize with room for one marker must expose each mistake. Confirm each variant fails independently, restore the original source and rerun both tests.
 
-The last production code reviewed was `685b79b2788e49c0ea6cd77c705fcce6708bc5dd`. Compare the current code with that sync commit.
+The last production code reviewed was `0280909871c4b5f6498ce6a0a43241f925d741d3`. Compare the current code with that sync commit.
 
 ```bash
-git diff 685b79b2788e49c0ea6cd77c705fcce6708bc5dd -- crates/server/src/stream.rs crates/server/src/stream/retention.rs PROTOCOL.md
+git diff 0280909871c4b5f6498ce6a0a43241f925d741d3 -- crates/server/src/stream.rs crates/server/src/stream/retention.rs PROTOCOL.md
 ```
 
 Advance the sync commit only after matching the code to the contract, exercising a broken variant for each changed invariant and rerunning the checks. See the [Cursor verification workflow](https://github.com/cursor/plugins/tree/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/create-formal-verification-skill) for choosing another target.

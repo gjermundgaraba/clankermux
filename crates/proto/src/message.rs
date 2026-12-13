@@ -123,8 +123,8 @@ pub enum ErrorCode {
     NoSuchSession,
     /// `detach` named no open attachment of the session.
     NoSuchAttachment,
-    /// `status` is not `running`, or the stream has ended; for a wait,
-    /// nothing matched before the stream ended.
+    /// The session is no longer running, the PTY has closed for input,
+    /// or a wait reached the end of the stream without a match.
     NotRunning,
     /// `remove` on a running session.
     Running,

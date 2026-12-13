@@ -450,6 +450,42 @@ async fn split_send_validates_and_arms_the_wait_before_writing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_refused_paste_must_not_submit_enter() {
+    let server = Server::start(Limits {
+        input_queue: 1,
+        ..Limits::default()
+    });
+    let conn = connect(&server).await;
+    let session = create(
+        &conn,
+        json!({
+            "argv": ["/bin/sh", "-c", "stty raw -echo; printf '\\033[?2004h'; exec cat"]
+        }),
+    )
+    .await;
+    let id = &session.id;
+    let ready = wait_session(&conn, id, |s| s.offset == 8).await;
+    let (code, _, err) = run_on(
+        server.socket.to_str().unwrap(),
+        &["send", "-s", id, "x", "--paste", "--enter", "--match", "ok"],
+    )
+    .await;
+    assert_eq!(code, 1);
+    assert!(err.contains("input_overflow"), "{err}");
+    let sent: Sent = conn
+        .call(
+            "send",
+            json!({
+                "session": id, "text": "q",
+                "wait": {"until": {"output":{"text":"q"}}, "timeout_ms": 2000}
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sent.wait.unwrap().matched.unwrap().offset, ready.offset);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn send_sends_one_request_even_for_empty_text() {
     let server = start();
     let conn = connect(&server).await;

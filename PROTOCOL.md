@@ -218,7 +218,9 @@ processed and answered.
   `max_bytes` stream bytes (default 65536, at least 1), so a sequence
   across the limit is taken whole. At a truncated start the filter finishes
   skipping the cut line. If a sequence separates CR from LF, the filter
-  consumes the following LF with the sequence. The page may end sooner
+  consumes the following LF with the sequence. While the stream is live,
+  a trailing sequence after CR stays pending until the next byte settles
+  whether LF follows. The page may end sooner
   to fit `limits.max_frame`. A single sequence too large for a page
   returns `limit_exceeded`. A sequence or character still unfinished at the
   end is left for the next call, unless the stream has ended. Works for
@@ -266,7 +268,8 @@ processed and answered.
   reply comes when it ends, carrying its result. Its `status` counts only
   records set after it was armed, not one already in a state. The
   terminal's echo of what was typed is output too: match on what only
-  the program prints. Fails with `not_running` unless `status` is `running`, and
+  the program prints. Fails with `not_running` unless the session is
+  running and its PTY is open, and
   with `invalid_request`, writing nothing, for an unknown key (named in
   the message), `keys` with `paste`, or an invalid `wait`. Cancelling a
   `send` stops its wait, not its bytes.
@@ -663,9 +666,9 @@ is reaped. The server reads the PTY to end of file before appending
 `exit` is the reaped child's status. A child that has exited while a
 descendant keeps the PTY open leaves the session `running` with `pid`
 absent. A child that closes its PTY descriptors while running keeps the
-session `running` until it is reaped. Meanwhile `INPUT`, `send`,
-and viewport reports are accepted and written to the PTY, where nothing
-reads them.
+session `running` until it is reaped. Once the server observes PTY EOF,
+`INPUT` and `send` fail with `not_running`. A `send` already blocked on
+the closed PTY fails with `internal`. Viewports still update the display.
 
 ### OPEN
 
@@ -1050,7 +1053,7 @@ an attachment channel it ends the attachment, except `read_only`,
 | `limit_exceeded`     | `label`, `text`, `attachments` or the reply size limit exceeded, or a snapshot failed. |
 | `no_such_session`    | No session (or completed log for `record`) has the id. |
 | `no_such_attachment` | `detach` named no open attachment of the session. |
-| `not_running`        | `status` is not `running`, or the stream has ended; for a wait, nothing matched before the stream ended. |
+| `not_running`        | The session is no longer running, the PTY has closed for input, or a wait reached the end of the stream without a match. |
 | `running`            | `remove` on a running session. |
 | `signal_failed`      | `end` or `signal` found no process to signal. |
 | `engine_mismatch`    | Engine ids differ. |

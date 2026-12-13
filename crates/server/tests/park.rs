@@ -262,7 +262,7 @@ async fn a_graceful_stop_parks_and_a_restart_restores() {
 }
 
 #[tokio::test]
-async fn relabeling_a_restored_session_survives_an_immediate_stop() {
+async fn relabeling_a_restored_session_retries_a_failed_save_at_stop() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state");
     let a = start_with(fast_limits(), state.clone());
@@ -276,8 +276,19 @@ async fn relabeling_a_restored_session_survives_an_immediate_stop() {
 
     let b = start_with(fast_limits(), state.clone());
     let mut c = client(&b).await;
+    let shared = b.registry.get(&session.id).unwrap();
+    let blocker = shared
+        .lock()
+        .unwrap()
+        .parked()
+        .unwrap()
+        .snapshot_path
+        .with_file_name(".session.json");
+    std::fs::create_dir(&blocker).unwrap();
     c.ok("label", json!({"session": session.id, "label": "renamed"}))
         .await;
+    b.registry.park(&shared).await;
+    std::fs::remove_dir(&blocker).unwrap();
     b.registry.stop().await;
     drop(b);
 

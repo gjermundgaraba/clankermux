@@ -237,9 +237,7 @@ fn send(
         )
     });
     let (done, written) = oneshot::channel();
-    live.input()?
-        .push(bytes, Some(done))
-        .ok_or((ErrorCode::InputOverflow, "input queue full".into()))?;
+    live.push_input(bytes, Some(done))?;
     s.touch();
     let claim = armed.as_ref().map(|_| register(pending, id));
     let previous = s.send_chain.take();

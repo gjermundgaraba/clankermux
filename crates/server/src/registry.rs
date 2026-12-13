@@ -108,7 +108,7 @@ pub struct Registry {
     pub(crate) connections: TaskTracker,
     lock: File,
     catalog: OnceLock<proto::catalog::Catalog>,
-    pub(crate) reads: Recent<crate::read::ReadKey, proto::Read>,
+    pub(crate) reads: Recent<crate::read::ReadKey, Box<serde_json::value::RawValue>>,
     pub(crate) snapshots: Recent<String, Vec<u8>>,
 }
 
@@ -279,6 +279,7 @@ impl Registry {
                     let records = s.records.all();
                     drop(s);
                     if let Err(error) = blocking(|| park::rewrite_metadata(&path, label, records)) {
+                        session.lock().unwrap().touch();
                         tracing::warn!(path = %path.display(), %error, "metadata not saved");
                     }
                 }

@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
 
+import limits from "../../../../../crates/proto/vectors/limits.json";
 import { ClientError, Connection, hello } from "../../src/client/connection.ts";
 import type { SocketClose, Transport } from "../../src/client/connection.ts";
 import { FrameType, encodeFrame, parseFrame } from "../../src/proto/index.ts";
 import type { Frame } from "../../src/proto/index.ts";
-import { limits } from "./bodies.ts";
 
 class Fake implements Transport {
   sent: Frame[] = [];

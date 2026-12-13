@@ -323,8 +323,8 @@ export type ErrorCode =
   /** `detach` named no open attachment of the session. */
   | "no_such_attachment"
   /**
-   * `status` is not `running`, or the stream has ended; for a wait, nothing
-   * matched before the stream ended.
+   * The session is no longer running, the PTY has closed for input, or a wait
+   * reached the end of the stream without a match.
    */
   | "not_running"
   /** `remove` on a running session. */
