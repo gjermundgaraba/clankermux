@@ -48,6 +48,7 @@ class Proxy {
   accepted = 0;
   down = false;
   target = 0;
+  delay = 0;
 
   async listen(): Promise<number> {
     await new Promise<void>((resolve) => {
@@ -67,7 +68,17 @@ class Proxy {
       [socket, upstream],
       [upstream, socket],
     ] as const) {
-      from.pipe(to);
+      if (this.delay > 0) {
+        from.on("data", (chunk: Buffer) => {
+          setTimeout(() => {
+            if (!to.destroyed) {
+              to.write(chunk);
+            }
+          }, this.delay);
+        });
+      } else {
+        from.pipe(to);
+      }
       from.on("error", () => {
         to.destroy();
       });
@@ -201,6 +212,7 @@ afterEach(async () => {
     await context.close().catch(() => undefined);
   }
   proxy.down = false;
+  proxy.delay = 0;
 });
 
 afterAll(async () => {
@@ -251,14 +263,25 @@ async function typed(page: Page, name: string, line: string): Promise<void> {
 const screenOf = async (id: string) => await cli("read", "-s", id);
 
 if (measure) {
-  test.each(["idle", "animated", "busy"])(
-    "keyboard latency (%s)",
+  test("measure canvas", async () => {
+    const { report } = await import("./latency.ts");
+    const page = await opened();
+    const { pack, draw } = await page.evaluate(() => harness().render());
+    report("pack 132x42", pack);
+    report("draw 132x42", draw);
+  });
+
+  test.each(["idle", "animated", "busy", "60ms RTT"])(
+    "measure keyboard latency (%s)",
     async (workload) => {
       const { echo, latency } = await import("./latency.ts");
       const session = await create("python3", "-c", echo, workload);
       await eventually("raw PTY", async () =>
         (await screenOf(session)).includes("READY") ? true : undefined
       );
+      if (workload === "60ms RTT") {
+        proxy.delay = 30;
+      }
       const page = await opened();
       await page.evaluate((id) => {
         harness().mount("echo", id);

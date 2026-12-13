@@ -1,3 +1,5 @@
+mod workloads;
+
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -126,6 +128,7 @@ async fn bootstrap(conn: &Connection, session: &str) -> (Duration, u64) {
     let started = Instant::now();
     let mut rx = conn.open(1, &open(session)).unwrap();
     let mut size = 0;
+    let mut received = 0;
     loop {
         let frame = rx.recv().await.expect("a frame");
         match frame.header.frame_type {
@@ -133,12 +136,15 @@ async fn bootstrap(conn: &Connection, session: &str) -> (Duration, u64) {
                 let attached: Attached = frame.json().unwrap();
                 size = attached.snapshot_bytes.unwrap_or(0);
             }
+            FrameType::Snapshot => received += frame.payload.len() as u64,
             FrameType::SnapshotEnd => break,
             FrameType::Error => panic!("{}", String::from_utf8_lossy(&frame.payload)),
             _ => {}
         }
     }
     let elapsed = started.elapsed();
+    assert!(size > 0);
+    assert_eq!(received, size);
     conn.send(FrameType::Close, 1, &[]).unwrap();
     while let Some(frame) = rx.recv().await {
         if frame.header.frame_type == FrameType::Closed {
@@ -283,6 +289,7 @@ async fn idle_cost(control: &Connection) {
             * 100.0;
         println!("| {target} | {:.1} MiB | {cpu:.1}% |", rss_mib());
     }
+    workloads::catalog(control).await;
     for id in ids {
         kill(control, &id).await;
     }
@@ -290,6 +297,12 @@ async fn idle_cost(control: &Connection) {
 
 #[tokio::main]
 async fn main() {
+    tokio::time::timeout(Duration::from_secs(300), measure())
+        .await
+        .expect("native measurements timed out");
+}
+
+async fn measure() {
     let state = tempfile::tempdir().unwrap();
     let lab = lab(state.path()).await;
     let commit = stdout("git", &["rev-parse", "--short", "HEAD"]).unwrap_or_default();
@@ -366,6 +379,11 @@ async fn main() {
         }
     }
 
+    workloads::markers(&lab.server, &control).await;
+    let mut logs = Vec::new();
+    for style in ["plain", "ANSI + UTF-8"] {
+        logs.push((style, workloads::logs(&control, style).await));
+    }
     println!("\n## Read latency\n");
     println!("100 reads over a warm Unix connection after three warmups, in milliseconds.\n");
     println!("| Session | Scope | p50 | p95 | p99 |");
@@ -380,4 +398,8 @@ async fn main() {
             .await
             .unwrap();
     read_latency(&conn, &big, "restored").await;
+
+    for (style, id) in logs {
+        workloads::restored(&conn, &id, style).await;
+    }
 }

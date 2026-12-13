@@ -49,8 +49,11 @@ release-build:
 dev-serve: release-build
     scripts/dev-serve.sh
 
-# Benchmark the release server and keyboard-to-canvas path (requires Python 3 and Playwright Chromium).
 measure: wasm
     cargo build --release -p clankermux --bin clankermux --example measure
     target/release/examples/measure
-    cd web/apps/client && CLANKERMUX_MEASURE=1 pnpm exec vitest run test/browser.test.ts -t 'keyboard latency' --silent=false
+    node web/packages/clankermux/test/measure/control.ts
+    node web/packages/clankermux/test/measure/flood.ts
+    node web/packages/clankermux/test/measure/frames.ts
+    @printf '\n## Chromium (ms)\n\n| Workload | p50 | p95 | p99 | Frames/s | Ticks/s | Task ms/s |\n| --- | --- | --- | --- | --- | --- | --- |\n'
+    cd web/apps/client && CLANKERMUX_MEASURE=1 pnpm exec vitest run test/browser.test.ts -t '^measure ' --silent=false

@@ -86,14 +86,20 @@ export async function latency(page: Page, workload: string): Promise<void> {
   const end = await counts();
   const seconds = (end.time - start.time) / 1000;
   const taskMs = (1000 * ((await taskSeconds()) - cpu)) / seconds;
+  report(workload, samples, [
+    (end.frames - start.frames) / seconds,
+    (end.ticks - start.ticks) / seconds,
+    taskMs,
+  ]);
+}
+
+export function report(
+  workload: string,
+  samples: number[],
+  rates?: [number, number, number]
+): void {
   samples.sort((a, b) => a - b);
-  console.log({
-    workload,
-    p50: (samples[49]! + samples[50]!) / 2,
-    p95: samples[94],
-    p99: samples[98],
-    framesPerSecond: (end.frames - start.frames) / seconds,
-    animationTicksPerSecond: (end.ticks - start.ticks) / seconds,
-    mainThreadTaskMsPerSecond: taskMs,
-  });
+  const times = [(samples[49]! + samples[50]!) / 2, samples[94]!, samples[98]!];
+  const values = [...times, ...(rates ?? [])].map((n) => n.toFixed(2));
+  console.log(`| ${workload} | ${values.join(" | ")} |`);
 }

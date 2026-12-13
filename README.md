@@ -39,9 +39,22 @@ The terminal client uses bit masks, ordered input writes and callbacks for brows
 
 ### Measurements
 
-Run `just measure` on an otherwise idle machine. Idle CPU covers the benchmark process, including the server and clients. The benchmark reports a gap for an incomplete stream. The read timings include the Unix socket round trip and decoding the reply, before and after a server restart.
+With the [prerequisites](#prerequisites) and Python 3 installed, run `just browsers` once and `just measure` on an otherwise idle machine. Each run builds the release server and WASM, starts disposable local sessions and prints the results. The Linux `measure` job runs the same suite alongside the regular checks on pull requests. Open the Actions run summary for the tables. Rerun the job there to repeat a measurement. Broken fixtures fail the job. Shared runner timings have no pass threshold.
 
-The browser test measures keydown to drawing the echoed glyph on the canvas over a local TLS WebSocket. It runs with an idle page, a continuous animation loop, and that loop plus 80 PTY updates per second. Each case reports 100 keys after five warmups, with p50, p95 and p99 in milliseconds. The task time covers the page main thread only. Physical display latency is outside the measurement.
+| Workload | What the numbers include |
+| --- | --- |
+| [Native server](crates/clankermux/examples/measure/main.rs) | Process RSS and CPU including the clients, attachment and park costs, Unix/TCP/WSS throughput, live and restored reads. |
+| [Unix requests](crates/clankermux/examples/measure/workloads.rs) | Catalog, list, inspect, literal and regex searches, tails, last command, text, VT and HTML reads, and repeated attachments. The plain and styled logs each have 10,000 lines. HTML can hit the 1 MiB frame limit. Times include reply decoding. The first request is separate from repeats. Rows marked “after output” wait for fresh output before starting each timer. Marker lookup runs directly on the server stream. |
+| [WebSocket control](web/packages/clankermux/test/measure/control.ts) | Inspect and 48,900-character history reads, including reads after a label change. Each series excludes 200 warmups and the label write itself. |
+| [WebSocket flood](web/packages/clankermux/test/measure/flood.ts) | Echo latency before and during 64 MiB of output, with logging or two extra viewers. A GAP in either throughput table means delivery was incomplete and the trial has no valid rate. |
+| [WASM frames](web/packages/clankermux/test/measure/frames.ts) | Median write and pack time across nine batches for three grid sizes and three styles in Node. |
+| [Chromium](web/apps/client/test/latency.ts) | Frame extraction and canvas draw submission at 132×42, then keydown to echoed glyph over loopback TLS. Typing runs idle, animated, animated with 80 PTY updates/s and animated with 30 ms of delay each way. Each case uses 100 keys after five warmups. Task time covers the page main thread. Physical display and hosted network latency are outside the measurement. |
+
+Compare revisions on the same host and alternate their order over several runs. To compare just the WebSocket control path, save the older release executable before switching revisions. Build the current one with `just release-build`, then run the following from the repository root. The client alternates which server receives each request first.
+
+```bash
+BASELINE=/path/to/older/clankermux node web/packages/clankermux/test/measure/control.ts
+```
 
 ## The command line
 
