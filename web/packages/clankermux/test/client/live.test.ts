@@ -2,54 +2,19 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { WebSocket } from "ws";
 
 import { Attachment } from "../../src/client/attachment.ts";
 import type { Action } from "../../src/client/attachment.ts";
 import { Connection, hello } from "../../src/client/connection.ts";
-import type { SocketClose, Transport } from "../../src/client/connection.ts";
 import { UnixSocketTransport } from "../../src/control/index.ts";
 import { ENGINE, Engine } from "../../src/engine/index.ts";
 import { FrameType } from "../../src/proto/index.ts";
 import type { Event, Frame, Read, Session } from "../../src/proto/index.ts";
 import { serve } from "./server.ts";
 import type { Served } from "./server.ts";
+import { WsTransport } from "./ws.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-
-class WsTransport implements Transport {
-  onMessage: ((bytes: Uint8Array) => void) | undefined;
-  onClose: ((close?: SocketClose) => void) | undefined;
-
-  private readonly ws: WebSocket;
-  constructor(ws: WebSocket) {
-    this.ws = ws;
-
-    ws.on("message", (data: Buffer) => this.onMessage?.(new Uint8Array(data)));
-    ws.on("close", (code: number, reason: Buffer) =>
-      this.onClose?.({ code, reason: reason.toString() })
-    );
-    ws.on("error", () => {});
-  }
-
-  static connect(url: string, origin: string): Promise<WsTransport> {
-    return new Promise((resolve, reject) => {
-      const ws = new WebSocket(url, { origin, rejectUnauthorized: false });
-      ws.once("open", () => {
-        resolve(new WsTransport(ws));
-      });
-      ws.once("error", reject);
-    });
-  }
-
-  send(bytes: Uint8Array): void {
-    this.ws.send(bytes);
-  }
-
-  close(): void {
-    this.ws.close();
-  }
-}
 
 let served: Served;
 let engine: Engine;
@@ -205,10 +170,16 @@ test("bootstraps, streams, resumes and sees the exit", async () => {
 
 test("the TLS WebSocket carrier checks the origin and carries one frame per message", async () => {
   await expect(
-    WsTransport.connect(served.wsUrl!, "http://elsewhere.test")
+    WsTransport.connect(served.wsUrl!, {
+      origin: "http://elsewhere.test",
+      rejectUnauthorized: false,
+    })
   ).rejects.toThrow(/403/u);
   const conn = await Connection.connect(
-    await WsTransport.connect(served.wsUrl!, ORIGIN),
+    await WsTransport.connect(served.wsUrl!, {
+      origin: ORIGIN,
+      rejectUnauthorized: false,
+    }),
     hello("test", ENGINE)
   );
   expect(conn.welcome.engine).toBe(ENGINE);

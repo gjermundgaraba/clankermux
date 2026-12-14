@@ -11,6 +11,8 @@ import type {
 } from "@gjermundgaraba/clankermux";
 import type { ToPage } from "@gjermundgaraba/clankermux/worker";
 
+import { render } from "./render.ts";
+
 interface Mounted {
   terminal: Terminal;
   canvas: HTMLCanvasElement;
@@ -36,6 +38,7 @@ async function afterServerRoundTrip(): Promise<void> {
 }
 
 const harness = {
+  render,
   async connect(url: string): Promise<void> {
     const worker = new Worker("./worker.js", { type: "module" });
     worker.addEventListener("message", ({ data }: MessageEvent<ToPage>) => {

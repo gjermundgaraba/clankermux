@@ -2,6 +2,7 @@ export ZIG := env("ZIG", `mise which zig 2>/dev/null || echo zig`)
 
 # Required checks for every commit.
 check: check-rust check-web
+    python3 -B -m unittest discover -s scripts
 
 check-rust:
     test "$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" = "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" || (echo "Cargo.toml's rust-version differs from rust-toolchain.toml's channel" >&2; exit 1)
@@ -49,8 +50,11 @@ release-build:
 dev-serve: release-build
     scripts/dev-serve.sh
 
-# Benchmark the release server and keyboard-to-canvas path (requires Python 3 and Playwright Chromium).
 measure: wasm
     cargo build --release -p clankermux --bin clankermux --example measure
     target/release/examples/measure
-    cd web/apps/client && CLANKERMUX_MEASURE=1 pnpm exec vitest run test/browser.test.ts -t 'keyboard latency' --silent=false
+    node web/packages/clankermux/test/measure/control.ts
+    node web/packages/clankermux/test/measure/flood.ts
+    node web/packages/clankermux/test/measure/frames.ts
+    @printf '\n## Chromium (ms)\n\n| Workload | p50 | p95 | p99 | Frames/s | Ticks/s | Task ms/s |\n| --- | --- | --- | --- | --- | --- | --- |\n'
+    cd web/apps/client && NO_COLOR=1 CLANKERMUX_MEASURE=1 pnpm exec vitest run test/browser.test.ts -t '^measure ' --silent=false

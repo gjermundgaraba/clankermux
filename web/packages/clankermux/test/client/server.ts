@@ -8,39 +8,58 @@ import { UnixSocketTransport } from "../../src/control/index.ts";
 import { listeningOn } from "./listening.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const binary = `${here}../../../../../target/debug/clankermux`;
-if (!existsSync(binary)) {
-  throw new Error(`${binary} is missing: run cargo build first`);
-}
-
 export interface Served {
   socket: string;
+  logDir: string;
   wsUrl: string | undefined;
   stop(): Promise<void>;
 }
 
-export async function serve(ws?: { origin: string }): Promise<Served> {
+export async function serve(
+  ws?: { origin: string } | { binary: string; log?: boolean }
+): Promise<Served> {
+  const proxy = ws !== undefined && "binary" in ws;
+  const binary = proxy
+    ? ws.binary
+    : `${here}../../../../../target/debug/clankermux`;
+  if (!existsSync(binary)) {
+    throw new Error(`${binary} is missing: run cargo build first`);
+  }
   const dir = mkdtempSync(path.join(tmpdir(), "cmx-"));
   const socket = path.join(dir, "sock");
   const tls = `${here}fixtures/tls/`;
-  const carrier = ws
+  const logDir = path.join(dir, "logs");
+  const carrier = proxy
     ? [
-        "--ws",
-        "127.0.0.1:0",
-        "--origin",
-        ws.origin,
-        "--tls-cert",
-        `${tls}cert.pem`,
-        "--tls-key",
-        `${tls}key.pem`,
+        "--proxy-port",
+        "0",
+        "--ring",
+        "1MiB",
+        ...(ws.log === true ? ["--log-dir", logDir] : []),
       ]
-    : [];
+    : ws
+      ? [
+          "--ws",
+          "127.0.0.1:0",
+          "--origin",
+          ws.origin,
+          "--tls-cert",
+          `${tls}cert.pem`,
+          "--tls-key",
+          `${tls}key.pem`,
+        ]
+      : [];
   const server = spawn(binary, ["--socket", socket, "serve", ...carrier], {
     stdio: ["ignore", "ignore", "pipe"],
+    timeout: proxy ? 180_000 : 0,
     env: { ...process.env, XDG_STATE_HOME: path.join(dir, "state") },
   });
   const stop = async () => {
-    if (server.exitCode === null) {
+    if (
+      server.exitCode === null &&
+      server.signalCode === null &&
+      server.pid !== undefined
+    ) {
       await new Promise((resolve) => {
         server.once("exit", resolve);
         server.kill();
@@ -51,19 +70,26 @@ export async function serve(ws?: { origin: string }): Promise<Served> {
   server.stderr.on("data", (chunk: Buffer) => {
     process.stderr.write(chunk);
   });
-  const wsUrl = ws ? await listeningOn(server.stderr) : undefined;
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    try {
-      (await UnixSocketTransport.connect(socket)).close();
-      return { socket, wsUrl, stop };
-    } catch {
-      if (Date.now() > deadline) {
-        throw new Error("server did not listen");
+  try {
+    const wsUrl = ws
+      ? await listeningOn(server.stderr, proxy ? "ws" : "wss")
+      : undefined;
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      try {
+        (await UnixSocketTransport.connect(socket)).close();
+        return { socket, logDir, wsUrl, stop };
+      } catch {
+        if (Date.now() > deadline) {
+          throw new Error("server did not listen");
+        }
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
       }
-      await new Promise((resolve) => {
-        setTimeout(resolve, 20);
-      });
     }
+  } catch (error) {
+    await stop();
+    throw error;
   }
 }

@@ -1,0 +1,54 @@
+name: Benchmark
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: >-
+      contains(github.event.pull_request.labels.*.name, 'benchmark') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'benchmark')
+    concurrency:
+      group: measure-${{ github.event.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: just browsers
+      - name: Measure release build
+        shell: bash
+        run: |
+          just measure | tee "$RUNNER_TEMP/measure.log"
+          awk '/^## Chromium/ { browser=1; print; print ""; next } !browser || /^\|/' "$RUNNER_TEMP/measure.log" | tee "$RUNNER_TEMP/measure.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measurements
+          path: ${{ runner.temp }}/measure.md
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+  report:
+    needs: measure
+    if: >-
+      !cancelled() && needs.measure.result != 'skipped' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/benchmark-report.yml
+    with:
+      result: ${{ needs.measure.result }}
