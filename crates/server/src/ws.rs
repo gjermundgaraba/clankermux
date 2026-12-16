@@ -111,6 +111,7 @@ async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(
     };
     let ceiling = message_ceiling(max_frame);
     let config = WebSocketConfig::default()
+        .read_buffer_size(8 * 1024)
         .max_message_size(Some(ceiling))
         .max_frame_size(Some(ceiling));
     let ws = tokio_tungstenite::accept_hdr_async_with_config(stream, check, Some(config))

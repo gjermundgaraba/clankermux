@@ -53,6 +53,7 @@ dev-serve: release-build
 measure: wasm
     cargo build --release -p clankermux --bin clankermux --example measure
     target/release/examples/measure
+    node web/packages/clankermux/test/measure/carriers.ts
     node web/packages/clankermux/test/measure/control.ts
     node web/packages/clankermux/test/measure/flood.ts
     node web/packages/clankermux/test/measure/frames.ts
