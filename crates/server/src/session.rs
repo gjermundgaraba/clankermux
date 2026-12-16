@@ -320,11 +320,7 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn push_input(
-        &self,
-        bytes: Vec<u8>,
-        done: Option<oneshot::Sender<()>>,
-    ) -> Result<(), Fail> {
+    fn push_input(&self, bytes: Vec<u8>, done: Option<oneshot::Sender<()>>) -> Result<(), Fail> {
         self.pty
             .as_ref()
             .ok_or_else(closed_pty)?
@@ -370,6 +366,7 @@ pub struct Session {
     pub removed: bool,
     pub announced: Announced,
     pub last_bell: Option<Instant>,
+    pub(crate) input_offset: Option<u64>,
     pub park_lock: Arc<tokio::sync::Mutex<()>>,
     pub unparked: Option<Unparked>,
     pub parked_at: Option<Instant>,
@@ -404,6 +401,7 @@ impl Session {
             removed: false,
             announced: Announced::default(),
             last_bell: None,
+            input_offset: None,
             park_lock: Arc::default(),
             unparked: None,
             parked_at: None,
@@ -512,6 +510,21 @@ impl Session {
                 owner: self.size_owner,
             },
         }
+    }
+
+    pub fn queue_input(
+        &mut self,
+        bytes: Vec<u8>,
+        done: Option<oneshot::Sender<()>>,
+    ) -> Result<(), Fail> {
+        let live = self.running()?;
+        let empty = bytes.is_empty();
+        live.push_input(bytes, done)?;
+        if !empty {
+            self.input_offset = Some(live.stream.offset());
+        }
+        self.touch();
+        Ok(())
     }
 
     pub fn touch(&mut self) {

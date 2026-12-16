@@ -237,8 +237,7 @@ fn send(
         )
     });
     let (done, written) = oneshot::channel();
-    live.push_input(bytes, Some(done))?;
-    s.touch();
+    s.queue_input(bytes, Some(done))?;
     let claim = armed.as_ref().map(|_| register(pending, id));
     let previous = s.send_chain.take();
     let (writer, pending) = (writer.clone(), pending.clone());

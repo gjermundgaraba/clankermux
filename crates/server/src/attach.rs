@@ -31,10 +31,10 @@ fn coalesce_until(
     last: Option<Instant>,
     now: Instant,
     bytes: u64,
-    marker: bool,
+    urgent: bool,
 ) -> Option<Instant> {
     let until = last? + OUTPUT_COALESCE;
-    (bytes > 0 && bytes < PULL_BUDGET as u64 && !marker && now < until).then_some(until)
+    (bytes > 0 && bytes < PULL_BUDGET as u64 && !urgent && now < until).then_some(until)
 }
 
 pub enum Ending {
@@ -528,7 +528,9 @@ impl Task {
                 self.last_output,
                 Instant::now(),
                 end - self.cursor.offset,
-                markers.peek().is_some(),
+                markers.peek().is_some()
+                    || s.input_offset
+                        .is_some_and(|offset| (self.cursor.offset..end).contains(&offset)),
             ) {
                 return Pull::Wait(until);
             }

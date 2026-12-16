@@ -578,14 +578,11 @@ impl Connection {
         };
         let pushed = {
             let mut s = session.lock().unwrap();
-            let pushed = s
-                .running()
-                .and_then(|live| live.push_input(payload.to_vec(), None));
-            if pushed.is_ok() {
-                s.touch();
-                if let Some(a) = s.attached.iter_mut().find(|a| a.id == id) {
-                    a.last_input = Some(session::now());
-                }
+            let pushed = s.queue_input(payload.to_vec(), None);
+            if pushed.is_ok()
+                && let Some(a) = s.attached.iter_mut().find(|a| a.id == id)
+            {
+                a.last_input = Some(session::now());
             }
             pushed
         };
