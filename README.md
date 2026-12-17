@@ -70,13 +70,24 @@ BASELINE=/path/to/older/clankermux node web/packages/clankermux/test/measure/con
 
 See the [exit codes](crates/clankermux/src/skill.md#exit-codes) for timeouts, cancellation and child status.
 
+## Running a command
+
+Start the server with `--log-dir` pointing to a private directory. Command output can contain secrets and does not expire automatically.
+
+```sh
+clankermux api call run '{"argv":["/bin/echo","hello"]}'
+clankermux api call follow '{"session":"<uuid>","after":0,"timeout_ms":1000}'
+```
+
+Use the returned session ID for `follow` or `stop`. Add `"interactive":true` to the launch to get a terminal you can attach to, read and type in. Both modes retain the output log and known exit result, not terminal snapshots. See [Control](PROTOCOL.md#control) for byte offsets and output encoding.
+
 ## Completed output
 
 With `serve --log-dir DIR`, a control client can recover a command after session removal. Use `clankermux api call record '{"session":"<uuid>","after":0,"max_bytes":36864}'` to read the exit status and the last 36 KiB of PTY output as filtered text. The server publishes `<id>.exit` only after flushing the log and checks its final byte count before returning the record. Earlier exit files lack that count and remain available on disk only.
 
 ## Parks
 
-`serve` parks each session so that a server that dies without a signal restores it (PROTOCOL.md, "Persisted state"). A test can shorten the park times, then kill a server soon after typing and find the line parked: `clankermux serve --park-timing 300,0.2,0.2,1`.
+`serve` parks sessions started with `create` so that a server that dies without a signal restores it (PROTOCOL.md, "Persisted state"). A test can shorten the park times, then kill a server soon after typing and find the line parked: `clankermux serve --park-timing 300,0.2,0.2,1`.
 
 ## Release
 

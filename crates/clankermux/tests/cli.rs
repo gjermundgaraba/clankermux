@@ -86,10 +86,8 @@ impl Term {
         command.extend(args.iter().map(ToString::to_string));
         let (pty, child) =
             server::pty::spawn(&command, server.dir.path(), &BTreeMap::new(), cols, rows).unwrap();
-        // SAFETY: the master is an owned, non-blocking fd registered once.
-        let master = unsafe { AsyncFd::register(pty.master) }.unwrap();
         Term {
-            master,
+            master: pty.master,
             seen: Vec::new(),
             child,
         }
@@ -1483,6 +1481,231 @@ async fn serve_configures_ring_and_scrollback() {
     ] {
         let (code, _, err) = run_on(sock, args).await;
         assert_eq!(code, 2, "{args:?}: {err}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_share_follow_but_only_interactive_runs_have_a_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("logs");
+    let args = ["--log-dir", logs.to_str().unwrap(), "--preserve-env"];
+    let mut server = serve_with(dir.path(), &args);
+    let conn = connect_when_up(dir.path()).await;
+    let wizard: Started = conn
+        .call("run", json!({
+            "argv": ["/bin/sh", "-c", r#"printf 'Choice? '; read answer; printf 'Chose %s' "$answer""#],
+            "interactive": true
+        }))
+        .await.unwrap();
+    let pending = conn
+        .begin(
+            "follow",
+            json!({"session":wizard.session,"after":0,"timeout_ms":30000}),
+        )
+        .unwrap();
+    let plain: Started = conn
+        .call("run", json!({
+            "argv": ["/bin/sh", "-c", r#"if test -t 1 || read line; then exit 99; fi; printf '%s' "$VALUE"; printf '!' >/dev/stdout; printf '?' >&2; exit 7"#],
+            "env": {"VALUE": "ready"}
+        }))
+        .await.unwrap();
+    let result: Progress = conn
+        .call(
+            "follow",
+            json!({"session":plain.session,"after":0,"timeout_ms":5000}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.exit, Some(Exit::Code { code: 7 }));
+    assert_eq!(std::fs::read(&plain.log).unwrap(), b"ready!?");
+    assert_eq!(result.next_offset, 7);
+    assert!(!result.incomplete);
+    let page: Page = conn.call("list", json!({})).await.unwrap();
+    assert_eq!(page.sessions.len(), 1);
+    assert_eq!(page.sessions[0].id, wizard.session);
+    let cancelled: Cancelled = conn
+        .call("cancel", json!({"id":pending.id()}))
+        .await
+        .unwrap();
+    assert!(cancelled.cancelled);
+    assert!(conn.finish(pending).await.is_err());
+    let _: Waited = conn
+        .call(
+            "wait",
+            json!({
+                "session": wizard.session,
+                "until": {"output": {"text": "Choice?"}},
+                "after": {"offset": 0, "marker": 0},
+                "timeout_ms": 5000
+            }),
+        )
+        .await
+        .unwrap();
+    let ready: Progress = conn
+        .call("follow", json!({"session":wizard.session,"after":0}))
+        .await
+        .unwrap();
+    assert!(ready.exit.is_none());
+    let _: Sent = conn
+        .call("send", json!({"session":wizard.session,"text":"blue\n"}))
+        .await
+        .unwrap();
+    let reply = json!({"session":wizard.session,"after":ready.next_offset,"timeout_ms":5000});
+    let chosen: Progress = conn.call("follow", &reply).await.unwrap();
+    assert_eq!(chosen.exit, Some(Exit::Code { code: 0 }));
+    assert!(
+        base64::engine::general_purpose::STANDARD
+            .decode(&chosen.data)
+            .unwrap()
+            .ends_with(b"Chose blue")
+    );
+    server.kill().await.unwrap();
+    let _restart = serve_with(dir.path(), &args);
+    let conn = connect_when_up(dir.path()).await;
+    let page: Page = conn.call("list", json!({})).await.unwrap();
+    assert_eq!(page.sessions, []);
+    let recovered: Progress = conn.call("follow", &reply).await.unwrap();
+    assert_eq!(recovered, chosen);
+    let last: Progress = conn
+        .call(
+            "follow",
+            json!({"session":plain.session,"after":0,"max_bytes":1}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (last.start_offset, last.next_offset, last.data),
+        (6, 7, "Pw==".into())
+    );
+    std::fs::write(plain.log, b"rea").unwrap();
+    let damaged: Progress = conn
+        .call("follow", json!({"session":plain.session,"after":0}))
+        .await
+        .unwrap();
+    assert_eq!(damaged.exit, result.exit);
+    assert!(damaged.incomplete);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_reap_background_children_on_exit_and_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let _server = serve_with(dir.path(), &["--log-dir", dir.path().to_str().unwrap()]);
+    let conn = connect_when_up(dir.path()).await;
+    let mut runs = Vec::new();
+    for (n, interactive, stop) in [
+        (1, false, false),
+        (2, false, true),
+        (3, true, true),
+        (4, true, false),
+    ] {
+        let marker = dir.path().join(format!("orphan-{n}"));
+        let ready = dir.path().join(format!("ready-{n}"));
+        let script = format!(
+            "set -m; (trap '' HUP; touch ready-{n}; sleep 1; touch orphan-{n}) & while ! test -f ready-{n}; do sleep .01; done; {}",
+            if stop { "wait" } else { "exit 3" }
+        );
+        let job: Started = conn
+            .call(
+                "run",
+                json!({"argv":["/bin/bash","-c",script],"cwd":dir.path(),"interactive":interactive}),
+            )
+            .await
+            .unwrap();
+        if stop {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while !ready.exists() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let _: Empty = conn
+                .call("stop", json!({"session":job.session}))
+                .await
+                .unwrap();
+        }
+        let result: Progress = conn
+            .call(
+                "follow",
+                json!({"session":job.session,"after":0,"timeout_ms":3000}),
+            )
+            .await
+            .unwrap();
+        if stop {
+            assert!(matches!(result.exit, Some(Exit::Signal { .. })));
+        } else {
+            assert_eq!(result.exit, Some(Exit::Code { code: 3 }));
+        }
+        runs.push(marker);
+    }
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    for marker in runs {
+        assert!(!marker.exists(), "{marker:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_report_exit_despite_an_open_descriptor_and_failed_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let _server = serve_with(
+        dir.path(),
+        &[
+            "--log-dir",
+            dir.path().to_str().unwrap(),
+            "--remove-grace-ms",
+            "0",
+        ],
+    );
+    let conn = connect_when_up(dir.path()).await;
+    for interactive in [false, true] {
+        let script = "import os, subprocess, sys, time
+while not os.path.exists('release'):
+    time.sleep(.01)
+subprocess.Popen([sys.executable,'-c','import time; time.sleep(3)'],start_new_session=True)
+print('done')
+sys.exit(9)";
+        let job: Started = conn
+            .call(
+                "run",
+                json!({
+                    "argv":["python3","-c",script],
+                    "interactive":interactive, "cwd":dir.path()
+                }),
+            )
+            .await
+            .unwrap();
+        let marker = dir.path().join(format!("{}.exit", job.session));
+        std::fs::create_dir(marker).unwrap();
+        let release = dir.path().join("release");
+        std::fs::write(&release, b"").unwrap();
+        let query = json!({"session":job.session,"after":0,"timeout_ms":2000});
+        let first: Progress = conn.call("follow", &query).await.unwrap();
+        assert_eq!(first.exit, Some(Exit::Code { code: 9 }));
+        assert!(first.unsaved, "{first:?}");
+        // macOS drains and revokes the controlling terminal when the session leader exits.
+        if !interactive || cfg!(target_os = "linux") {
+            assert!(first.incomplete, "{first:?}");
+        }
+        assert!(
+            base64::engine::general_purpose::STANDARD
+                .decode(&first.data)
+                .unwrap()
+                .starts_with(b"done")
+        );
+        std::fs::remove_file(release).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let page: Page = conn.call("list", json!({})).await.unwrap();
+                if page.sessions.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let later: Progress = conn.call("follow", &query).await.unwrap();
+        assert_eq!(later, first);
     }
 }
 

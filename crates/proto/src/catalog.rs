@@ -7,9 +7,10 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     AckParams, Acked, CancelParams, Cancelled, ChannelKind, CreateParams, DetachParams, Empty,
-    ErrorCode, FrameType, LabelParams, ListParams, Page, Payload, Read, ReadParams, RecordParams,
-    Recorded, ResizeParams, SendParams, Sent, Session, SessionParams, SignalParams,
-    SubscribeParams, Subscribed, Tail, TailParams, VERSION, WaitParams, Waited,
+    ErrorCode, FollowParams, FrameType, LabelParams, ListParams, Page, Payload, Progress, Read,
+    ReadParams, RecordParams, Recorded, ResizeParams, RunParams, SendParams, Sent, Session,
+    SessionParams, SignalParams, Started, SubscribeParams, Subscribed, Tail, TailParams, VERSION,
+    WaitParams, Waited,
 };
 
 pub(crate) const VECTORS: &str = include_str!("../vectors/messages.json");
@@ -216,6 +217,18 @@ macro_rules! methods {
 }
 
 methods! {
+    Run "run" Mutation Control (RunParams) -> Started,
+        errors [InvalidRequest, LimitExceeded, Internal],
+        examples [("params/run", "started/basic")],
+        "Starts a logged command. Only interactive commands allocate a terminal.";
+    Follow "follow" Read Control (FollowParams) -> Progress,
+        errors [InvalidRequest, NoSuchSession, Cancelled, Internal],
+        examples [("params/follow", "progress/basic")],
+        "Waits for exit or a timeout and returns a bounded suffix of the command log.";
+    Stop "stop" Mutation Control (SessionParams) -> Empty,
+        errors [InvalidRequest, NoSuchSession],
+        examples [("params/stop", "empty/basic")],
+        "Requests termination of a running command. Use follow to confirm its exit.";
     Create "create" Mutation Control (CreateParams) -> Session,
         errors [InvalidRequest, LimitExceeded, Internal],
         examples [("params/create", "session/created")],

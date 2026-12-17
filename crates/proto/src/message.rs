@@ -119,7 +119,7 @@ pub enum ErrorCode {
     InvalidRequest,
     /// `label`, `text`, `attachments` or the reply size limit exceeded, or a snapshot failed.
     LimitExceeded,
-    /// No session (or completed log for `record`) has the id.
+    /// No matching session, command or completed record.
     NoSuchSession,
     /// `detach` named no open attachment of the session.
     NoSuchAttachment,
@@ -437,6 +437,60 @@ pub struct Tail {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunParams {
+    pub argv: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<BTreeMap<String, String>>,
+    /// Allocate a joinable PTY. Otherwise stdin is EOF.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interactive: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Started {
+    pub session: String,
+    /// Path on the server to the merged output.
+    pub log: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FollowParams {
+    pub session: String,
+    /// Exclusive count of bytes already consumed by this reader.
+    pub after: u64,
+    /// Wait up to this long for exit before reading. Default zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(max = 300_000))]
+    pub timeout_ms: Option<u64>,
+    /// Return at most this many of the newest bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = TAIL_MAX_BYTES))]
+    pub max_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Progress {
+    /// Absent while running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit: Option<Exit>,
+    /// Merged output as base64, without terminal filtering.
+    pub data: String,
+    /// Greater than the requested offset when the response omitted bytes.
+    pub start_offset: u64,
+    pub next_offset: u64,
+    /// Output was lost, independently of whether the exit is known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
+    /// The server could not persist this result. It is available only until restart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsaved: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateParams {
@@ -598,7 +652,7 @@ pub enum ReadScope {
     LastCommand,
 }
 
-/// Default stream bytes for `tail` and maximum for `record`.
+/// Default stream bytes for `tail` and maximum for `record` and `follow`.
 pub const TAIL_MAX_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

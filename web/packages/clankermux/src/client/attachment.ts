@@ -180,7 +180,10 @@ export class Attachment {
           throw ClientError.protocol("SNAPSHOT_END before FINISH");
         }
         const term = decoder.release()!;
-        this.state = { kind: "streaming", term };
+        this.state =
+          this.session?.status === "exited"
+            ? { kind: "ended", term, serverClosed: false }
+            : { kind: "streaming", term };
         for (const f of held) {
           this.step(f, actions);
         }

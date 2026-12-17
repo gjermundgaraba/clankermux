@@ -25,6 +25,8 @@ A usable PTY is required. Run `"$verify" attach` to drive the native release CLI
 - **Check independent PTY behavior.** Run `cargo test -p clankermux --test cli` for terminal reset, literal detach prefix, clipped repaint, reconnect, signals and exits.
 - **Share and resize.** Run `cargo test -p server --test attachments`. Check both viewers, all three policies, the channel that owns size and the effect of closing one channel.
 - **Resume.** Run `cargo test -p server --test attach` for retained output, an expired cursor, a slow viewer and a fresh snapshot. A rejected future marker must leave the original size, marker and attachment list unchanged even if `OPEN` requests a resize. Run `cargo test -p client --test live --test loss` to check that native clients converge after link cuts and load a fresh snapshot when the ring no longer covers the gap. Compare with the lost-connection browser test in the [demo recipe](browser.md).
+- **Fall behind during output.** In the server's `gap_when_the_client_falls_behind` test, pause one viewer and let the other drain each burst. The fast viewer and log must match the entire output byte for byte. Check that `tail` reports the missing prefix and the slow viewer gets a `GAP`, the final screen and exit code 37.
+- **Reconnect after exit.** Run `pnpm -C web/packages/clankermux exec vitest run test/client/worker.test.ts`. When the replacement snapshot includes the exit, the viewer must show the result again after reconnect. Resuming past the final marker would leave it waiting for an `EXITED` that never comes.
 
 ## Gotchas
 

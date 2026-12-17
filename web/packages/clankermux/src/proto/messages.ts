@@ -50,6 +50,17 @@ export type FrameType = (typeof FrameType)[keyof typeof FrameType];
 
 /** Each method's params and result. */
 export interface Methods {
+  /** Starts a logged command. Only interactive commands allocate a terminal. */
+  run: { params: RunParams; result: Started };
+  /**
+   * Waits for exit or a timeout and returns a bounded suffix of the command
+   * log.
+   */
+  follow: { params: FollowParams; result: Progress };
+  /**
+   * Requests termination of a running command. Use follow to confirm its exit.
+   */
+  stop: { params: SessionParams; result: Empty };
   /** Starts a session: a program on a new PTY. */
   create: { params: CreateParams; result: Session };
   /** A page of sessions, ordered by id, without their records. */
@@ -318,7 +329,7 @@ export type ErrorCode =
    * snapshot failed.
    */
   | "limit_exceeded"
-  /** No session (or completed log for `record`) has the id. */
+  /** No matching session, command or completed record. */
   | "no_such_session"
   /** `detach` named no open attachment of the session. */
   | "no_such_attachment"
@@ -422,6 +433,16 @@ export interface Exited {
   seq: number;
   offset: number;
   exit: Exit;
+}
+
+export interface FollowParams {
+  session: string;
+  /** Exclusive count of bytes already consumed by this reader. */
+  after: number;
+  /** Wait up to this long for exit before reading. Default zero. */
+  timeout_ms?: number;
+  /** Return at most this many of the newest bytes. */
+  max_bytes?: number;
 }
 
 /** One frame type. */
@@ -575,6 +596,23 @@ export interface Profile {
 /** The stored states of a program status record (OSC 7501). */
 export type ProgramState = "idle" | "working" | "done" | "blocked" | "error";
 
+export interface Progress {
+  /** Absent while running. */
+  exit?: Exit;
+  /** Merged output as base64, without terminal filtering. */
+  data: string;
+  /** Greater than the requested offset when the response omitted bytes. */
+  start_offset: number;
+  next_offset: number;
+  /** Output was lost, independently of whether the exit is known. */
+  incomplete?: boolean;
+  /**
+   * The server could not persist this result. It is available only until
+   * restart.
+   */
+  unsaved?: boolean;
+}
+
 export type ProgressState = "remove" | "set" | "error" | "indeterminate" | "pause";
 
 export interface Read {
@@ -658,6 +696,14 @@ export interface Resume {
   incarnation: string;
   offset: number;
   marker: number;
+}
+
+export interface RunParams {
+  argv: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  /** Allocate a joinable PTY. Otherwise stdin is EOF. */
+  interactive?: boolean;
 }
 
 export type Scheme = "light" | "dark";
@@ -780,6 +826,12 @@ export type SizePolicy =
   | "smallest"
   /** Only `resize` changes the size. */
   | "fixed";
+
+export interface Started {
+  session: string;
+  /** Path on the server to the merged output. */
+  log: string;
+}
 
 export type Status = "running" | "exited" | "restored";
 

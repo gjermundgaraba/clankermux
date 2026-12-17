@@ -232,7 +232,10 @@ impl<H: Handler + Default> Attachment<H> {
         let term = decoder
             .into_terminal()
             .map_err(|_| Error::Protocol("the decoder's terminal was replaced".into()))?;
-        self.state = State::Streaming(term);
+        self.state = match self.session.as_ref().map(|s| s.status) {
+            Some(proto::Status::Exited) => State::Ended(Some(term)),
+            _ => State::Streaming(term),
+        };
         for frame in held {
             self.step(frame, actions)?;
         }

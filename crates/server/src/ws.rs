@@ -6,29 +6,39 @@ use futures_util::{
     SinkExt, StreamExt,
     stream::{SplitSink, SplitStream},
 };
-use proto::catalog::MethodAccess as Access;
 use proto::{HEADER_LEN, Header, parse_frame};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
-use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
+use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::Registry;
-use crate::connection::{FrameReader, FrameWriter, invalid, serve_with_access};
+use crate::connection::{Access, FrameReader, FrameWriter, invalid, serve_with_access};
 use crate::tls::Tls;
 
 fn proxy_access(request: &Request) -> Result<Access, Option<&'static str>> {
-    match request
-        .headers()
-        .get("x-clankermux-access")
-        .map(HeaderValue::as_bytes)
-    {
-        Some(b"watch") => Ok(Access::Watch),
-        Some(b"interact") => Ok(Access::Interact),
-        Some(b"control") => Ok(Access::Control),
+    let mut values = request.headers().get_all("x-clankermux-access").iter();
+    let value = values.next().ok_or(None)?.to_str().map_err(|_| None)?;
+    if values.next().is_some() {
+        return Err(None);
+    }
+    let (mode, session) = match value.split_once(':') {
+        Some((mode, id)) => {
+            let uuid = uuid::Uuid::try_parse(id).map_err(|_| None)?;
+            if uuid.to_string() != id {
+                return Err(None);
+            }
+            (mode, Some(id.to_owned()))
+        }
+        None => (value, None),
+    };
+    match mode {
+        "watch" => Ok(Access::Watch(session)),
+        "interact" => Ok(Access::Interact(session)),
+        "control" if session.is_none() => Ok(Access::Control),
         _ => Err(None),
     }
 }

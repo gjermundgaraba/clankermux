@@ -715,6 +715,27 @@
     "reason": "detached",
     "message": "taken over"
   },
+  "params/run": {
+    "argv": ["/bin/echo", "ok"]
+  },
+  "started/basic": {
+    "session": "f024766d-23b6-43dc-8155-bde5152d492e",
+    "log": "/tmp/logs/f024766d-23b6-43dc-8155-bde5152d492e.log"
+  },
+  "params/follow": {
+    "session": "f024766d-23b6-43dc-8155-bde5152d492e",
+    "after": 0,
+    "timeout_ms": 1000
+  },
+  "progress/basic": {
+    "exit": { "code": 0 },
+    "data": "b2sK",
+    "start_offset": 0,
+    "next_offset": 3
+  },
+  "params/stop": {
+    "session": "f024766d-23b6-43dc-8155-bde5152d492e"
+  },
   "params/create": {
     "label": "build",
     "argv": [

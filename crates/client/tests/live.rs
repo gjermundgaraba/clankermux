@@ -74,7 +74,7 @@ async fn bootstrap_stream_and_resume() {
     let session: Session = conn
         .call(
             "create",
-            json!({"argv": ["/bin/cat"], "cols": 20, "rows": 5}),
+            json!({"argv": ["/bin/cat"], "cols": 20, "rows": 5, "on_exit": "keep"}),
         )
         .await
         .unwrap();
@@ -170,6 +170,21 @@ async fn bootstrap_stream_and_resume() {
         }
     }
     assert_eq!(a.resume(), None);
+
+    check_final_snapshot(&conn, &open, &mut a).await;
+}
+
+async fn check_final_snapshot(conn: &Connection, open: &Open, live: &mut Attachment) {
+    let mut fresh = Attachment::new();
+    fresh.open(&conn.welcome);
+    let mut rx = conn.open(2, open).unwrap();
+    drive(&mut fresh, &mut rx, |a, _| {
+        a.ended() || a.resume().is_some()
+    })
+    .await;
+    assert!(fresh.ended());
+    assert_eq!(fresh.resume(), None);
+    assert_eq!(text(&mut fresh), text(live));
 }
 
 #[tokio::test(flavor = "multi_thread")]

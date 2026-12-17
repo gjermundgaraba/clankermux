@@ -445,14 +445,18 @@ class Hub {
         : link;
     this.post({ type: "connection", link });
     for (const mount of this.mounts.values()) {
-      mount.link(link);
+      if (!mount.finalScreen) {
+        mount.link(link);
+      }
     }
   }
 
   private statusAll(text: string): void {
     this.statusText = text;
     for (const mount of this.mounts.values()) {
-      mount.status(text);
+      if (!mount.finalScreen) {
+        mount.status(text);
+      }
     }
   }
 
@@ -720,6 +724,13 @@ class Hub {
       for (const mount of this.mounts.values()) {
         mount.disconnected();
       }
+      if (
+        this.mounts.size &&
+        [...this.mounts.values()].every((mount) => mount.finalScreen)
+      ) {
+        this.endClosed(err.close, false);
+        return;
+      }
       if (refusedByServer(err)) {
         this.refuse(err);
       } else {
@@ -737,7 +748,9 @@ class Hub {
       this.event(event);
     };
     try {
-      await this.subscribe(conn);
+      if (!conn.welcome.capabilities.includes("session-scoped")) {
+        await this.subscribe(conn);
+      }
     } catch (error) {
       if (
         gen !== this.generation ||
@@ -1001,8 +1014,17 @@ class Mount {
     this.step({ type: "hub.live", open: this.offer(conn) });
   }
 
+  get finalScreen(): boolean {
+    return (
+      this.snapshot.value === "exited" &&
+      this.snapshot.line.conn.welcome.capabilities.includes("session-scoped")
+    );
+  }
+
   disconnected(): void {
-    this.step({ type: "hub.down" });
+    if (!this.finalScreen) {
+      this.step({ type: "hub.down" });
+    }
   }
 
   private offer(conn: Connection): Open {
@@ -1094,7 +1116,7 @@ class Mount {
     this.setMouseTracking("none");
     if (line) {
       line.conn.release(line.channel);
-      if (!attachment.closed()) {
+      if (!line.conn.closed && !attachment.closed()) {
         line.conn.send(FrameType.Close, line.channel, new Uint8Array());
       }
     }
@@ -1170,6 +1192,9 @@ class Mount {
         break;
       }
       case "closed": {
+        if (this.finalScreen) {
+          break;
+        }
         this.syncMouseTracking();
         this.status(`closed: ${action.reason}`);
         this.step({

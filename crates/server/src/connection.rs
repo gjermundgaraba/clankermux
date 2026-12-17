@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use proto::catalog::{MethodAccess as Access, method_access};
+use proto::catalog::{MethodAccess, method_access};
 use proto::{
     ErrorCode, ErrorMessage, FrameDecoder, FrameType, Header, Hello, Open, Viewport, Welcome,
     encode_json_frame,
@@ -21,6 +21,21 @@ use crate::session::{self, Shared};
 pub const HIGH_WATER: usize = 256 * 1024;
 
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub(crate) enum Access {
+    Control,
+    Watch(Option<String>),
+    Interact(Option<String>),
+}
+
+impl Access {
+    fn session(&self) -> Option<&str> {
+        match self {
+            Self::Control => None,
+            Self::Watch(session) | Self::Interact(session) => session.as_deref(),
+        }
+    }
+}
 
 struct Outgoing {
     frame: Vec<u8>,
@@ -391,7 +406,11 @@ impl Connection {
                 },
                 engine: ghostty_vt::ENGINE.into(),
                 incarnation: self.registry.incarnation.clone(),
-                capabilities: Vec::new(),
+                capabilities: if self.access.session().is_some() {
+                    vec!["session-scoped".into()]
+                } else {
+                    Vec::new()
+                },
                 limits: self.registry.config.limits,
             },
         );
@@ -438,12 +457,17 @@ impl Connection {
     }
 
     fn permits(&self, request: &proto::Request) -> bool {
-        if self.access == Access::Control {
-            return true;
+        if let Some(session) = self.access.session()
+            && (!matches!(
+                request.method.as_str(),
+                "inspect" | "read" | "tail" | "send"
+            ) || request.params["session"].as_str() != Some(session))
+        {
+            return false;
         }
-        match method_access(&request.method) {
-            Some(Access::Watch) => true,
-            Some(Access::Interact) if self.access == Access::Interact => {
+        match (&self.access, method_access(&request.method)) {
+            (Access::Control, _) | (_, Some(MethodAccess::Watch)) => true,
+            (Access::Interact(_), Some(MethodAccess::Interact)) => {
                 let Some(id) = request.params["session"].as_str() else {
                     return false;
                 };
@@ -508,7 +532,17 @@ impl Connection {
                 return;
             }
         };
-        if self.access == Access::Watch {
+        if let Some(session) = self.access.session()
+            && open.session != session
+        {
+            self.writer.error(
+                channel,
+                ErrorCode::ReadOnly,
+                "operation not allowed on this connection",
+            );
+            return;
+        }
+        if matches!(self.access, Access::Watch(_)) {
             open.read_only = true;
         }
         if let Some(size) = &open.viewport
