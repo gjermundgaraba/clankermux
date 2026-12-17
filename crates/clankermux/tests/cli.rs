@@ -1681,7 +1681,11 @@ sys.exit(9)";
         let query = json!({"session":job.session,"after":0,"timeout_ms":2000});
         let first: Progress = conn.call("follow", &query).await.unwrap();
         assert_eq!(first.exit, Some(Exit::Code { code: 9 }));
-        assert!(first.unsaved && first.incomplete);
+        assert!(first.unsaved, "{first:?}");
+        // macOS drains and revokes the controlling terminal when the session leader exits.
+        if !interactive || cfg!(target_os = "linux") {
+            assert!(first.incomplete, "{first:?}");
+        }
         assert!(
             base64::engine::general_purpose::STANDARD
                 .decode(&first.data)
