@@ -16,6 +16,8 @@ pub struct Completion {
     pub offset: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub incomplete: bool,
+    #[serde(skip)]
+    pub unsaved: bool,
 }
 
 pub fn create(dir: &Path, id: &str) -> io::Result<tempfile::NamedTempFile> {
@@ -88,6 +90,7 @@ pub fn progress(
         start_offset: after,
         next_offset: after,
         incomplete: true,
+        unsaved: completion.as_ref().is_some_and(|c| c.unsaved),
     };
     let Ok(file) = open(&dir.join(format!("{id}.log"))) else {
         return Ok(result);

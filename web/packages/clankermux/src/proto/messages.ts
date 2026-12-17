@@ -606,6 +606,11 @@ export interface Progress {
   next_offset: number;
   /** Output was lost, independently of whether the exit is known. */
   incomplete?: boolean;
+  /**
+   * The server could not persist this result. It is available only until
+   * restart.
+   */
+  unsaved?: boolean;
 }
 
 export type ProgressState = "remove" | "set" | "error" | "indeterminate" | "pause";

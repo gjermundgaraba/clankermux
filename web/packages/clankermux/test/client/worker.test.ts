@@ -415,7 +415,7 @@ test("a terminal mounted later sees the connection as it is, up or retrying, and
   });
 });
 
-test("a scoped terminal opens without discovery and keeps the final screen after removal", async () => {
+test("a session-scoped terminal opens without discovery and keeps the final screen after removal", async () => {
   const worker = await start();
   worker.mount(1, "selected");
   const server = await socket(0);

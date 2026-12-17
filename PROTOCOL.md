@@ -120,37 +120,37 @@ server produced them. The exception is a wait: a `follow`, a `wait`, or a `send`
 processed and answered.
 
 <!-- generated: methods -->
-| Method      | Class    | Access   | Params                                                            | Result                                                  | Errors |
-| ----------- | -------- | -------- | ----------------------------------------------------------------- | ------------------------------------------------------- | ------ |
-| `run`       | mutation | control  | `argv, cwd?, env?, interactive?`                                  | `{session, log}`                                        | `invalid_request`, `limit_exceeded`, `internal`, `read_only` |
-| `follow`    | read     | control  | `session, after, timeout_ms?, max_bytes?`                         | `{exit?, data, start_offset, next_offset, incomplete?}` | `invalid_request`, `no_such_session`, `cancelled`, `internal`, `read_only` |
-| `stop`      | mutation | control  | `session`                                                         | `{}`                                                    | `invalid_request`, `no_such_session`, `read_only` |
-| `create`    | mutation | control  | `label?, argv?, cwd?, env?, cols?, rows?, on_exit?, size_policy?` | Session                                                 | `invalid_request`, `limit_exceeded`, `internal`, `read_only` |
-| `list`      | read     | watch    | `after?`                                                          | Page                                                    | `invalid_request` |
-| `inspect`   | read     | watch    | `session`                                                         | Session                                                 | `invalid_request`, `no_such_session` |
-| `end`       | mutation | control  | `session`                                                         | `{}`                                                    | `invalid_request`, `no_such_session`, `not_running`, `signal_failed`, `read_only` |
-| `signal`    | mutation | control  | `session, signal`                                                 | `{}`                                                    | `invalid_request`, `no_such_session`, `not_running`, `signal_failed`, `read_only` |
-| `remove`    | mutation | control  | `session`                                                         | `{}`                                                    | `invalid_request`, `no_such_session`, `running`, `internal`, `read_only` |
-| `label`     | mutation | control  | `session, label`                                                  | Session                                                 | `invalid_request`, `no_such_session`, `limit_exceeded`, `read_only` |
-| `resize`    | mutation | control  | `session, cols?, rows?, policy?`                                  | `{}`                                                    | `invalid_request`, `no_such_session`, `not_running`, `read_only` |
-| `read`      | read     | watch    | `session, scrollback?, format?, scope?`                           | Read                                                    | `invalid_request`, `no_such_session`, `scope_unavailable`, `internal` |
-| `tail`      | read     | watch    | `session, after, max_bytes?`                                      | Tail                                                    | `invalid_request`, `no_such_session`, `internal`, `limit_exceeded` |
-| `record`    | read     | control  | `session, after, max_bytes?`                                      | Recorded                                                | `invalid_request`, `no_such_session`, `internal`, `read_only` |
-| `send`      | mutation | interact | `session, text?, keys?, data?, paste?, wait?`                     | Sent                                                    | `invalid_request`, `no_such_session`, `not_running`, `input_overflow`, `cancelled`, `internal`, `limit_exceeded`, `read_only` |
-| `wait`      | read     | control  | `session, until, after?, timeout_ms?`                             | Waited                                                  | `invalid_request`, `no_such_session`, `not_running`, `cancelled`, `limit_exceeded`, `read_only` |
-| `cancel`    | mutation | control  | `id`                                                              | `{cancelled}`                                           | `invalid_request`, `read_only` |
-| `detach`    | mutation | control  | `session, channel, reason?`                                       | `{}`                                                    | `invalid_request`, `no_such_session`, `no_such_attachment`, `limit_exceeded`, `read_only` |
-| `subscribe` | stream   | watch    | `after?, incarnation?`                                            | Subscribed                                              | `invalid_request` |
-| `ack`       | mutation | control  | `session, record_ids?`                                            | `{record_ids}`                                          | `invalid_request`, `no_such_session`, `read_only` |
-| `describe`  | read     | watch    | `method?`                                                         | Description \| Catalog                                  | `invalid_request` |
+| Method      | Class    | Access   | Params                                                            | Result                                                            | Errors |
+| ----------- | -------- | -------- | ----------------------------------------------------------------- | ----------------------------------------------------------------- | ------ |
+| `run`       | mutation | control  | `argv, cwd?, env?, interactive?`                                  | `{session, log}`                                                  | `invalid_request`, `limit_exceeded`, `internal`, `read_only` |
+| `follow`    | read     | control  | `session, after, timeout_ms?, max_bytes?`                         | `{exit?, data, start_offset, next_offset, incomplete?, unsaved?}` | `invalid_request`, `no_such_session`, `cancelled`, `internal`, `read_only` |
+| `stop`      | mutation | control  | `session`                                                         | `{}`                                                              | `invalid_request`, `no_such_session`, `read_only` |
+| `create`    | mutation | control  | `label?, argv?, cwd?, env?, cols?, rows?, on_exit?, size_policy?` | Session                                                           | `invalid_request`, `limit_exceeded`, `internal`, `read_only` |
+| `list`      | read     | watch    | `after?`                                                          | Page                                                              | `invalid_request` |
+| `inspect`   | read     | watch    | `session`                                                         | Session                                                           | `invalid_request`, `no_such_session` |
+| `end`       | mutation | control  | `session`                                                         | `{}`                                                              | `invalid_request`, `no_such_session`, `not_running`, `signal_failed`, `read_only` |
+| `signal`    | mutation | control  | `session, signal`                                                 | `{}`                                                              | `invalid_request`, `no_such_session`, `not_running`, `signal_failed`, `read_only` |
+| `remove`    | mutation | control  | `session`                                                         | `{}`                                                              | `invalid_request`, `no_such_session`, `running`, `internal`, `read_only` |
+| `label`     | mutation | control  | `session, label`                                                  | Session                                                           | `invalid_request`, `no_such_session`, `limit_exceeded`, `read_only` |
+| `resize`    | mutation | control  | `session, cols?, rows?, policy?`                                  | `{}`                                                              | `invalid_request`, `no_such_session`, `not_running`, `read_only` |
+| `read`      | read     | watch    | `session, scrollback?, format?, scope?`                           | Read                                                              | `invalid_request`, `no_such_session`, `scope_unavailable`, `internal` |
+| `tail`      | read     | watch    | `session, after, max_bytes?`                                      | Tail                                                              | `invalid_request`, `no_such_session`, `internal`, `limit_exceeded` |
+| `record`    | read     | control  | `session, after, max_bytes?`                                      | Recorded                                                          | `invalid_request`, `no_such_session`, `internal`, `read_only` |
+| `send`      | mutation | interact | `session, text?, keys?, data?, paste?, wait?`                     | Sent                                                              | `invalid_request`, `no_such_session`, `not_running`, `input_overflow`, `cancelled`, `internal`, `limit_exceeded`, `read_only` |
+| `wait`      | read     | control  | `session, until, after?, timeout_ms?`                             | Waited                                                            | `invalid_request`, `no_such_session`, `not_running`, `cancelled`, `limit_exceeded`, `read_only` |
+| `cancel`    | mutation | control  | `id`                                                              | `{cancelled}`                                                     | `invalid_request`, `read_only` |
+| `detach`    | mutation | control  | `session, channel, reason?`                                       | `{}`                                                              | `invalid_request`, `no_such_session`, `no_such_attachment`, `limit_exceeded`, `read_only` |
+| `subscribe` | stream   | watch    | `after?, incarnation?`                                            | Subscribed                                                        | `invalid_request` |
+| `ack`       | mutation | control  | `session, record_ids?`                                            | `{record_ids}`                                                    | `invalid_request`, `no_such_session`, `read_only` |
+| `describe`  | read     | watch    | `method?`                                                         | Description \| Catalog                                            | `invalid_request` |
 <!-- end generated -->
 
 - `run` requires `serve --log-dir DIR`. Pass an argument vector, not a shell
   string. It returns `{session, log}`: a fresh UUID and the output path on
   the host. `cwd` and `env` work as for `create`. With no `interactive` flag,
-  the command sees EOF on stdin and writes stdout and stderr to the same
-  file. It has no screen, does not appear in `list` or session events and
-  cannot be opened. With `interactive: true` it gets a new PTY with the
+  the command sees EOF on stdin. The server reads stdout and stderr
+  from one pipe into the log. The command has no screen, does not appear
+  in `list` or session events and cannot be opened. With `interactive: true` it gets a new PTY with the
   defaults of `create`. Use that same UUID for `OPEN`, `send` and `read`.
   Neither kind of command saves a screen on disk.
 - `follow` waits up to `timeout_ms` (0 by default, at most 300000) for a
@@ -159,16 +159,21 @@ processed and answered.
   before encoding, including terminal escapes. A `start_offset` above
   `after` marks skipped output. Each reader passes its own `next_offset` as
   the next `after`. A missing or damaged log may yield `incomplete: true`
-  even with a known `exit`. A completed command remains readable after
-  terminal removal and server restart while its log and exit record exist.
+  even with a known `exit`. If the server cannot save the exit record,
+  it returns `unsaved: true` and keeps the result in memory until restart.
+  A completed command remains readable after terminal removal and server
+  restart while its log and exit record exist.
   Without a live command or a recorded exit, `no_such_session` means
   the outcome is unknown. Check the log path returned by `run` for any
   surviving bytes. Cancelling a follow never stops the command.
 - `stop` requests SIGTERM for the command's process groups. After five
   seconds the server escalates to SIGKILL. Normal exit also cleans up
   remaining groups in the same POSIX session, including background
-  jobs. A process that starts its own session leaves this boundary. Only `follow` returning an `exit` confirms
-  completion. The server does not automatically expire command logs.
+  jobs. A process that starts its own session leaves this boundary. If
+  a writer still holds the pipe or PTY open 500 ms after the leader
+  exits and cleanup finishes, the server stops reading and reports
+  `incomplete: true`. Only `follow` returning an `exit` confirms completion.
+  The server does not automatically expire command logs.
 - `create`: `argv` defaults to the user's login shell, `cwd` to the server
   user's home directory, `cols` to 80, `rows` to 24, `on_exit` to `remove`,
   `size_policy` to `latest`.

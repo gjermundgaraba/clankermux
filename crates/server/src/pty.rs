@@ -8,10 +8,11 @@ use std::sync::Mutex;
 
 use rustix::process::{Pid, Signal, getpgid, kill_process_group};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+use tokio::io::unix::AsyncFd;
 use tokio::process::{Child, Command};
 
 pub struct Pty {
-    pub master: OwnedFd,
+    pub master: AsyncFd<OwnedFd>,
     pub slave_path: String,
 }
 
@@ -30,20 +31,28 @@ pub(crate) fn spawn_plain(
     argv: &[String],
     cwd: &Path,
     env: &BTreeMap<String, String>,
-    log: &std::fs::File,
-) -> io::Result<Child> {
+) -> io::Result<(AsyncFd<OwnedFd>, Child)> {
+    let (reader, writer) = std::io::pipe()?;
+    let reader = register(reader.into())?;
     let _spawning = ONE_AT_A_TIME.lock().unwrap();
     let mut command = command(argv, cwd, env)?;
     // SAFETY: setsid is async-signal-safe between fork and exec.
     unsafe {
         command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(Into::into));
     }
-    command
+    let child = command
         .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log.try_clone()?)
+        .stdout(writer.try_clone()?)
+        .stderr(writer)
         .kill_on_drop(true)
-        .spawn()
+        .spawn()?;
+    Ok((reader, child))
+}
+
+fn register(fd: OwnedFd) -> io::Result<AsyncFd<OwnedFd>> {
+    rustix::io::ioctl_fionbio(&fd, true)?;
+    // SAFETY: the owned non-blocking descriptor is registered once before spawn.
+    unsafe { AsyncFd::register(fd) }.map_err(Into::into)
 }
 
 pub fn spawn(
@@ -83,7 +92,7 @@ pub fn spawn(
             Ok(())
         });
     }
-    rustix::io::ioctl_fionbio(&master, true)?;
+    let master = register(master)?;
     let child = command.spawn()?;
     Ok((Pty { master, slave_path }, child))
 }

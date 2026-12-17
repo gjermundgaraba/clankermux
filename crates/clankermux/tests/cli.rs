@@ -86,10 +86,8 @@ impl Term {
         command.extend(args.iter().map(ToString::to_string));
         let (pty, child) =
             server::pty::spawn(&command, server.dir.path(), &BTreeMap::new(), cols, rows).unwrap();
-        // SAFETY: the master is an owned, non-blocking fd registered once.
-        let master = unsafe { AsyncFd::register(pty.master) }.unwrap();
         Term {
-            master,
+            master: pty.master,
             seen: Vec::new(),
             child,
         }
@@ -1507,7 +1505,7 @@ async fn commands_share_follow_but_only_interactive_runs_have_a_screen() {
         .unwrap();
     let plain: Started = conn
         .call("run", json!({
-            "argv": ["/bin/sh", "-c", r#"if test -t 1 || read line; then exit 99; fi; printf '%s' "$VALUE"; printf '!' >&2; exit 7"#],
+            "argv": ["/bin/sh", "-c", r#"if test -t 1 || read line; then exit 99; fi; printf '%s' "$VALUE"; printf '!' >/dev/stdout; printf '?' >&2; exit 7"#],
             "env": {"VALUE": "ready"}
         }))
         .await.unwrap();
@@ -1519,8 +1517,8 @@ async fn commands_share_follow_but_only_interactive_runs_have_a_screen() {
         .await
         .unwrap();
     assert_eq!(result.exit, Some(Exit::Code { code: 7 }));
-    assert_eq!(std::fs::read(&plain.log).unwrap(), b"ready!");
-    assert_eq!(result.next_offset, 6);
+    assert_eq!(std::fs::read(&plain.log).unwrap(), b"ready!?");
+    assert_eq!(result.next_offset, 7);
     assert!(!result.incomplete);
     let page: Page = conn.call("list", json!({})).await.unwrap();
     assert_eq!(page.sessions.len(), 1);
@@ -1577,7 +1575,7 @@ async fn commands_share_follow_but_only_interactive_runs_have_a_screen() {
         .unwrap();
     assert_eq!(
         (last.start_offset, last.next_offset, last.data),
-        (5, 6, "IQ==".into())
+        (6, 7, "Pw==".into())
     );
     std::fs::write(plain.log, b"rea").unwrap();
     let damaged: Progress = conn
@@ -1643,6 +1641,67 @@ async fn commands_reap_background_children_on_exit_and_stop() {
     tokio::time::sleep(Duration::from_millis(1200)).await;
     for marker in runs {
         assert!(!marker.exists(), "{marker:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_report_exit_despite_an_open_descriptor_and_failed_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let _server = serve_with(
+        dir.path(),
+        &[
+            "--log-dir",
+            dir.path().to_str().unwrap(),
+            "--remove-grace-ms",
+            "0",
+        ],
+    );
+    let conn = connect_when_up(dir.path()).await;
+    for interactive in [false, true] {
+        let script = "import os, subprocess, sys, time
+while not os.path.exists('release'):
+    time.sleep(.01)
+subprocess.Popen([sys.executable,'-c','import time; time.sleep(3)'],start_new_session=True)
+print('done')
+sys.exit(9)";
+        let job: Started = conn
+            .call(
+                "run",
+                json!({
+                    "argv":["python3","-c",script],
+                    "interactive":interactive, "cwd":dir.path()
+                }),
+            )
+            .await
+            .unwrap();
+        let marker = dir.path().join(format!("{}.exit", job.session));
+        std::fs::create_dir(marker).unwrap();
+        let release = dir.path().join("release");
+        std::fs::write(&release, b"").unwrap();
+        let query = json!({"session":job.session,"after":0,"timeout_ms":2000});
+        let first: Progress = conn.call("follow", &query).await.unwrap();
+        assert_eq!(first.exit, Some(Exit::Code { code: 9 }));
+        assert!(first.unsaved && first.incomplete);
+        assert!(
+            base64::engine::general_purpose::STANDARD
+                .decode(&first.data)
+                .unwrap()
+                .starts_with(b"done")
+        );
+        std::fs::remove_file(release).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let page: Page = conn.call("list", json!({})).await.unwrap();
+                if page.sessions.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let later: Progress = conn.call("follow", &query).await.unwrap();
+        assert_eq!(later, first);
     }
 }
 

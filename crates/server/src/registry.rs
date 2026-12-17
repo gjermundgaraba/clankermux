@@ -35,11 +35,6 @@ use crate::stream::Stream;
 
 pub type Fail = (ErrorCode, String);
 
-enum PtyEnd {
-    Logged,
-    Unlogged,
-}
-
 const RETAINED_FRAMES: u64 = 2;
 const PAGE_MARGIN: usize = 4096;
 const PTY_READ_BUDGET: usize = 256 * 1024;
@@ -533,7 +528,9 @@ impl Registry {
         let registry = self.clone();
         let id = snapshot.id.clone();
         tokio::spawn(async move {
-            let result = terminal.wait(&registry, child, log, None).await;
+            let result = runner::Output::Terminal(terminal)
+                .wait(&registry, child, log, None)
+                .await;
             if !result.incomplete
                 && let Some(dir) = &registry.config.log_dir
                 && let Err(error) = blocking(|| log::publish(dir, &id, &result))
@@ -605,8 +602,7 @@ impl Registry {
         let (pty, child) = pty::spawn(&argv, std::path::Path::new(&cwd), &env, cols, rows)
             .map_err(|e| spawn_error(&argv, e))?;
         let pid = child.id().expect("a just spawned child has a pid");
-        // SAFETY: the master is an owned, non-blocking fd registered once.
-        let master = Arc::new(unsafe { AsyncFd::register(pty.master) }.map_err(internal)?);
+        let master = Arc::new(pty.master);
         let (input, input_rx) = InputQueue::new(proto::cap(limits.input_queue));
         let created = Instant::now();
         let body = Body::Live(Box::new(Live {
@@ -737,14 +733,7 @@ impl Registry {
     }
 
     fn remove_now(&self, id: &str) {
-        let Some(session) = self
-            .state
-            .lock()
-            .unwrap()
-            .sessions
-            .remove(id)
-            .and_then(|entry| entry.terminal().cloned())
-        else {
+        let Some(session) = self.retire(id) else {
             return;
         };
         {
@@ -846,21 +835,32 @@ fn new_terminal(
     Ok(term)
 }
 
-async fn read_pty(
+async fn read_output(
     registry: &Registry,
-    session: &Shared,
-    master: Arc<AsyncFd<OwnedFd>>,
-    input_rx: mpsc::UnboundedReceiver<InputUnit>,
+    session: Option<&Shared>,
+    source: &AsyncFd<OwnedFd>,
     log: Option<File>,
-) -> PtyEnd {
+    exited: &Notify,
+) -> (u64, bool) {
     use tokio::io::AsyncWriteExt;
-    let writer = tokio::spawn(write_input(master.clone(), input_rx));
+    let mut offset = 0;
+    let mut incomplete = false;
+    let deadline = async {
+        exited.notified().await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    tokio::pin!(deadline);
     let mut log = log.map(tokio::fs::File::from_std);
     let mut buf = vec![0u8; 64 * 1024];
     let mut since_yield = 0;
     loop {
-        let Ok(mut guard) = master.readable().await else {
-            log = None;
+        let ready = tokio::select! {
+            biased;
+            () = &mut deadline => Err(io::ErrorKind::TimedOut.into()),
+            ready = source.readable() => ready,
+        };
+        let Ok(mut guard) = ready else {
+            incomplete = true;
             break;
         };
         match guard
@@ -868,26 +868,29 @@ async fn read_pty(
         {
             // EOF, or EIO: how Linux reports the slave side closing.
             Ok(Ok(0)) => break,
-            Ok(Err(err)) if err.raw_os_error() == Some(libc::EIO) => break,
+            Ok(Err(err)) if session.is_some() && err.raw_os_error() == Some(libc::EIO) => break,
             Ok(Err(err)) if err.kind() == io::ErrorKind::Interrupted => {}
             Ok(Err(err)) => {
-                tracing::error!(error = %err, "terminal read failed");
-                log = None;
+                tracing::error!(error = %err, "command output read failed");
+                incomplete = true;
                 break;
             }
             Ok(Ok(n)) => {
+                offset += n as u64;
                 if let Some(file) = &mut log
                     && let Err(err) = file.write_all(&buf[..n]).await
                 {
-                    tracing::error!(error = %err, "terminal log write failed");
+                    tracing::error!(error = %err, "command log write failed");
                     log = None;
                 }
-                let events = {
-                    let mut s = session.lock().unwrap();
-                    s.output(&buf[..n]);
-                    s.take_events()
-                };
-                registry.emit_all(events);
+                if let Some(session) = session {
+                    let events = {
+                        let mut s = session.lock().unwrap();
+                        s.output(&buf[..n]);
+                        s.take_events()
+                    };
+                    registry.emit_all(events);
+                }
                 if log.is_some() {
                     continue;
                 }
@@ -900,18 +903,14 @@ async fn read_pty(
             Err(_would_block) => {}
         }
     }
-    writer.abort();
-    let _ = writer.await;
-    match log {
-        None => PtyEnd::Unlogged,
-        Some(mut file) => match file.flush().await {
-            Ok(()) => PtyEnd::Logged,
-            Err(err) => {
-                tracing::error!(error = %err, "terminal log flush failed");
-                PtyEnd::Unlogged
-            }
-        },
+    let Some(mut file) = log else {
+        return (offset, true);
+    };
+    if let Err(err) = file.flush().await {
+        tracing::error!(error = %err, "command log flush failed");
+        incomplete = true;
     }
+    (offset, incomplete)
 }
 
 async fn write_input(master: Arc<AsyncFd<OwnedFd>>, mut rx: mpsc::UnboundedReceiver<InputUnit>) {
