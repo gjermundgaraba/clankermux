@@ -177,6 +177,8 @@ fn message_vectors() {
             ("page", _) => same::<Page>(json),
             ("read", _) => same::<Read>(json),
             ("tail", _) => same::<Tail>(json),
+            ("started", _) => same::<Started>(json),
+            ("progress", _) => same::<Progress>(json),
             ("recorded", _) => same::<Recorded>(json),
             ("subscribed", _) => same::<Subscribed>(json),
             ("event", _) => same::<Numbered>(json),

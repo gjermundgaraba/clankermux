@@ -27,6 +27,8 @@ Use a clean launch with `/bin/cat` and `/bin/sh`. Run `"$verify" sessions`.
 - **Check daemon settings.** In that suite, `serve_configures_ring_and_scrollback` checks advertised limits, truncated output and invalid settings. `log_survives_session_removal_and_protected_environment_wins` checks that the daemon protects its state directory, passes through a custom variable and publishes the exit marker by the time the exit wait returns. A failed create must leave no log. After `session_removed`, verify `record` returns exit 7 and `AB` for the last three bytes (A, bell, B), then refuses a shortened log.
 - **Simulate a failed log write.** Run `cargo test -p clankermux --test cli a_short_log_is_never_published_as_complete`. The child should deliver 8,004 bytes to the live session. The file size limit should cut the log short and prevent the exit marker from appearing.
 
+- **Run commands.** Use `cargo test -p clankermux --test cli commands_`. Run a prompt with `interactive: true` and an ordinary command together. Only the prompt is listed. Send an answer and check independent `follow` reads before and after restart. Shortening a log must not turn a known exit into an unknown one. Exercise ordinary exit with a background child and explicit `stop` in both modes. No child may write its delayed marker.
+
 ## Gotchas
 
 Default sessions are removed after a grace period. The kept session must still be inspectable after exit. Use the actual ID from this run. A prefix or suffix shorter than four characters is insufficient.

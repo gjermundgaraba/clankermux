@@ -1,3 +1,5 @@
+mod runner;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io;
@@ -114,7 +116,7 @@ pub struct Registry {
 
 #[derive(Default)]
 struct State {
-    sessions: BTreeMap<String, Shared>,
+    sessions: BTreeMap<String, runner::Entry>,
     subscribers: Vec<Writer>,
     seq: u64,
     retained: VecDeque<(u64, Vec<u8>)>,
@@ -198,6 +200,7 @@ impl Registry {
             .unwrap()
             .sessions
             .values()
+            .filter_map(runner::Entry::terminal)
             .cloned()
             .collect()
     }
@@ -242,11 +245,10 @@ impl Registry {
             ..Session::blank(&self.config.limits, body)
         };
         session.announced = crate::session::announced(&session.to_proto(false));
-        self.state
-            .lock()
-            .unwrap()
-            .sessions
-            .insert(info.id.clone(), Arc::new(Mutex::new(session)));
+        self.state.lock().unwrap().sessions.insert(
+            info.id.clone(),
+            runner::Entry::Standalone(Arc::new(Mutex::new(session))),
+        );
         if !dropped.is_empty() {
             self.emit(Event::ProgramStatusRemoved {
                 id: info.id,
@@ -272,6 +274,9 @@ impl Registry {
         let id = {
             let mut s = session.lock().unwrap();
             let changed = s.unparked.take().is_some();
+            if s.managed {
+                return;
+            }
             if let Some(parked) = s.parked() {
                 if changed {
                     let path = parked.snapshot_path.clone();
@@ -317,6 +322,7 @@ impl Registry {
 
     pub async fn stop(self: &Arc<Self>) {
         self.stopping.store(true, Ordering::Release);
+        self.shutdown_commands().await;
         let mut parks = tokio::task::JoinSet::new();
         for session in self.sessions() {
             let registry = self.clone();
@@ -361,6 +367,7 @@ impl Registry {
             .unwrap()
             .sessions
             .get(id)
+            .and_then(runner::Entry::terminal)
             .cloned()
             .ok_or_else(|| (ErrorCode::NoSuchSession, format!("no session {id}")))
     }
@@ -453,7 +460,7 @@ impl Registry {
                 after.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded),
                 std::ops::Bound::Unbounded,
             ))
-            .map(|(_, s)| s)
+            .filter_map(|(_, s)| s.terminal())
         {
             if sessions.len() == page {
                 more = true;
@@ -507,38 +514,87 @@ impl Registry {
         }
     }
 
-    pub fn create(self: &Arc<Self>, params: proto::CreateParams) -> Result<proto::Session, Fail> {
+    pub fn create(
+        self: &Arc<Self>,
+        mut params: proto::CreateParams,
+    ) -> Result<proto::Session, Fail> {
+        let launch = self.prepare(params.argv.take(), params.cwd.take(), params.env.take())?;
+        let log = self
+            .config
+            .log_dir
+            .as_deref()
+            .map(|dir| log::create(dir, &launch.id))
+            .transpose()
+            .map_err(internal)?;
+        let (terminal, child) = self.terminal(launch, params)?;
+        let log = log.map(keep_log);
+        let shared = terminal.session.clone();
+        let snapshot = self.register(&shared);
+        let registry = self.clone();
+        let id = snapshot.id.clone();
+        tokio::spawn(async move {
+            let result = terminal.wait(&registry, child, log, None).await;
+            if !result.incomplete
+                && let Some(dir) = &registry.config.log_dir
+                && let Err(error) = blocking(|| log::publish(dir, &id, &result))
+            {
+                tracing::error!(session = id, %error, "terminal exit status was not recorded");
+            }
+            registry.ended(&shared, result.exit);
+        });
+        Ok(snapshot)
+    }
+
+    fn prepare(
+        &self,
+        argv: Option<Vec<String>>,
+        cwd: Option<String>,
+        env: Option<BTreeMap<String, String>>,
+    ) -> Result<Launch, Fail> {
         if self.is_stopping() {
             return Err((ErrorCode::Internal, "server stopping".into()));
         }
+        let argv = argv.unwrap_or_else(|| self.config.shell.clone());
+        let cwd = cwd.unwrap_or_else(|| self.config.home.to_string_lossy().into_owned());
+        check_command(&argv, &cwd, env.as_ref(), &self.config.limits)?;
+        let mut env = env.unwrap_or_default();
+        if self.config.preserve_env {
+            env.retain(|name, _| std::env::var_os(name).is_none());
+        }
+        Ok(Launch {
+            id: uuid::Uuid::new_v4().to_string(),
+            argv,
+            cwd,
+            env,
+        })
+    }
+
+    fn terminal(
+        &self,
+        launch: Launch,
+        options: proto::CreateParams,
+    ) -> Result<(Terminal, tokio::process::Child), Fail> {
         let limits = &self.config.limits;
-        let label = params.label.unwrap_or_default();
+        let Launch {
+            id,
+            argv,
+            cwd,
+            mut env,
+        } = launch;
+        let label = options.label.unwrap_or_default();
         if label.len() > proto::cap(limits.label) {
             return Err((ErrorCode::LimitExceeded, "label too long".into()));
         }
-        let argv = params.argv.unwrap_or_else(|| self.config.shell.clone());
-        let cwd = params
-            .cwd
-            .unwrap_or_else(|| self.config.home.to_string_lossy().into_owned());
-        check_command(&argv, &cwd, params.env.as_ref(), limits)?;
-        let cols = params.cols.unwrap_or(80);
-        let rows = params.rows.unwrap_or(24);
+        let cols = options.cols.unwrap_or(80);
+        let rows = options.rows.unwrap_or(24);
         check_size(&proto::Size {
             cols,
             rows,
             cell_width: None,
             cell_height: None,
         })?;
-        let id = uuid::Uuid::new_v4().to_string();
-        let log = log::create(self.config.log_dir.as_deref(), &id).map_err(internal)?;
-        let mut env = BTreeMap::from([("TERM".to_string(), "xterm-ghostty".to_string())]);
-        env.extend(
-            params
-                .env
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|(name, _)| !self.config.preserve_env || std::env::var_os(name).is_none()),
-        );
+        env.entry("TERM".into())
+            .or_insert_with(|| "xterm-ghostty".into());
         env.insert("CLANKERMUX_SESSION".into(), id.clone());
         env.insert(
             "CLANKERMUX_SOCKET".into(),
@@ -547,22 +603,10 @@ impl Registry {
 
         let term = new_terminal(cols, rows, limits, &self.config.version).map_err(internal)?;
         let (pty, child) = pty::spawn(&argv, std::path::Path::new(&cwd), &env, cols, rows)
-            .map_err(|e| match e.kind() {
-                io::ErrorKind::NotFound
-                | io::ErrorKind::PermissionDenied
-                | io::ErrorKind::NotADirectory => (
-                    ErrorCode::InvalidRequest,
-                    format!("cannot start {argv:?}: {e}"),
-                ),
-                _ => internal(e),
-            })?;
+            .map_err(|e| spawn_error(&argv, e))?;
         let pid = child.id().expect("a just spawned child has a pid");
         // SAFETY: the master is an owned, non-blocking fd registered once.
         let master = Arc::new(unsafe { AsyncFd::register(pty.master) }.map_err(internal)?);
-        let log = log.map(|mut file| {
-            file.disable_cleanup(true);
-            file.into_file()
-        });
         let (input, input_rx) = InputQueue::new(proto::cap(limits.input_queue));
         let created = Instant::now();
         let body = Body::Live(Box::new(Live {
@@ -585,60 +629,50 @@ impl Registry {
             label,
             argv,
             cwd,
-            on_exit: params.on_exit.unwrap_or(OnExit::Remove),
+            on_exit: options.on_exit.unwrap_or(OnExit::Remove),
             created_at: now(),
-            size_policy: params.size_policy.unwrap_or(SizePolicy::Latest),
+            size_policy: options.size_policy.unwrap_or(SizePolicy::Latest),
             unparked: Some(Unparked::at(created)),
             ..Session::blank(limits, body)
         };
-        let (shared, snapshot) = self.register(session);
-        let registry = self.clone();
-        tokio::spawn(async move {
-            let (end, exit) = tokio::join!(
-                read_pty(&registry, &shared, master, input_rx, log),
-                wait_child(&shared, child),
-            );
-            registry.ended(&shared, end, exit);
-        });
-        Ok(snapshot)
+        Ok((
+            Terminal {
+                session: Arc::new(Mutex::new(session)),
+                master,
+                input_rx,
+            },
+            child,
+        ))
     }
 
-    fn register(self: &Arc<Self>, session: Session) -> (Shared, proto::Session) {
-        let snapshot = session.to_proto(false);
-        let due = session.park_due.clone();
-        let shared = Arc::new(Mutex::new(session));
-        self.state
-            .lock()
-            .unwrap()
-            .sessions
-            .insert(snapshot.id.clone(), shared.clone());
+    fn register(self: &Arc<Self>, shared: &Shared) -> proto::Session {
+        let (snapshot, due) = {
+            let session = shared.lock().unwrap();
+            (session.to_proto(false), session.park_due.clone())
+        };
+        self.state.lock().unwrap().sessions.insert(
+            snapshot.id.clone(),
+            runner::Entry::Standalone(shared.clone()),
+        );
         self.emit(Event::SessionCreated {
             session: snapshot.clone(),
         });
         tokio::spawn(park_when_due(
             Arc::downgrade(self),
-            Arc::downgrade(&shared),
+            Arc::downgrade(shared),
             due,
             self.shutdown.clone(),
         ));
-        (shared, snapshot)
+        snapshot
     }
 
-    fn ended(self: &Arc<Self>, session: &Shared, end: PtyEnd, exit: Exit) {
-        let (id, offset) = {
-            let s = session.lock().unwrap();
-            (s.id.clone(), s.cursor().offset)
-        };
-        if let (PtyEnd::Logged, Some(dir)) = (end, &self.config.log_dir)
-            && let Err(error) = blocking(|| log::finish(dir, &id, &exit, offset))
-        {
-            tracing::error!(session = id, %error, "terminal exit status was not recorded");
-        }
+    fn ended(self: &Arc<Self>, session: &Shared, exit: Exit) {
         let mut s = session.lock().unwrap();
         let snapshot = s.end(exit);
         let events = s.take_events();
         drop(s);
         self.emit_all(events);
+        let id = snapshot.id.clone();
         let remove = snapshot.on_exit == OnExit::Remove;
         self.emit(Event::SessionExited { session: snapshot });
         if self.is_stopping() {
@@ -703,7 +737,14 @@ impl Registry {
     }
 
     fn remove_now(&self, id: &str) {
-        let Some(session) = self.state.lock().unwrap().sessions.remove(id) else {
+        let Some(session) = self
+            .state
+            .lock()
+            .unwrap()
+            .sessions
+            .remove(id)
+            .and_then(|entry| entry.terminal().cloned())
+        else {
             return;
         };
         {
@@ -714,6 +755,36 @@ impl Registry {
         }
         park::remove(&self.sessions_dir(), id);
         self.emit(Event::SessionRemoved { id: id.to_string() });
+    }
+}
+
+struct Launch {
+    id: String,
+    argv: Vec<String>,
+    cwd: String,
+    env: BTreeMap<String, String>,
+}
+
+struct Terminal {
+    session: Shared,
+    master: Arc<AsyncFd<OwnedFd>>,
+    input_rx: mpsc::UnboundedReceiver<InputUnit>,
+}
+
+fn keep_log(mut file: tempfile::NamedTempFile) -> File {
+    file.disable_cleanup(true);
+    file.into_file()
+}
+
+fn spawn_error(argv: &[String], e: io::Error) -> Fail {
+    match e.kind() {
+        io::ErrorKind::NotFound
+        | io::ErrorKind::PermissionDenied
+        | io::ErrorKind::NotADirectory => (
+            ErrorCode::InvalidRequest,
+            format!("cannot start {argv:?}: {e}"),
+        ),
+        _ => internal(e),
     }
 }
 
@@ -841,12 +912,6 @@ async fn read_pty(
             }
         },
     }
-}
-
-async fn wait_child(session: &Shared, mut child: tokio::process::Child) -> Exit {
-    let exit = child.wait().await.map_or(Exit::Code { code: -1 }, exit_of);
-    session.lock().unwrap().live_mut().unwrap().pid = None;
-    exit
 }
 
 async fn write_input(master: Arc<AsyncFd<OwnedFd>>, mut rx: mpsc::UnboundedReceiver<InputUnit>) {

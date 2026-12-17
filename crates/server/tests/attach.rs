@@ -370,32 +370,69 @@ async fn exit_ends_the_stream_and_removal_closes() {
 #[tokio::test(flavor = "multi_thread")]
 async fn gap_when_the_client_falls_behind() {
     const RING: u64 = 1536 * 1024;
-    const BURST_WITHIN_RING_BEYOND_IN_FLIGHT: usize = 1_050_000;
-    const BURST_BEYOND_RING: usize = 2_250_000;
-    let server = start(Limits {
-        ring: RING,
-        ..fast_limits()
-    });
+    const BURST: usize = 1_050_000;
+    let logs = tempfile::tempdir().unwrap();
+    let server = Server::start_with_log(
+        Limits {
+            ring: RING,
+            remove_grace: 60_000,
+            ..fast_limits()
+        },
+        Some(logs.path().to_owned()),
+    );
     let mut c = client(&server).await;
+    let mut fast = client(&server).await;
     let mut events = client(&server).await;
     events.ok("subscribe", json!({})).await;
     let script = format!(
-        "read go; head -c {BURST_WITHIN_RING_BEYOND_IN_FLIGHT} /dev/zero | tr '\\0' y; echo; \
-         echo FIRST-DONE; read go; head -c {BURST_BEYOND_RING} /dev/zero | tr '\\0' y"
+        "for byte in x y z; do read go; head -c {BURST} /dev/zero | tr '\\0' \"$byte\"; echo; done; \
+         echo FINAL; exit 37"
     );
-    let session = c
-        .create(
-            json!({"argv": ["/bin/sh", "-c", script], "on_exit": "keep", "cols": 20, "rows": 5}),
+    let job: Started = serde_json::from_value(
+        c.ok(
+            "run",
+            json!({
+                "argv": ["/bin/sh", "-c", script],
+                "interactive": true
+            }),
         )
-        .await;
-    let go = json!({"session": session.id, "data": b64("go\n")});
-    c.open(1, json!({"session": session.id})).await;
+        .await,
+    )
+    .unwrap();
+    let open = json!({"session": job.session, "read_only": true});
+    c.open(1, open.clone()).await;
     let boot = c.bootstrap(1).await;
     assert_eq!(boot.stream, []);
-    events.ok("send", go.clone()).await;
-    wait_text(&mut events, &session.id, "FIRST-DONE").await;
-    events.ok("send", go).await;
-    let exited = events.wait_exit(&session.id).await;
+    fast.open(1, open).await;
+    assert_eq!(fast.bootstrap(1).await.attached.offset, 0);
+    let mut expected = Vec::new();
+    let mut received = 0;
+    for byte in b"xyz" {
+        events
+            .ok("send", json!({"session": job.session, "text": "go\n"}))
+            .await;
+        expected.extend_from_slice(b"go\r\n");
+        expected.extend(std::iter::repeat_n(*byte, BURST));
+        expected.extend_from_slice(b"\r\n");
+        if *byte == b'z' {
+            expected.extend_from_slice(b"FINAL\r\n");
+        }
+        while received < expected.len() {
+            let (header, payload) = fast.recv_on(1).await;
+            assert_eq!(header.frame_type, FrameType::Output);
+            let (offset, data) = parse_output(&payload).unwrap();
+            assert_eq!(offset, received as u64);
+            assert!(
+                expected[received..].starts_with(data),
+                "corrupt output at {offset}"
+            );
+            received += data.len();
+        }
+    }
+    let exited = events.wait_exit(&job.session).await;
+    assert_eq!(exited.offset, expected.len() as u64);
+    assert_eq!(exited.exit, Some(Exit::Code { code: 37 }));
+    check_command_output(&mut events, &job, &exited, &expected, RING).await;
     let mut delivered = 0u64;
     let gap = loop {
         let (header, payload) = c.recv_on(1).await;
@@ -409,13 +446,47 @@ async fn gap_when_the_client_falls_behind() {
             other => panic!("{other:?}"),
         }
     };
-    assert!(delivered < 1_050_000);
+    assert!(delivered < BURST as u64);
     assert_eq!(gap.from, boot.attached.offset + delivered);
     let again = c.bootstrap(1).await;
     assert_eq!(gap.to, again.attached.offset);
     assert_eq!(again.attached.offset, exited.offset);
     assert_eq!(again.attached.session.status, Status::Exited);
+    assert_eq!(again.attached.session.exit, exited.exit);
+    assert!(again.text().ends_with("FINAL"));
     assert!(again.stream.is_empty(), "the snapshot reflects the exit");
+}
+
+async fn check_command_output(
+    events: &mut Client,
+    job: &Started,
+    exited: &Session,
+    expected: &[u8],
+    ring: u64,
+) {
+    let progress: Progress = serde_json::from_value(
+        events
+            .ok(
+                "follow",
+                json!({
+                    "session":job.session, "after":0, "timeout_ms":5000
+                }),
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(progress.exit, exited.exit);
+    assert!(!progress.incomplete);
+    assert_eq!(progress.next_offset, exited.offset);
+    assert_eq!(progress.start_offset, exited.offset - TAIL_MAX_BYTES);
+    assert_eq!(progress.data, b64(&expected[cap(progress.start_offset)..]));
+    let log = std::fs::read(&job.log).unwrap();
+    assert!(log == expected);
+    let tail = events
+        .ok("tail", json!({"session": job.session, "after": 0}))
+        .await;
+    assert_eq!(tail["truncated"], true);
+    assert_eq!(tail["start_offset"], exited.offset - ring);
 }
 
 #[tokio::test(flavor = "multi_thread")]

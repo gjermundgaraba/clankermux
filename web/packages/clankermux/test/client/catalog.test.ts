@@ -175,12 +175,14 @@ test("wait and resize require at least one valid option", async () => {
   });
 });
 
-test("only record caps max_bytes at 65536", () => {
-  const record = validator(schemaOf("params/record"));
+test("log reads cap max_bytes at 65536", () => {
   const tail = validator(schemaOf("params/tail"));
   const params = { session: "s", after: 0 };
-  expect(record({ ...params, max_bytes: 65_536 })).toBe(true);
-  expect(record({ ...params, max_bytes: 65_537 })).toBe(false);
+  for (const method of ["record", "follow"]) {
+    const validate = validator(schemaOf(`params/${method}`));
+    expect(validate({ ...params, max_bytes: 65_536 })).toBe(true);
+    expect(validate({ ...params, max_bytes: 65_537 })).toBe(false);
+  }
   expect(tail({ ...params, max_bytes: 65_537 })).toBe(true);
 });
 

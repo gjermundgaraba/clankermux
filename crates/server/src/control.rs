@@ -15,7 +15,7 @@ use crate::connection::Writer;
 use crate::pty;
 use crate::read;
 use crate::registry::{Fail, Registry, internal};
-use crate::session::{self, Shared, Source};
+use crate::session::{self, Source};
 use crate::wait::{self, Facts, Waiter};
 
 pub type Pending = Arc<Mutex<PendingMap>>;
@@ -61,19 +61,16 @@ fn spawn_wait<T: Serialize>(
     pending: &Pending,
     writer: &Writer,
     (claim, stop): (Claim, oneshot::Receiver<()>),
-    session: Shared,
-    waiter: Waiter,
-    timeout: Option<Duration>,
-    answer: impl FnOnce(proto::Waited) -> T + Send + 'static,
+    wait: impl Future<Output = Result<T, Fail>> + Send + 'static,
 ) {
     let (pending, writer) = (pending.clone(), writer.clone());
     tokio::spawn(async move {
         let outcome = tokio::select! {
             biased;
             _ = stop => return,
-            outcome = wait::run(&session, waiter, timeout) => outcome,
+            outcome = wait => outcome,
         };
-        finish(&pending, &writer, &claim, outcome.map(answer));
+        finish(&pending, &writer, &claim, outcome);
     });
 }
 
@@ -110,6 +107,17 @@ pub fn dispatch(
             *subscribed |= registry.subscribe(writer, id, p, !*subscribed);
         }
         Call::Cancel(p) => writer.reply(id, cancel(writer, pending, id, &p)),
+        Call::Run(p) => writer.reply(id, registry.run(p)?),
+        Call::Stop(p) => {
+            registry.stop_command(&p.session)?;
+            writer.reply(id, proto::Empty {});
+        }
+        Call::Follow(p) => {
+            let registry = registry.clone();
+            spawn_wait(pending, writer, register(pending, id), async move {
+                registry.follow(p).await
+            });
+        }
         Call::Create(p) => writer.reply(id, registry.create(p)?),
         Call::Inspect(p) => {
             let session = registry.get(&p.session)?;
@@ -262,7 +270,9 @@ fn send(
             at,
             wait: Some(waited),
         };
-        spawn_wait(&pending, &writer, claim, shared, waiter, timeout, answer);
+        spawn_wait(&pending, &writer, claim, async move {
+            wait::run(&shared, waiter, timeout).await.map(answer)
+        });
     }));
     Ok(())
 }
@@ -279,15 +289,9 @@ fn wait(
     let waiter = Waiter::new(facts, wait::anchor(&session.lock().unwrap(), p.after)?);
     let timeout = p.timeout_ms.map(Duration::from_millis);
     let claim = register(pending, id);
-    spawn_wait(
-        pending,
-        writer,
-        claim,
-        session,
-        waiter,
-        timeout,
-        std::convert::identity,
-    );
+    spawn_wait(pending, writer, claim, async move {
+        wait::run(&session, waiter, timeout).await
+    });
     Ok(())
 }
 

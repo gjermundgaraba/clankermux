@@ -6,13 +6,44 @@ use std::path::Path;
 use std::process::Stdio;
 use std::sync::Mutex;
 
-use rustix::process::{Pid, Signal};
+use rustix::process::{Pid, Signal, getpgid, kill_process_group};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use tokio::process::{Child, Command};
 
 pub struct Pty {
     pub master: OwnedFd,
     pub slave_path: String,
+}
+
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+fn command(argv: &[String], cwd: &Path, env: &BTreeMap<String, String>) -> io::Result<Command> {
+    let (program, arguments) = argv
+        .split_first()
+        .ok_or_else(|| io::Error::other("empty argv"))?;
+    let mut command = Command::new(OsStr::new(program));
+    command.args(arguments).current_dir(cwd).envs(env);
+    Ok(command)
+}
+
+pub(crate) fn spawn_plain(
+    argv: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    log: &std::fs::File,
+) -> io::Result<Child> {
+    let _spawning = ONE_AT_A_TIME.lock().unwrap();
+    let mut command = command(argv, cwd, env)?;
+    // SAFETY: setsid is async-signal-safe between fork and exec.
+    unsafe {
+        command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(Into::into));
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log.try_clone()?)
+        .kill_on_drop(true)
+        .spawn()
 }
 
 pub fn spawn(
@@ -25,7 +56,6 @@ pub fn spawn(
     // Where `posix_openpt` cannot take `O_CLOEXEC`, a fork between the
     // open and the flag would inherit the master; the forks are here, so
     // one spawn at a time keeps every master out of every other child.
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _spawning = ONE_AT_A_TIME.lock().unwrap();
     let master = open_master()?;
     grantpt(&master)?;
@@ -40,14 +70,8 @@ pub fn spawn(
     )?;
     set_size(&master, cols, rows)?;
 
-    let (program, arguments) = argv
-        .split_first()
-        .ok_or_else(|| io::Error::other("empty argv"))?;
-    let mut command = Command::new(OsStr::new(program));
+    let mut command = command(argv, cwd, env)?;
     command
-        .args(arguments)
-        .current_dir(cwd)
-        .envs(env)
         .stdin(Stdio::from(slave.try_clone()?))
         .stdout(Stdio::from(slave.try_clone()?))
         .stderr(Stdio::from(slave));
@@ -59,8 +83,8 @@ pub fn spawn(
             Ok(())
         });
     }
-    let child = command.spawn()?;
     rustix::io::ioctl_fionbio(&master, true)?;
+    let child = command.spawn()?;
     Ok((Pty { master, slave_path }, child))
 }
 
@@ -156,32 +180,63 @@ pub fn signal_name(number: i32) -> String {
         .map_or_else(|| number.to_string(), |(name, _)| name.to_string())
 }
 
+pub(crate) fn signal_command(leader: Pid, signal: Signal) {
+    let _ = kill_process_group(leader, signal);
+    for raw in holders::pids() {
+        // Linux kernel threads have session ID 0, which rustix getsid assumes is nonzero.
+        if unsafe { libc::getsid(raw) } == leader.as_raw_pid()
+            && let Some(pid) = Pid::from_raw(raw)
+            && let Ok(group) = getpgid(Some(pid))
+            && group != leader
+        {
+            let _ = kill_process_group(group, signal);
+        }
+    }
+}
+
 mod holders {
+    #[cfg(target_os = "linux")]
+    pub(super) fn pids() -> Vec<i32> {
+        std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .collect()
+    }
+
     #[cfg(target_os = "linux")]
     pub fn holders(path: &str) -> Vec<u32> {
         let mut out = Vec::new();
-        let Ok(procs) = std::fs::read_dir("/proc") else {
-            return out;
-        };
-        for entry in procs.flatten() {
-            let Some(pid) = entry
-                .file_name()
-                .to_str()
-                .and_then(|s| s.parse::<u32>().ok())
-            else {
-                continue;
-            };
-            let Ok(fds) = std::fs::read_dir(entry.path().join("fd")) else {
+        for pid in pids() {
+            let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
                 continue;
             };
             if fds
                 .flatten()
                 .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|t| t.as_os_str() == path))
             {
-                out.push(pid);
+                out.push(pid.cast_unsigned());
             }
         }
         out
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn pids() -> Vec<i32> {
+        const PROC_ALL_PIDS: u32 = 1;
+        // SAFETY: proc_listpids with a null buffer returns the size needed.
+        let bytes = unsafe { libc::proc_listpids(PROC_ALL_PIDS, 0, std::ptr::null_mut(), 0) };
+        let Ok(capacity @ 1..) = usize::try_from(bytes) else {
+            return Vec::new();
+        };
+        let mut pids = vec![0i32; capacity / size_of::<i32>()];
+        // SAFETY: the buffer holds `bytes` bytes of pids.
+        let bytes =
+            unsafe { libc::proc_listpids(PROC_ALL_PIDS, 0, pids.as_mut_ptr().cast(), bytes) };
+        pids.truncate(usize::try_from(bytes).unwrap_or(0) / size_of::<i32>());
+        pids.retain(|pid| *pid > 0);
+        pids
     }
 
     #[cfg(target_os = "macos")]
@@ -189,7 +244,6 @@ mod holders {
         use std::ffi::CStr;
 
         // The libc crate omits these definitions from <sys/proc_info.h>.
-        const PROC_ALL_PIDS: u32 = 1;
         const PROC_PIDFDVNODEPATHINFO: i32 = 2;
         #[repr(C)]
         #[expect(
@@ -210,17 +264,7 @@ mod holders {
         }
 
         let mut out = Vec::new();
-        // SAFETY: proc_listpids with a null buffer returns the size needed.
-        let bytes = unsafe { libc::proc_listpids(PROC_ALL_PIDS, 0, std::ptr::null_mut(), 0) };
-        let Ok(capacity @ 1..) = usize::try_from(bytes) else {
-            return out;
-        };
-        let mut pids = vec![0i32; capacity / size_of::<i32>()];
-        // SAFETY: the buffer holds `bytes` bytes of pids.
-        let bytes =
-            unsafe { libc::proc_listpids(PROC_ALL_PIDS, 0, pids.as_mut_ptr().cast(), bytes) };
-        pids.truncate(usize::try_from(bytes).unwrap_or(0) / size_of::<i32>());
-        for pid in pids.into_iter().filter(|p| *p > 0) {
+        for pid in pids() {
             // SAFETY: PROC_PIDLISTFDS with a null buffer returns the size needed.
             let size = unsafe {
                 libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0)

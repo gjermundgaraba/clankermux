@@ -308,33 +308,58 @@ async fn a_silent_connection_closes_within_hello_timeout() {
     );
 }
 
+async fn proxy_client(addr: SocketAddr, access: &[&str]) -> Result<Client, WsError> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut request = format!("ws://{addr}/").into_client_request().unwrap();
+    for value in access {
+        request
+            .headers_mut()
+            .append("x-clankermux-access", value.parse().unwrap());
+    }
+    let (ws, _) = tokio_tungstenite::client_async(request, stream).await?;
+    let mut client = Client::over(testkit::WsStream::new(ws, Limits::default().max_frame));
+    let welcome = client.hello().await;
+    assert_eq!(
+        welcome.capabilities.iter().any(|s| s == "session-scoped"),
+        access[0].contains(':')
+    );
+    Ok(client)
+}
+
+async fn assert_watch(client: &mut Client, session: &str) {
+    client.send(FrameType::Input, 1, b"x").await;
+    assert_eq!(client.expect_error(1).await, ErrorCode::ReadOnly);
+    client
+        .send_json(FrameType::Viewport, 1, &json!({"cols":130,"rows":24}))
+        .await;
+    assert_eq!(client.expect_error(1).await, ErrorCode::ReadOnly);
+    let paste = json!({"session":session,"text":"paste","paste":true});
+    assert_eq!(client.err("send", paste).await, ErrorCode::ReadOnly);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn proxy_restricts_watch_and_interactive_connections() {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     let server = start(Limits::default());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let task = tokio::spawn(server::ws::serve_proxy(listener, server.registry.clone()));
-    let connect = |access: &'static str| async move {
-        let stream = TcpStream::connect(addr).await.unwrap();
-        let mut request = format!("ws://{addr}/").into_client_request().unwrap();
-        if !access.is_empty() {
-            request
-                .headers_mut()
-                .insert("x-clankermux-access", access.parse().unwrap());
-        }
-        let (ws, _) = tokio_tungstenite::client_async(request, stream).await?;
-        let mut client = Client::over(testkit::WsStream::new(ws, Limits::default().max_frame));
-        client.hello().await;
-        Ok::<_, WsError>(client)
-    };
-    assert!(
-        matches!(connect("").await,Err(WsError::Http(response)) if response.status()==StatusCode::FORBIDDEN)
-    );
-    let mut admin = connect("control").await.unwrap();
+    for access in [
+        &[][..],
+        &["watch:"],
+        &["interact:invalid"],
+        &["control:00000000-0000-0000-0000-000000000000"],
+        &["control", "watch"],
+    ] {
+        assert!(
+            matches!(proxy_client(addr, access).await, Err(WsError::Http(response)) if response.status()==StatusCode::FORBIDDEN),
+            "{access:?}"
+        );
+    }
+    let mut admin = proxy_client(addr, &["control"]).await.unwrap();
     let session = admin.create(json!({"argv":["/bin/cat"]})).await;
     for mode in ["watch", "interact"] {
-        let mut client = connect(mode).await.unwrap();
+        let mut client = proxy_client(addr, &[mode]).await.unwrap();
         let send = json!({"session":session.id,"text":"paste\n"});
         client.request("list", json!({})).await.unwrap();
         for method in ["create", "unknown"] {
@@ -364,16 +389,7 @@ async fn proxy_restricts_watch_and_interactive_connections() {
             );
         }
         if mode == "watch" {
-            client.send(FrameType::Input, 1, b"x").await;
-            assert_eq!(client.expect_error(1).await, ErrorCode::ReadOnly);
-            client
-                .send_json(FrameType::Viewport, 1, &json!({"cols":120,"rows":24}))
-                .await;
-            assert_eq!(client.expect_error(1).await, ErrorCode::ReadOnly);
-            assert_eq!(
-                client.request("send", send).await.unwrap_err().code,
-                ErrorCode::ReadOnly
-            );
+            assert_watch(&mut client, &session.id).await;
         } else {
             let other = admin.create(json!({"argv":["/bin/cat"]})).await;
             let elsewhere = json!({"session":other.id,"text":"paste\n"});
@@ -394,6 +410,64 @@ async fn proxy_restricts_watch_and_interactive_connections() {
                 )
                 .await;
             wait_text(&mut admin, &session.id, "paste").await;
+        }
+    }
+    task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn proxy_binds_a_connection_to_one_session() {
+    let server = start(Limits::default());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(server::ws::serve_proxy(listener, server.registry.clone()));
+    let mut admin = client(&server).await;
+    let selected = admin.create(json!({"argv":["/bin/cat"]})).await;
+    let other = admin.create(json!({"argv":["/bin/cat"]})).await;
+    for mode in ["watch", "interact"] {
+        let mut viewer = proxy_client(addr, &[&format!("{mode}:{}", selected.id)])
+            .await
+            .unwrap();
+        for (method, params) in [
+            ("list", json!({})),
+            ("subscribe", json!({})),
+            ("run", json!({"argv":["/bin/true"]})),
+            ("follow", json!({"session":selected.id,"after":0})),
+            ("stop", json!({"session":selected.id})),
+            ("inspect", json!({"session":other.id})),
+            ("read", json!({"session":other.id})),
+            ("tail", json!({"session":other.id,"after":0})),
+            ("resize", json!({"session":selected.id,"cols":120})),
+        ] {
+            assert_eq!(
+                viewer.err(method, params).await,
+                ErrorCode::ReadOnly,
+                "{mode} {method}"
+            );
+        }
+        assert_eq!(viewer.inspect(&selected.id).await.id, selected.id);
+        viewer
+            .open(
+                1,
+                json!({"session":selected.id,"read_only":false,"viewport":{"cols":120,"rows":24}}),
+            )
+            .await;
+        let boot = viewer.bootstrap(1).await;
+        assert_eq!(boot.attached.session.id, selected.id);
+        viewer.open(2, json!({"session":other.id})).await;
+        assert_eq!(viewer.expect_error(2).await, ErrorCode::ReadOnly);
+        assert_eq!(
+            viewer
+                .err("send", json!({"session":other.id,"text":"wrong"}))
+                .await,
+            ErrorCode::ReadOnly
+        );
+        if mode == "watch" {
+            assert_watch(&mut viewer, &selected.id).await;
+            assert_eq!(admin.inspect(&selected.id).await.cols, selected.cols);
+        } else {
+            viewer.send(FrameType::Input, 1, b"joined\n").await;
+            wait_text(&mut admin, &selected.id, "joined").await;
         }
     }
     task.abort();

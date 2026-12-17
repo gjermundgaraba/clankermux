@@ -11,7 +11,13 @@ import type { KeyInput, PackedFrame } from "../../src/engine/index.ts";
 import { PACKED_STRIDE, packedText } from "../../src/engine/render.ts";
 import { FrameType, encodeFrame } from "../../src/proto/index.ts";
 import type { Session } from "../../src/proto/index.ts";
-import { alternateEngine, output, session, wasmWithEngine } from "./bodies.ts";
+import {
+  alternateEngine,
+  output,
+  session,
+  wasmWithEngine,
+  welcome,
+} from "./bodies.ts";
 import { FakeSocket, socket, stubWebSocket } from "./fake-socket.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -34,8 +40,8 @@ function bootstrap(
   const bytes = source.snapshot();
   source.free();
   server.push(FrameType.Attached, channel, {
-    offset: 0,
-    marker: 0,
+    offset: s.offset,
+    marker: s.marker,
     cols: 10,
     rows: 3,
     session: s,
@@ -405,6 +411,37 @@ test("a terminal mounted later sees the connection as it is, up or retrying, and
     expect(worker.links(4).at(-1)).toEqual({
       state: "connected",
       session: undefined,
+    });
+  });
+});
+
+test("a scoped terminal opens without discovery and keeps the final screen after removal", async () => {
+  const worker = await start();
+  worker.mount(1, "selected");
+  const server = await socket(0);
+  await vi.waitFor(() => {
+    expect(server.bodies(FrameType.Hello)).toHaveLength(1);
+  });
+  server.push(FrameType.Welcome, 0, {
+    ...welcome("i", ENGINE),
+    capabilities: ["session-scoped"],
+  });
+  const channel = await server.opened("selected");
+  expect(server.bodies(FrameType.Request)).toEqual([]);
+  bootstrap(server, channel, session("selected"));
+  server.push(FrameType.Exited, channel, {
+    seq: 1,
+    offset: 0,
+    exit: { code: 7 },
+  });
+  server.push(FrameType.Closed, channel, { reason: "removed" });
+  server.close();
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual({
+      state: "ended",
+      reason: "exited",
+      exit: { code: 7 },
+      retry: false,
     });
   });
 });
@@ -1495,6 +1532,41 @@ test("the link: a connection lost while subscribing is retried, not refused", as
       state: "connected",
       session: undefined,
     });
+  });
+});
+
+test("a gap snapshot that includes the exit stays ended on reconnect", async () => {
+  const worker = await start();
+  worker.mount(1, "s");
+  const server = await socket(0);
+  await server.serve([session("s")]);
+  const channel = await server.opened("s");
+  bootstrap(server, channel, session("s"));
+  const exited = session("s", {
+    status: "exited",
+    offset: 100,
+    marker: 1,
+    exit: { code: 37 },
+  });
+  server.push(FrameType.Gap, channel, { from: 0, to: exited.offset });
+  bootstrap(server, channel, exited, "final");
+  const ended = {
+    state: "ended",
+    reason: "exited",
+    exit: exited.exit,
+    retry: false,
+  };
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual(ended);
+  });
+  server.close();
+  const next = await socket(1);
+  await next.serve([exited]);
+  const reopened = await next.opened("s");
+  expect(next.bodies(FrameType.Open)[0]!.body.resume).toBeUndefined();
+  bootstrap(next, reopened, exited, "final");
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toEqual(ended);
   });
 });
 

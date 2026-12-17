@@ -31,13 +31,23 @@ pub struct Server {
 
 impl Server {
     pub fn start(limits: Limits) -> Server {
+        Self::start_with_log(limits, None)
+    }
+
+    pub fn start_with_log(limits: Limits, log_dir: Option<PathBuf>) -> Server {
         let dir = tempfile::tempdir().unwrap();
         let state_dir = dir.path().join("state");
-        Server::start_in(limits, dir, state_dir, server::ParkTiming::default())
+        Server::start_in(
+            limits,
+            dir,
+            state_dir,
+            server::ParkTiming::default(),
+            log_dir,
+        )
     }
 
     pub fn start_with_park(limits: Limits, state_dir: PathBuf, park: server::ParkTiming) -> Server {
-        Server::start_in(limits, tempfile::tempdir().unwrap(), state_dir, park)
+        Server::start_in(limits, tempfile::tempdir().unwrap(), state_dir, park, None)
     }
 
     fn start_in(
@@ -45,11 +55,12 @@ impl Server {
         dir: tempfile::TempDir,
         state_dir: PathBuf,
         park: server::ParkTiming,
+        log_dir: Option<PathBuf>,
     ) -> Server {
         let socket = dir.path().join("sock");
         let config = server::Config {
             limits,
-            log_dir: None,
+            log_dir,
             preserve_env: false,
             shell: vec!["/bin/sh".into()],
             home: dir.path().to_path_buf(),

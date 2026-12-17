@@ -345,6 +345,7 @@ pub enum Body {
 }
 
 pub struct Session {
+    pub(crate) managed: bool,
     pub id: String,
     pub label: String,
     pub argv: Vec<String>,
@@ -380,6 +381,7 @@ pub struct Session {
 impl Session {
     pub fn blank(limits: &proto::Limits, body: Body) -> Session {
         Session {
+            managed: false,
             id: String::new(),
             label: String::new(),
             argv: Vec::new(),
