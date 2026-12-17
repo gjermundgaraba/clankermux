@@ -4,7 +4,7 @@ import { chromium } from "playwright-core";
 const [url, socket, session, shot] = process.argv.slice(2);
 if (!url || !socket || !session || !shot) {
   console.error(
-    "usage: headless.mjs <url> <socket> <session id> <screenshot.png>"
+    "usage: headless.ts <url> <socket> <session id> <screenshot.png>"
   );
   process.exit(2);
 }
@@ -13,7 +13,7 @@ const target = new URL(url);
 target.searchParams.set("session", session);
 const token = `browser-ok-${crypto.randomUUID().slice(0, 8)}`;
 await using browser = await chromium.launch({
-  executablePath: process.env.CHROME,
+  ...(process.env.CHROME && { executablePath: process.env.CHROME }),
   args: ["--ignore-certificate-errors"],
 });
 const page = await browser.newPage({ viewport: { width: 900, height: 500 } });

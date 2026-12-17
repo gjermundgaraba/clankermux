@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-version=${1:?usage: scripts/pin.sh <libghostty-vt release, e.g. 1.0.1>}
+version=${1:?usage: scripts/pin.sh <libghostty-vt release, e.g. 1.1.0>}
 root=$(cd "$(dirname "$0")/.." && pwd)
 pin="$root/vendor/pin.json"
 base="https://release.files.ghostty.org/libghostty-vt/$version"

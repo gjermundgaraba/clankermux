@@ -190,7 +190,7 @@ test("key names follow KeyboardEvent.code", () => {
   }
 });
 
-test("keys encode with the terminal's modes", () => {
+function keyboard() {
   const term = engine.terminalNew(10, 2);
   const keys = new KeyEncoder(engine);
   const press = (
@@ -210,6 +210,11 @@ test("keys encode with the terminal's modes", () => {
         ...mods,
       })
     );
+  return { term, keys, press };
+}
+
+test("keys encode with the terminal's modes", () => {
+  const { term, keys, press } = keyboard();
   expect(press("KeyA", "a")).toBe("a");
   expect(press("KeyA", "A", { shift: true })).toBe("A");
   expect(press("KeyC", "c", { ctrl: true })).toBe("\x03");
@@ -256,25 +261,7 @@ test("keys encode with the terminal's modes", () => {
 });
 
 test("under the kitty protocol's disambiguation, text that shift made goes as text", () => {
-  const term = engine.terminalNew(10, 2);
-  const keys = new KeyEncoder(engine);
-  const press = (
-    code: string,
-    key: string,
-    mods: Partial<KeyInput> = {}
-  ): string =>
-    text(
-      keys.encode(term, {
-        code,
-        key,
-        action: "press",
-        shift: false,
-        ctrl: false,
-        alt: false,
-        meta: false,
-        ...mods,
-      })
-    );
+  const { term, keys, press } = keyboard();
   for (const flags of ["1", "3"]) {
     term.write(utf8(`\x1B[>${flags}u`));
     expect(press("Escape", "Escape")).toBe("\x1B[27u");

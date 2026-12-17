@@ -193,8 +193,6 @@ impl KeyEncoder {
     }
 
     pub fn encode(&mut self, term: &Term, key: &KeyPress) -> Result<Vec<u8>> {
-        // SAFETY: encoder, event and terminal are live; the text outlives
-        // the encode call that reads it.
         unsafe {
             check(sys::ghostty_key_encoder_set_from_terminal(
                 self.encoder,
@@ -222,30 +220,27 @@ impl KeyEncoder {
                 ptr: key.text.as_ptr(),
                 len: key.text.len(),
             };
+            // Ghostty borrows the text until it is replaced or the event is freed.
             check(sys::ghostty_key_event_set_utf8(self.event, text))?;
             sys::ghostty_key_event_set_unshifted_codepoint(
                 self.event,
                 key.unshifted.map_or(0, u32::from),
             );
         }
-        encoded(64, |buf, written| {
-            // SAFETY: buf holds buf.len() writable bytes.
-            unsafe {
-                sys::ghostty_key_encoder_encode(
-                    self.encoder,
-                    self.event,
-                    buf.as_mut_ptr().cast(),
-                    buf.len(),
-                    written,
-                )
-            }
+        encoded(64, |buf, written| unsafe {
+            sys::ghostty_key_encoder_encode(
+                self.encoder,
+                self.event,
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                written,
+            )
         })
     }
 }
 
 impl Drop for KeyEncoder {
     fn drop(&mut self) {
-        // SAFETY: both were created by the library and are freed once.
         unsafe {
             sys::ghostty_key_event_free(self.event);
             sys::ghostty_key_encoder_free(self.encoder);
@@ -259,9 +254,8 @@ impl Drop for KeyEncoder {
 /// engine gives a paste from a person.
 pub fn encode_paste(data: &[u8], bracketed: bool) -> Result<Vec<u8>> {
     encoded(data.len() + 16, |out, written| {
+        // Ghostty may modify the input in place.
         let mut input = data.to_vec();
-        // SAFETY: input and out hold their lengths in bytes; the engine
-        // may modify input in place, so every attempt gets a fresh copy.
         unsafe {
             sys::ghostty_paste_encode(
                 input.as_mut_ptr().cast(),

@@ -148,7 +148,8 @@ processed and answered.
 - `run` requires `serve --log-dir DIR`. Pass an argument vector, not a shell
   string. It returns `{session, log}`: a fresh UUID and the output path on
   the host. `cwd` and `env` work as for `create`. With no `interactive` flag,
-  the command sees EOF on stdin. The server reads stdout and stderr
+  the server adds no terminal-specific environment variables and the command
+  sees EOF on stdin. The server reads stdout and stderr
   from one pipe into the log. The command has no screen, does not appear
   in `list` or session events and cannot be opened. With `interactive: true` it gets a new PTY with the
   defaults of `create`. Use that same UUID for `OPEN`, `send` and `read`.
@@ -177,13 +178,14 @@ processed and answered.
 - `create`: `argv` defaults to the user's login shell, `cwd` to the server
   user's home directory, `cols` to 80, `rows` to 24, `on_exit` to `remove`,
   `size_policy` to `latest`.
-  `env` is an object of additions and overrides; the server sets `TERM` to
-  `xterm-ghostty` unless overridden. It also sets `CLANKERMUX_SESSION` to
-  the new session's id and `CLANKERMUX_SOCKET` to the absolute path of its
-  Unix socket, which a server always has (see Carriers), whatever `env`
-  says: these two are managed and win over `env`. A client run inside the
-  session finds its server and its session from them. The child runs in a
-  new session with the PTY as its controlling terminal.
+  `env` adds to or overrides the server's environment. With `--preserve-env`,
+  the server ignores overrides of inherited names. For a PTY the server
+  sets `TERM` to `xterm-ghostty` unless the client's `TERM` override was
+  accepted. Two values always come from the server: `CLANKERMUX_SESSION`
+  is the new session's id and `CLANKERMUX_SOCKET` is the absolute path
+  of the server's Unix socket. A client inside the terminal uses them to
+  find its session and server. The child runs in a new session with the
+  PTY as its controlling terminal.
 - `end` sends SIGHUP to the session's processes. `signal` sends the named
   signal (`HUP`, `INT`, `TERM`, `KILL`, ...) to them. The targets are the
   child's process group while it exists, and otherwise every process that
@@ -191,7 +193,8 @@ processed and answered.
   event. Both fail with `not_running` unless `status` is `running`, and
   with `signal_failed` when no target could be signalled.
 - `remove` deletes a session whose `status` is `exited` or `restored`,
-  including its files. Fails with `running` otherwise. It replies at once;
+  including its park files but not logs or exit records. Fails with
+  `running` otherwise. It replies at once;
   open attachments get `CLOSED removed`.
 - `resize` sets the size policy, `latest`, `smallest` or `fixed`, then
   applies the size as a report at once, without coalescing, under every
@@ -340,8 +343,8 @@ processed and answered.
   session is removed while waiting, and with `not_running` when the
   stream has ended (or the session is `restored`) and nothing matched for
   a wait on `output`, `prompt` or `quiet_ms`.
-- `cancel` ends the pending `wait`, or `send` with `wait`, whose request
-  id is `id` on this connection: it gets `ERROR cancelled`, and then the
+- `cancel` ends the pending `wait`, `send` with a wait, or `follow` identified
+  by request `id` on this connection: it gets `ERROR cancelled`, and then the
   `cancel` replies `{cancelled: true}`. After that reply the cancelled
   request sends nothing more. An `id` that is not pending replies
   `{cancelled: false}`.
@@ -692,13 +695,13 @@ receive and the latest marker already reflected. A stream served from a
 cursor sends the bytes from `offset` and the markers with `seq` greater
 than `marker`, each marker before any byte at or past its offset.
 
-The stream ends when the PTY master has reached end of file and the child
-is reaped. The server reads the PTY to end of file before appending
-`EXITED`, so no output follows it.
-`exit` is the reaped child's status. A child that has exited while a
-descendant keeps the PTY open leaves the session `running` with `pid`
-absent. A child that closes its PTY descriptors while running keeps the
-session `running` until it is reaped. Once the server observes PTY EOF,
+For `create`, the stream ends after PTY EOF and the child is reaped.
+For interactive `run`, the server can also end the stream after the
+500 ms drain deadline described under `stop`. No output follows `EXITED`.
+`exit` is the reaped child's status. For `create`, if the child exits but a
+descendant keeps the PTY open, the session stays `running` without a `pid`.
+Closing the PTY descriptors does not end the session while the child
+is still running. Once the server observes PTY EOF,
 `INPUT` and `send` fail with `not_running`. A `send` already blocked on
 the closed PTY fails with `internal`. Viewports still update the display.
 
@@ -777,10 +780,13 @@ Client:
 1. buffer `SNAPSHOT` bytes until `SNAPSHOT_READY`, then decode through
    `READY` and show the screen;
 2. feed `OUTPUT` to the terminal as it arrives;
-3. feed the decoder one step at a time, only once the bytes for that step
-   are buffered: a step runs from the current position through the next
-   `PAGE` or `FINISH` record, inclusive. The decoder reads a whole step per
-   call and is unusable after a short read;
+3. buffer a whole step before calling the decoder. A short read makes it
+   unusable. Buffer through `PAGE` or `FINISH`. After `PAGE`, also buffer
+   through the next known record header, skipping unknown records. The
+   header starts the next step unless it announces image placements, in
+   which case the current step consumes the entire placement record.
+   Native decoders also end a step at `KITTY_IMAGE_PAYLOAD`. The web
+   decoder skips Kitty image records;
 4. on `RESIZED` before `SNAPSHOT_END`: either hold all following stream
    frames until `SNAPSHOT_END`, then resize and apply them, or stop decoding
    history. A resize applied mid-history discards the remaining history.
@@ -860,7 +866,7 @@ by itself after `detached`. An attachment is finished when it has received the f
 marker and, if bootstrapping, `SNAPSHOT_END`. An explicit `remove` sends
 `CLOSED removed` to finished attachments at once and to the rest after
 `limits.remove_grace`; the session stays listed as `exited` or `restored`
-until then, and its files are deleted after.
+until then. Removal deletes park files, not logs or exit records.
 
 `ERROR` on an attachment channel ends the attachment, except `read_only`,
 `not_running` and `input_overflow`, which drop the offending frame and keep
@@ -952,10 +958,9 @@ exceeded, the session keeps running and the server retries as output
 arrives, for up to 5 s, then fails the attach or park with
 `limit_exceeded`. A failed park keeps the previous park files.
 
-A client whose scrollback limit is below the server's receives truncated
-history, by the decoder's own rule. A wasm client can also drop the oldest history
-pages of a snapshot a macOS server took, at the same limit, because a page
-takes more memory there ([#4](https://github.com/gjermundgaraba/clankermux/issues/4)).
+A smaller scrollback limit can truncate history. At equal limits the
+native and web clients account for differences in page size when decoding
+history, including snapshots sent from macOS to WebAssembly.
 
 ## Persisted state
 
@@ -969,6 +974,9 @@ format version (3), engine id, time of the save, session with its size
 policy, program status records with `seen`, and the commands kept.
 A park replaces the previous one atomically, so a crash leaves the
 previous park or the new one.
+
+Only sessions started with `create` are parked. A graceful stop terminates
+managed commands (`run`) using the same cleanup as `stop`.
 
 A running session is parked:
 
@@ -986,7 +994,7 @@ park that fails is tried again at any of these. A session is also parked
 once at the end of the stream with `on_exit: keep`, and on graceful stop
 when it is not being removed; a stop deletes the files of sessions being
 removed, then sends SIGHUP to each running session's process group. While
-the server stops, `create`, `remove` and `OPEN` fail with `internal`. An
+the server stops, `run`, `create`, `remove` and `OPEN` fail with `internal`. An
 `ack` is parked with the session, whatever its status. Removing a session
 deletes `sessions/<id>/`.
 
@@ -1100,7 +1108,7 @@ an attachment channel it ends the attachment, except `read_only`,
 | -------------------- | ------- |
 | `protocol_error`     | A connection error under Framing; the connection closes. |
 | `version_mismatch`   | `HELLO.version` is not 2; the connection closes. |
-| `invalid_request`    | Malformed payload, a field the protocol does not define, unknown method, a resume marker above the session's latest, a `subscribe` `after` above the latest event, `read` with `scrollback` and a scope other than `screen`, or `tail` or `record` from past the stream's end or with an invalid `max_bytes`. |
+| `invalid_request`    | Malformed payload, a field the protocol does not define, unknown method, a resume marker above the session's latest, a `subscribe` `after` above the latest event, `read` with `scrollback` and a scope other than `screen`, invalid offset or byte limit for `tail`, `record` or `follow`, or invalid timeout for `follow`. |
 | `limit_exceeded`     | `label`, `text`, `attachments` or the reply size limit exceeded, or a snapshot failed. |
 | `no_such_session`    | No matching session, command or completed record. |
 | `no_such_attachment` | `detach` named no open attachment of the session. |

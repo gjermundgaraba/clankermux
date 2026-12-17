@@ -9,7 +9,7 @@ stay when you detach. People and agents can attach to the same session.
 
 ## Where you are
 
-A program started by clankermux has two variables in its environment:
+Inside a clankermux terminal, the server sets two environment variables:
 
 - `CLANKERMUX_SESSION`: the id of the session it runs in.
 - `CLANKERMUX_SOCKET`: the server's socket.
@@ -27,6 +27,23 @@ last six characters of each id. When it names no session or
 several, the candidates are printed to stderr and the exit code is 3: pick
 one by id. To keep an id, parse it from `--json` output rather than from
 the human-readable listing.
+
+## Logged commands
+
+With `serve --log-dir DIR`, use `run` for a command whose output and exit
+you need after removal. Pass an argument vector. By default stdin is at
+EOF and stdout and stderr share a log. Add `"interactive":true` for a
+terminal you can attach to by the same id. Neither mode saves a screen.
+
+    clankermux api call run '{"argv":["/bin/echo","hello"]}'
+    clankermux api call follow '{"session":"ID","after":0,"timeout_ms":1000}'
+
+Keep the returned `session` and `log`. Pass `next_offset` as the next
+`after`. Decode `data` from base64. If `start_offset` exceeds `after`,
+the reply skipped bytes. `stop` requests termination; only an `exit` in
+`follow` confirms completion. `incomplete` means output may be missing,
+`unsaved` means the exit was not saved to disk. If `follow` returns
+`no_such_session`, the outcome is unknown. Check the log before retrying.
 
 ## Commands
 
@@ -60,7 +77,7 @@ the human-readable listing.
     clankermux end -s build                  # hang up its processes
     clankermux remove -s build               # delete an exited session
     clankermux ack -s build                  # mark its done and error reports seen
-    clankermux events                        # session events as JSON lines, each with its seq
+    clankermux --json events                 # initial session list, then one JSON event per line
     clankermux events --after 41 --incarnation ID   # the events after seq 41, then the live ones
     clankermux attach -s build               # attach this terminal (people, not agents)
     clankermux api list                      # the protocol's methods, from the server
@@ -72,10 +89,8 @@ Inside a session, leave `-s` out: `clankermux label building`.
 again when the server restarts, so keep both to resume.
 
 `send --keys` takes modifiers `ctrl`, `shift`, `alt` and `super`, joined
-with `+` to a key (`ctrl+c`, `shift+tab`). Use `enter` and `esc`, not
-`return` and `escape`; `control` is gone (use `ctrl`), as are `meta`,
-`opt` and `option` (use `alt`), and `cmd` and `command` (use `super`).
-An unknown key exits 2. The server's `send {keys}` accepts the same names
+with `+` to a key (`ctrl+c`, `shift+tab`). Use `enter` and `esc` for
+Return and Escape. An unknown key exits 2. The server's `send {keys}` accepts the same names
 and refuses an unknown one with `invalid_request`.
 
 A wait given with `send` starts before the text is written, so it cannot

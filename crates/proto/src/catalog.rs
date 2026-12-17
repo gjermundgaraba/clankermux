@@ -252,7 +252,7 @@ methods! {
     Remove "remove" Mutation Control (SessionParams) -> Empty,
         errors [InvalidRequest, NoSuchSession, Running, Internal],
         examples [("params/remove", "empty/basic")],
-        "Deletes a session that is not running, with its files.";
+        "Deletes a stopped session and its park files, not its logs or exit record.";
     Label "label" Mutation Control (LabelParams) -> Session,
         errors [InvalidRequest, NoSuchSession, LimitExceeded],
         examples [("params/label", "session/running")],
@@ -284,7 +284,7 @@ methods! {
     Cancel "cancel" Mutation Control (CancelParams) -> Cancelled,
         errors [InvalidRequest],
         examples [("params/cancel", "cancelled/yes")],
-        "Ends a pending `wait`, or `send` with `wait`, of this connection.";
+        "Cancels a pending `wait`, `send` with a wait, or `follow` on this connection.";
     Detach "detach" Mutation Control (DetachParams) -> Empty,
         errors [InvalidRequest, NoSuchSession, NoSuchAttachment, LimitExceeded],
         examples [("params/detach", "empty/basic")],

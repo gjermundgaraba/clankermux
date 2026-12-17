@@ -29,9 +29,7 @@ pub fn parse_key(spec: &str) -> Option<u8> {
         .then(|| key.to_ascii_uppercase() ^ 0x40)
 }
 
-/// The codepoint the kitty keyboard protocol reports with `ctrl` for the
-/// key that produces control byte `byte`.
-fn kitty_codepoint(byte: u8) -> u32 {
+fn kitty_ctrl_codepoint(byte: u8) -> u32 {
     u32::from(match byte {
         1..=26 => byte + 96,
         0x1b..=0x1f => byte + 64,
@@ -315,7 +313,7 @@ impl Shell {
         unit == [self.opts.detach_key]
             || vt::kitty_key(unit)
                 == Some(vt::KittyKey {
-                    code: kitty_codepoint(self.opts.detach_key),
+                    code: kitty_ctrl_codepoint(self.opts.detach_key),
                     mods: KITTY_CTRL,
                 })
     }

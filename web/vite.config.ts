@@ -66,7 +66,7 @@ export default defineConfig({
         files: [
           "packages/clankermux/src/client/{attachment,client,connection,mount}.ts",
           "packages/clankermux/src/control/socket.ts",
-          "packages/clankermux/src/engine/{terminal,render}.ts",
+          "packages/clankermux/src/engine/terminal.ts",
         ],
         rules: { "typescript/no-unsafe-type-assertion": "off" },
       },
@@ -74,7 +74,6 @@ export default defineConfig({
         files: [
           "packages/clankermux/src/client/{sessions,worker}.ts",
           "**/test/**",
-          "apps/client/scripts/headless.mjs",
         ],
         rules: { "eslint/no-await-in-loop": "off" },
       },
@@ -103,16 +102,6 @@ export default defineConfig({
           "unicorn/no-await-expression-member": "off",
           "unicorn/no-hex-escape": "off",
           "unicorn/prefer-single-call": "off",
-        },
-      },
-      {
-        files: ["apps/client/scripts/headless.mjs"],
-        rules: {
-          "typescript/no-unsafe-argument": "off",
-          "typescript/no-unsafe-assignment": "off",
-          "typescript/no-unsafe-call": "off",
-          "typescript/no-unsafe-member-access": "off",
-          "typescript/no-unsafe-return": "off",
         },
       },
     ],

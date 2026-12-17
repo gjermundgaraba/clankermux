@@ -715,10 +715,10 @@ struct ServeArgs {
     /// Accept WebSocket from a trusted proxy on IPv4 loopback. Requires X-Clankermux-Access.
     #[arg(long)]
     proxy_port: Option<u16>,
-    /// Save raw terminal output in DIR/<session>.log. The caller owns retention.
+    /// Save raw output in DIR/<session>.log and enable `run`. The caller owns retention.
     #[arg(long, value_name = "DIR")]
     log_dir: Option<PathBuf>,
-    /// Keep inherited environment variables when creating sessions.
+    /// Ignore client overrides of inherited environment variables for `create` and `run`.
     #[arg(long)]
     preserve_env: bool,
     /// Retain automatically removed sessions this long after exit.

@@ -94,7 +94,7 @@ export type ToWorker =
   | { type: "shouldReconnect"; id: number; retry: boolean }
   /** A protocol request, answered by a `reply` with its `id`. */
   | { type: "request"; id: number; method: string; params: unknown }
-  /** Cancels the pending `wait` (or `send` with `wait`) of request `id`. */
+  /** Requests cancellation of a pending wait (control only). */
   | { type: "cancel"; id: number }
   /** The terminals, each by the page's number for it. */
   | ({ type: "mount"; mount: number } & MountInit)
@@ -173,7 +173,7 @@ export type ToPage =
   /** Asks the page whether to reconnect after a WebSocket close. */
   | { type: "shouldReconnect"; id: number; close: SocketClose; attempt: number }
   | { type: "reply"; id: number; result?: unknown; error?: Failure }
-  /** Every session on the server, at each change. */
+  /** The session list at each change on an unscoped connection. */
   | { type: "sessions"; sessions: Session[] }
   | { type: "event"; event: Event }
   /** Events were lost: the server restarted, or more happened while the

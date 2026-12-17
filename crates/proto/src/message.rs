@@ -114,8 +114,8 @@ pub enum ErrorCode {
     /// Malformed payload, a field the protocol does not define, unknown
     /// method, a resume marker above the session's latest, a `subscribe`
     /// `after` above the latest event, `read` with `scrollback` and a
-    /// scope other than `screen`, or `tail` or `record` from past the stream's
-    /// end or with an invalid `max_bytes`.
+    /// scope other than `screen`, invalid offset or byte limit for `tail`,
+    /// `record` or `follow`, or invalid timeout for `follow`.
     InvalidRequest,
     /// `label`, `text`, `attachments` or the reply size limit exceeded, or a snapshot failed.
     LimitExceeded,
@@ -503,7 +503,7 @@ pub struct CreateParams {
     /// Default: the server user's home directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
-    /// Additions and overrides of the server's environment.
+    /// Environment additions and overrides. With `--preserve-env`, inherited names cannot be overridden by the client.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<BTreeMap<String, String>>,
     /// Default 80.
@@ -749,7 +749,7 @@ pub struct OutputMatch {
     pub regex: Option<String>,
 }
 
-/// `until.status`: a record in one of `states`, or the record `record`.
+/// `until.status`: a record in one of `states`, restricted to `record` if given.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatusMatch {

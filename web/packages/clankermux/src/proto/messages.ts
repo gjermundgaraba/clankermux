@@ -71,7 +71,9 @@ export interface Methods {
   end: { params: SessionParams; result: Empty };
   /** Sends a signal, by name, to the session's processes. */
   signal: { params: SignalParams; result: Empty };
-  /** Deletes a session that is not running, with its files. */
+  /**
+   * Deletes a stopped session and its park files, not its logs or exit record.
+   */
   remove: { params: SessionParams; result: Empty };
   /** Sets the session's label. */
   label: { params: LabelParams; result: Session };
@@ -96,7 +98,10 @@ export interface Methods {
    * a prompt shows or output stops.
    */
   wait: { params: WaitParams; result: Waited };
-  /** Ends a pending `wait`, or `send` with `wait`, of this connection. */
+  /**
+   * Cancels a pending `wait`, `send` with a wait, or `follow` on this
+   * connection.
+   */
   cancel: { params: CancelParams; result: Cancelled };
   /** Ends an attachment of any connection. */
   detach: { params: DetachParams; result: Empty };
@@ -252,7 +257,10 @@ export interface CreateParams {
   argv?: string[];
   /** Default: the server user's home directory. */
   cwd?: string;
-  /** Additions and overrides of the server's environment. */
+  /**
+   * Environment additions and overrides. With `--preserve-env`, inherited names
+   * cannot be overridden by the client.
+   */
   env?: Record<string, string>;
   /** Default 80. */
   cols?: number;
@@ -319,9 +327,9 @@ export type ErrorCode =
   /**
    * Malformed payload, a field the protocol does not define, unknown method, a
    * resume marker above the session's latest, a `subscribe` `after` above the
-   * latest event, `read` with `scrollback` and a scope other than `screen`, or
-   * `tail` or `record` from past the stream's end or with an invalid
-   * `max_bytes`.
+   * latest event, `read` with `scrollback` and a scope other than `screen`,
+   * invalid offset or byte limit for `tail`, `record` or `follow`, or invalid
+   * timeout for `follow`.
    */
   | "invalid_request"
   /**
@@ -835,7 +843,9 @@ export interface Started {
 
 export type Status = "running" | "exited" | "restored";
 
-/** `until.status`: a record in one of `states`, or the record `record`. */
+/**
+ * `until.status`: a record in one of `states`, restricted to `record` if given.
+ */
 export interface StatusMatch {
   states: ProgramState[];
   /** Only the record with this id. */

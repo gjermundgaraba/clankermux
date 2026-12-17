@@ -303,13 +303,13 @@ export class Client extends SessionClient {
     return this.linkListeners.add(listener);
   }
 
-  /** Every session on the server, at each change; a listener added once
-   * the list is known gets it at once. */
+  /** On unscoped connections, the session list at each change. A new
+   * listener gets the list immediately if known. */
   onSessions(listener: (sessions: Session[]) => void): () => void {
     return this.sessionListeners.add(listener);
   }
 
-  /** Each server event, in `seq` order, without loss across reconnects:
+  /** On unscoped connections, server events in `seq` order:
    * the ones missed while the connection was down are replayed, or an
    * `EventGap` says they cannot be. */
   onEvent(listener: (event: Event | EventGap) => void): () => void {
