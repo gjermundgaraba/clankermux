@@ -641,6 +641,9 @@ async fn exit_codes_tell_failure_usage_target_and_server_apart() {
     let conn = connect(&server).await;
     let session = create(&conn, json!({"argv": ["/bin/cat"]})).await;
     let socket = server.socket.to_str().unwrap();
+    let (code, _, err) = run_status(&["--socket", socket, "label", "-s", "", "wrong"], &[]).await;
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(inspect(&conn, &session.id).await.label, "");
     let (code, _, err) = run_status(&["--socket", socket, "remove", "-s", &session.id], &[]).await;
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("running"), "{err}");

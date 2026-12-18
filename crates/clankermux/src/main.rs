@@ -54,7 +54,7 @@ struct Cli {
     json: bool,
     /// Session id, label, or at least four characters from either end of the id.
     /// Defaults to `$CLANKERMUX_SESSION` on the socket named by `$CLANKERMUX_SOCKET`.
-    #[arg(short, long, global = true)]
+    #[arg(short, long, global = true, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     session: Option<String>,
     /// Relay between stdio and the Unix socket, for `ssh`.
     #[arg(long, conflicts_with_all = ["connect", "ssh", "json"])]

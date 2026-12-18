@@ -97,7 +97,7 @@ export abstract class SessionClient extends CatalogClient {
     session: string,
     size: WithoutSession<ResizeParams>
   ): Promise<void> {
-    await this.call("resize", { session, ...size });
+    await this.call("resize", { ...size, session });
   }
 
   /** Text, keys or bytes to the session's program, with a wait armed
@@ -109,7 +109,7 @@ export abstract class SessionClient extends CatalogClient {
     input: SendInput,
     options: { signal?: AbortSignal } = {}
   ): Promise<Sent> {
-    return this.call("send", { session, ...input }, options);
+    return this.call("send", { ...input, session }, options);
   }
 
   /** Waits on the server until one of `until` holds, or the timeout,
@@ -137,7 +137,7 @@ export abstract class SessionClient extends CatalogClient {
     session: string,
     options: WithoutSession<ReadParams> = {}
   ): Promise<Read> {
-    return this.call("read", { session, ...options });
+    return this.call("read", { ...options, session });
   }
 
   /** The stream as text, from the offset `after`. */
@@ -146,7 +146,7 @@ export abstract class SessionClient extends CatalogClient {
     after: number,
     options: { max_bytes?: number } = {}
   ): Promise<Tail> {
-    return this.call("tail", { session, after, ...options });
+    return this.call("tail", { ...options, session, after });
   }
 
   /** Marks the session's `done` and `error` records seen: all, or those named. */
