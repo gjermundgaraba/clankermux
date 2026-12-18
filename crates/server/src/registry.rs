@@ -119,6 +119,10 @@ struct State {
 }
 
 impl State {
+    fn terminal(&self, id: &str) -> Option<&Shared> {
+        self.sessions.get(id).and_then(runner::Entry::terminal)
+    }
+
     fn cursor(&self) -> (u64, u64) {
         let oldest = self.retained.front().map_or(self.seq + 1, |(seq, _)| *seq);
         (oldest, self.seq)
@@ -363,9 +367,7 @@ impl Registry {
         self.state
             .lock()
             .unwrap()
-            .sessions
-            .get(id)
-            .and_then(runner::Entry::terminal)
+            .terminal(id)
             .cloned()
             .ok_or_else(|| (ErrorCode::NoSuchSession, format!("no session {id}")))
     }
@@ -482,6 +484,11 @@ impl Registry {
 
     pub fn emit(&self, event: Event) {
         let mut state = self.state.lock().unwrap();
+        if let Event::SessionChanged { session } = &event
+            && state.terminal(&session.id).is_none()
+        {
+            return;
+        }
         state.seq += 1;
         let seq = state.seq;
         let bytes = encode_json_frame(FrameType::Event, 0, &Numbered { seq, event });
