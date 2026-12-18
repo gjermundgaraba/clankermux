@@ -45,7 +45,7 @@ client.onLink(async (link) => {
 
 One client shares a worker and WebSocket across all terminals on the page. Each mounted terminal uses one attachment.
 
-On a session-scoped connection (`watch:<id>` or `interact:<id>`), mount the UUID supplied by the host and follow the terminal's `onLink`. The client skips discovery: there is no session list or event subscription. After the terminal sees the exit, it keeps the final screen read-only when the server removes the session.
+On a session-scoped connection (`watch:<id>` or `interact:<id>`), mount the UUID supplied by the host and follow the terminal's `onLink`. If you mount a different ID, the terminal link ends with `invalid_request` and `retry: false`. You can call `terminal.attach(id)` with the correct ID on the same connection. The client skips discovery: there is no session list or event subscription. After the terminal sees the exit, it keeps the final screen read-only when the server removes the session.
 
 ## `connect`
 

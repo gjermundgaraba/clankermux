@@ -112,8 +112,9 @@ pub enum ErrorCode {
     /// `HELLO.version` is not 2; the connection closes.
     VersionMismatch,
     /// Malformed payload, a field the protocol does not define, unknown
-    /// method, a resume marker above the session's latest, a `subscribe`
-    /// `after` above the latest event, `read` with `scrollback` and a
+    /// method, an `OPEN` outside the connection's session scope, a resume
+    /// marker above the session's latest, a `subscribe` `after` above the
+    /// latest event, `read` with `scrollback` and a
     /// scope other than `screen`, invalid offset or byte limit for `tail`,
     /// `record` or `follow`, or invalid timeout for `follow`.
     InvalidRequest,

@@ -725,10 +725,12 @@ the closed PTY fails with `internal`. Viewports still update the display.
 Checks, in order, each failing with `ERROR` on the channel:
 
 1. the channel is not in use, else `channel_in_use`;
-2. the session exists, else `no_such_session`;
-3. the client sent an `engine` in `HELLO` equal to the server's, else
+2. on a session-scoped connection, `session` matches the scope, else
+   `invalid_request` without looking up the session;
+3. the session exists, else `no_such_session`;
+4. the client sent an `engine` in `HELLO` equal to the server's, else
    `engine_mismatch`;
-4. the session has fewer than `limits.attachments` open attachments, else
+5. the session has fewer than `limits.attachments` open attachments, else
    `limit_exceeded`.
 
 The attachment then joins the session's `attachments`. A writable `OPEN`
@@ -736,8 +738,8 @@ with `viewport` on a running session is a viewport report applied at once
 (see Size), before the snapshot is taken, bypassing coalescing; a
 `profile` without `viewport` sets the profile alone. On any other session
 both are ignored. A `cols` or `rows` of 0, in `OPEN` or
-`VIEWPORT`, is `invalid_request`, checked after the channel check and
-before the session check.
+`VIEWPORT`, is `invalid_request`. For `OPEN`, the server checks the
+viewport after the channel and scope checks but before the session lookup.
 
 ### ATTACHED
 
@@ -1057,8 +1059,9 @@ To share one terminal, set `X-Clankermux-Access: watch:<id>` or
 `X-Clankermux-Access: interact:<id>` using the full session UUID as
 returned by the server. Pass that same ID to the client. The connection
 advertises `session-scoped` in `WELCOME.capabilities`. Open the session
-directly: `list`, `subscribe` and attempts to open or query another
-session return `read_only`. Once a scoped browser mount sees the exit,
+directly. An `OPEN` for any other ID returns `invalid_request` and leaves
+the channel free. `list`, `subscribe` and requests targeting another session
+return `read_only`. Once a scoped browser mount sees the exit,
 it keeps the final screen and result locally until detached, even after
 server removal or disconnection. It no longer reconnects for that session.
 
@@ -1118,7 +1121,7 @@ an attachment channel it ends the attachment, except `read_only`,
 | -------------------- | ------- |
 | `protocol_error`     | A connection error under Framing; the connection closes. |
 | `version_mismatch`   | `HELLO.version` is not 2; the connection closes. |
-| `invalid_request`    | Malformed payload, a field the protocol does not define, unknown method, a resume marker above the session's latest, a `subscribe` `after` above the latest event, `read` with `scrollback` and a scope other than `screen`, invalid offset or byte limit for `tail`, `record` or `follow`, or invalid timeout for `follow`. |
+| `invalid_request`    | Malformed payload, a field the protocol does not define, unknown method, an `OPEN` outside the connection's session scope, a resume marker above the session's latest, a `subscribe` `after` above the latest event, `read` with `scrollback` and a scope other than `screen`, invalid offset or byte limit for `tail`, `record` or `follow`, or invalid timeout for `follow`. |
 | `limit_exceeded`     | `label`, `text`, `attachments` or the reply size limit exceeded, or a snapshot failed. |
 | `no_such_session`    | No matching session, command or completed record. |
 | `no_such_attachment` | `detach` named no open attachment of the session. |
