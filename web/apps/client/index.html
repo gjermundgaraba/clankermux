@@ -45,6 +45,7 @@
       }
       #bar {
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
         align-items: center;
         padding: 4px 8px;
@@ -53,6 +54,7 @@
       }
       #bar select,
       #bar button {
+        max-width: 100%;
         font: inherit;
       }
       #status {
@@ -63,6 +65,7 @@
         opacity: 0.6;
       }
       #where {
+        flex: 1;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
