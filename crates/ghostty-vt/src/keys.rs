@@ -175,7 +175,14 @@ impl KeyPress {
 
 pub struct KeyEncoder {
     encoder: sys::GhosttyKeyEncoder,
-    event: sys::GhosttyKeyEvent,
+}
+
+struct KeyEvent(sys::GhosttyKeyEvent);
+
+impl Drop for KeyEvent {
+    fn drop(&mut self) {
+        unsafe { sys::ghostty_key_event_free(self.0) };
+    }
 }
 
 impl KeyEncoder {
@@ -183,16 +190,13 @@ impl KeyEncoder {
         let mut encoder = ptr::null_mut();
         // SAFETY: a null allocator selects the default allocator.
         check(unsafe { sys::ghostty_key_encoder_new(ptr::null(), &raw mut encoder) })?;
-        let mut event = ptr::null_mut();
-        if let Err(err) = check(unsafe { sys::ghostty_key_event_new(ptr::null(), &raw mut event) })
-        {
-            unsafe { sys::ghostty_key_encoder_free(encoder) };
-            return Err(err);
-        }
-        Ok(KeyEncoder { encoder, event })
+        Ok(KeyEncoder { encoder })
     }
 
     pub fn encode(&mut self, term: &Term, key: &KeyPress) -> Result<Vec<u8>> {
+        let mut event = ptr::null_mut();
+        check(unsafe { sys::ghostty_key_event_new(ptr::null(), &raw mut event) })?;
+        let event = KeyEvent(event);
         unsafe {
             check(sys::ghostty_key_encoder_set_from_terminal(
                 self.encoder,
@@ -206,31 +210,31 @@ impl KeyEncoder {
                 sys::GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT,
                 (&raw const option_as_alt).cast(),
             ))?;
-            sys::ghostty_key_event_set_action(self.event, sys::GHOSTTY_KEY_ACTION_PRESS);
-            sys::ghostty_key_event_set_key(self.event, key.key);
-            sys::ghostty_key_event_set_mods(self.event, key.mods.0);
+            sys::ghostty_key_event_set_action(event.0, sys::GHOSTTY_KEY_ACTION_PRESS);
+            sys::ghostty_key_event_set_key(event.0, key.key);
+            sys::ghostty_key_event_set_mods(event.0, key.mods.0);
             let consumed = if key.shift_consumed {
                 sys::GHOSTTY_MODS_SHIFT
             } else {
                 0
             };
-            sys::ghostty_key_event_set_consumed_mods(self.event, consumed);
-            sys::ghostty_key_event_set_composing(self.event, false);
+            sys::ghostty_key_event_set_consumed_mods(event.0, consumed);
+            sys::ghostty_key_event_set_composing(event.0, false);
             let text = sys::GhosttyString {
                 ptr: key.text.as_ptr(),
                 len: key.text.len(),
             };
             // Ghostty borrows the text until it is replaced or the event is freed.
-            check(sys::ghostty_key_event_set_utf8(self.event, text))?;
+            check(sys::ghostty_key_event_set_utf8(event.0, text))?;
             sys::ghostty_key_event_set_unshifted_codepoint(
-                self.event,
+                event.0,
                 key.unshifted.map_or(0, u32::from),
             );
         }
         encoded(64, |buf, written| unsafe {
             sys::ghostty_key_encoder_encode(
                 self.encoder,
-                self.event,
+                event.0,
                 buf.as_mut_ptr().cast(),
                 buf.len(),
                 written,
@@ -241,10 +245,7 @@ impl KeyEncoder {
 
 impl Drop for KeyEncoder {
     fn drop(&mut self) {
-        unsafe {
-            sys::ghostty_key_event_free(self.event);
-            sys::ghostty_key_encoder_free(self.encoder);
-        }
+        unsafe { sys::ghostty_key_encoder_free(self.encoder) };
     }
 }
 
