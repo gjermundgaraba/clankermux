@@ -230,7 +230,7 @@ struct Conditions {
         value_delimiter = ','
     )]
     status: Vec<ProgramState>,
-    /// Until the next prompt (OSC 133 A).
+    /// Until the terminal reports a primary shell prompt.
     #[arg(long = "wait-prompt", visible_alias = "prompt")]
     prompt: bool,
     /// Until no output for MS milliseconds.

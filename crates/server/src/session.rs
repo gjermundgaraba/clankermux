@@ -684,7 +684,9 @@ impl Session {
 
     fn prompt_started(&mut self, prompt: PromptKind, offset: u64) -> bool {
         let mut changed = self.mark(SemanticPrompt::PromptStart(prompt), None, offset);
-        if let Body::Live(live) = &mut self.body {
+        if prompt == PromptKind::Primary
+            && let Body::Live(live) = &mut self.body
+        {
             let start = live.stream.retained_start();
             live.prompts.retain(|&o| o >= start);
             if live.prompts.len() >= PROMPTS {

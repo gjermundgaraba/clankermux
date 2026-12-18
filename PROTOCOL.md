@@ -331,8 +331,9 @@ processed and answered.
   - `status: {states, record?}`: a program status record, or the record
     with id `record`, is in one of `states` (`idle`, `working`, `done`,
     `blocked`, `error`);
-  - `prompt: true`: an OSC 133 `A` in output that ends after
-    `after.offset`;
+  - `prompt: true`: a primary prompt start reported by the terminal engine
+    after `after.offset`, including a redraw. Right, continuation and secondary
+    prompts do not count. See [Commands](#commands) for the markers;
   - `quiet_ms: n`: no output for `n` ms, counted from the later of the
     request and the last output.
 
@@ -609,11 +610,10 @@ them. The server retains the latest `limits.events` events in memory for
 ### Program status
 
 The server installs the engine's program-status effect, keeps one OSC 7501
-record per record id, and applies the Program Status Protocol's lifetime
-rules: `working` and `blocked` records are dropped when the stream ends,
-at the next OSC 133 `A`, and when a session is loaded from a park file. The
-root record has the id `""`. Records hold exactly the keys of their last
-report; `inspect` resolves `app` from the nearest ancestor present at that
+record per record id, and drops `working` and `blocked` records when the
+stream ends, at any prompt start (not just primary prompts), and when a
+session is loaded from a park file. The root record has the id `""`.
+Records hold exactly the keys of their last report; `inspect` resolves `app` from the nearest ancestor present at that
 moment, as the protocol describes. At most `limits.records` records are
 kept per session; beyond that the least recently updated is evicted.
 
@@ -637,7 +637,7 @@ unseen again. Records keep `seen` through a park and a load.
 
 `reason` in `program_status_changed` is `report` (the program reported
 the record) or `ack`. In `program_status_removed` it is `clear` (a
-`clear` report, or a full reset), `prompt` (an OSC 133 `A`), `exit` (the
+`clear` report, or a full reset), `prompt` (a prompt start), `exit` (the
 stream ended), `restore` (loaded from a park file, at the start of a
 server, so only a `subscribe {after}` of the new incarnation sees it) or
 `evicted` (over `limits.records`).
@@ -660,17 +660,20 @@ mark's offset is the one just past its own sequence, as in the
 ESC and a byte other than `\`, the engine acts at the ESC and the offset
 may lie further on).
 
-- A primary prompt start (`A`, or `P` with `k=i` or no `k`) starts a
-  command at `start`. When the newest command is a prompt still
-  waiting (no `output`, no `end`), it is a redraw and changes nothing;
+The engine interprets OSC 133 `A`, `P` and `N` as prompt starts.
+`k=r`, `k=c` and `k=s` mean right, continuation and secondary. The
+default, including `k=i` or an unknown kind, is primary. OSC 9;12 also
+reports a primary prompt.
+
+- A primary prompt starts a command at `start`. If the newest command is a
+  prompt still waiting (no `output`, no `end`), a redraw changes nothing;
   when the newest ended without output (an empty command line), the new
   prompt replaces it.
 - `C` (output start) sets `output` on a waiting prompt, or starts a
   command with `start` and `output` there.
 - `D` (command end) sets `end`, and `exit` when the shell reports it, on
   the newest command unless it has ended.
-- `B`, `N` (right prompt) and `P` with `k=c`, `k=s` or `k=r` (further
-  lines of a prompt) change nothing.
+- `B` and non-primary prompts do not change command ranges.
 
 At most `limits.commands` commands are kept per session, the oldest
 dropped first, and they persist in the park file. `Session.command` is
