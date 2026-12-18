@@ -978,8 +978,9 @@ export type WaitReason = "exited" | "matched" | "status" | "prompt" | "quiet" | 
 export interface Waited {
   reason: WaitReason;
   /**
-   * Just past the match; after the output holding the prompt; at the end of the
-   * stream; else the cursor when it ended.
+   * Just past the match, after the output holding the prompt, or at stream end
+   * for exit. For status, quiet and timeout, the cursor of the check that
+   * decided the result.
    */
   at: StreamCursor;
   /** `exited`: the session's `exit`. */

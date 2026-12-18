@@ -174,9 +174,17 @@ pub struct Waiter {
     started: Instant,
 }
 
-pub enum Check {
+struct Observation {
+    output: Option<(u64, Vec<u8>)>,
+    fallback: Result<Check, Fail>,
+}
+
+enum Check {
     Fired(Box<Waited>),
-    Pending { recheck_at: Option<Instant> },
+    Pending {
+        notified: tokio::sync::futures::OwnedNotified,
+        recheck_at: Option<Instant>,
+    },
 }
 
 impl Waiter {
@@ -195,6 +203,13 @@ impl Waiter {
         Waiter {
             status_since: s.records.tick(),
             ..Waiter::new(facts, s.cursor())
+        }
+    }
+
+    fn observe(&self, s: &Session, deadline: Option<Instant>) -> Observation {
+        Observation {
+            output: self.unscanned(s),
+            fallback: self.fallback(s, deadline),
         }
     }
 
@@ -221,37 +236,38 @@ impl Waiter {
         found
     }
 
-    fn check(&mut self, s: &Session, found: Option<(usize, usize)>) -> Result<Check, Fail> {
+    fn resolve(&mut self, session: &Shared, pass: Observation) -> Result<Check, Fail> {
+        let found = self.scan(pass.output);
+        let s = session.lock().unwrap();
         if s.removed {
             return Err((ErrorCode::NoSuchSession, format!("no session {}", s.id)));
         }
-        let fired = |reason, at| Waited {
-            reason,
-            at,
-            exit: None,
-            matched: None,
-            record: None,
+        let Some((start, end)) = found else {
+            return pass.fallback;
         };
+        let offset = if self.plain.bytes.is_empty() {
+            self.scanned
+        } else {
+            self.plain.offset_of(start)
+        };
+        let after = if end > start {
+            self.plain.offset_of(end - 1) + 1
+        } else {
+            offset
+        };
+        let cursor = at(&s, after);
+        drop(s);
+        Ok(Check::Fired(Box::new(Waited {
+            matched: Some(Match {
+                text: String::from_utf8_lossy(&self.plain.bytes[start..end]).into_owned(),
+                offset,
+            }),
+            ..fired(WaitReason::Matched, cursor)
+        })))
+    }
+
+    fn fallback(&self, s: &Session, deadline: Option<Instant>) -> Result<Check, Fail> {
         let live = s.live();
-        if let Some((start, end)) = found {
-            let offset = if self.plain.bytes.is_empty() {
-                self.scanned
-            } else {
-                self.plain.offset_of(start)
-            };
-            let after = if end > start {
-                self.plain.offset_of(end - 1) + 1
-            } else {
-                offset
-            };
-            return Ok(Check::Fired(Box::new(Waited {
-                matched: Some(Match {
-                    text: String::from_utf8_lossy(&self.plain.bytes[start..end]).into_owned(),
-                    offset,
-                }),
-                ..fired(WaitReason::Matched, at(s, after))
-            })));
-        }
         if self.facts.prompt
             && let Some(live) = live
             && let Some(&offset) = live.prompts.iter().find(|&&o| o > self.after.offset)
@@ -274,14 +290,6 @@ impl Waiter {
                 ..fired(WaitReason::Status, s.cursor())
             })));
         }
-        if self.facts.output.is_some()
-            && let Some(live) = live
-            && self.scanned < live.stream.offset()
-        {
-            return Ok(Check::Pending {
-                recheck_at: Some(Instant::now()),
-            });
-        }
         let ended = s.exited_at.is_some() || live.is_none();
         if self.facts.exited && ended {
             return Ok(Check::Fired(Box::new(Waited {
@@ -296,16 +304,35 @@ impl Waiter {
                 "the stream has ended and nothing matched".into(),
             ));
         }
-        if let (Some(quiet), Some(live)) = (self.facts.quiet, live) {
-            let due = self.started.max(live.last_output) + quiet;
-            if Instant::now() >= due {
-                return Ok(Check::Fired(Box::new(fired(WaitReason::Quiet, s.cursor()))));
-            }
-            return Ok(Check::Pending {
-                recheck_at: Some(due),
-            });
+        let now = Instant::now();
+        let quiet = self
+            .facts
+            .quiet
+            .zip(live)
+            .map(|(quiet, live)| self.started.max(live.last_output) + quiet);
+        if quiet.is_some_and(|due| now >= due) {
+            return Ok(Check::Fired(Box::new(fired(WaitReason::Quiet, s.cursor()))));
         }
-        Ok(Check::Pending { recheck_at: None })
+        if deadline.is_some_and(|due| now >= due) {
+            return Ok(Check::Fired(Box::new(fired(
+                WaitReason::Timeout,
+                s.cursor(),
+            ))));
+        }
+        Ok(Check::Pending {
+            notified: s.wake.clone().notified_owned(),
+            recheck_at: [quiet, deadline].into_iter().flatten().min(),
+        })
+    }
+}
+
+fn fired(reason: WaitReason, at: StreamCursor) -> Waited {
+    Waited {
+        reason,
+        at,
+        exit: None,
+        matched: None,
+        record: None,
     }
 }
 
@@ -325,37 +352,21 @@ pub async fn run(
     timeout: Option<Duration>,
 ) -> Result<Waited, Fail> {
     let deadline = timeout.map(|t| waiter.started + t);
-    let wake = session.lock().unwrap().wake.clone();
     loop {
-        let notified = wake.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        let new = waiter.unscanned(&session.lock().unwrap());
-        let found = waiter.scan(new);
-        let next = {
-            let s = session.lock().unwrap();
-            match waiter.check(&s, found)? {
-                Check::Fired(fired) => return Ok(*fired),
-                Check::Pending { .. } if deadline.is_some_and(|d| Instant::now() >= d) => {
-                    return Ok(Waited {
-                        reason: WaitReason::Timeout,
-                        at: s.cursor(),
-                        exit: None,
-                        matched: None,
-                        record: None,
-                    });
-                }
-                Check::Pending { recheck_at } => [recheck_at, deadline].into_iter().flatten().min(),
-            }
-        };
-        match next {
-            Some(next) => {
-                tokio::select! {
-                    () = notified => {}
-                    () = tokio::time::sleep_until(next) => {}
+        let pass = waiter.observe(&session.lock().unwrap(), deadline);
+        match waiter.resolve(session, pass)? {
+            Check::Fired(result) => return Ok(*result),
+            Check::Pending {
+                notified,
+                recheck_at,
+            } => {
+                let notified = tokio::task::coop::cooperative(notified);
+                if let Some(due) = recheck_at {
+                    let _ = tokio::time::timeout_at(due, notified).await;
+                } else {
+                    notified.await;
                 }
             }
-            None => notified.await,
         }
     }
 }
@@ -363,6 +374,74 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn output_arriving_during_a_search_belongs_to_the_next_observation() {
+        use crate::{AbsolutePath, Registry, default_config};
+        use futures_util::FutureExt;
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let socket = AbsolutePath::new(&dir.path().join("sock")).unwrap();
+        let mut config = default_config(socket);
+        config.state_dir = dir.path().to_owned();
+        let registry = Registry::new(config).unwrap();
+        let id = registry
+            .create(proto::CreateParams {
+                argv: Some(vec!["/bin/cat".into()]),
+                ..Default::default()
+            })
+            .unwrap()
+            .id;
+        let session = registry.get(&id).unwrap();
+        for (poll, until) in [
+            (true, json!({"output":{"text":"ready"}})),
+            (false, json!({"output":{"text":"ready"}, "prompt":true})),
+            (
+                false,
+                json!({"output":{"text":"ready"}, "status":{"states":["done"]}}),
+            ),
+        ] {
+            let facts = Facts::new(serde_json::from_value(until).unwrap()).unwrap();
+            let mut waiter = Waiter::for_send(facts, &session.lock().unwrap());
+            session.lock().unwrap().output(b"prefix");
+            let before = session.lock().unwrap().cursor();
+            let pass = waiter.observe(&session.lock().unwrap(), poll.then_some(waiter.started));
+            session
+                .lock()
+                .unwrap()
+                .output(b"ready\x1b]133;A\x07\x1b]7501;state=done:id=t\x1b\\");
+            if poll {
+                let mut s = session.lock().unwrap();
+                let mut size = s.size();
+                size.cols += 1;
+                assert!(s.apply_report(
+                    proto::Viewport {
+                        size,
+                        profile: None
+                    },
+                    crate::session::Source::Resize,
+                ));
+            }
+            match waiter.resolve(&session, pass).unwrap() {
+                Check::Fired(result) => {
+                    assert!(poll);
+                    assert_eq!(result.reason, WaitReason::Timeout);
+                    assert_eq!(result.at, before);
+                    waiter = Waiter::new(waiter.facts, result.at);
+                }
+                Check::Pending { notified, .. } => {
+                    assert!(!poll);
+                    assert!(notified.now_or_never().is_some());
+                }
+            }
+            let result = run(&session, waiter, Some(Duration::ZERO)).await.unwrap();
+            assert_eq!(result.reason, WaitReason::Matched);
+            assert_eq!(result.matched.unwrap().offset, before.offset);
+            assert_eq!(result.at.offset, before.offset + 5);
+        }
+        registry.stop().await;
+    }
 
     fn plain(chunks: &[&[u8]]) -> Plain {
         let mut p = Plain::default();

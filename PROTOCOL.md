@@ -338,9 +338,16 @@ processed and answered.
     request and the last output.
 
   When several hold at once, the first of `output`, `prompt`, `status`,
-  `exited` and `quiet_ms` wins. Records do not change once the stream has
-  ended, so a wait on `status` alone there that does not already hold
-  ends only with `timeout_ms` or `cancel`.
+  `exited` and `quiet_ms` wins. Each check tests these facts against the
+  same output. A timeout never advances the cursor past output still
+  waiting to be searched. A zero timeout checks once. If a positive
+  timeout expires during a search and that check finds no fact, the
+  server checks once more. Output visible at that final check can match
+  even if it arrived after the deadline. This also applies to `send.wait`.
+
+  Records do not change once the stream has ended. A wait on `status`
+  alone that does not already hold there ends only with `timeout_ms`
+  or `cancel`.
   `timeout_ms` (none: no limit) ends the wait with reason `timeout`, a
   result, not an error. Fails with `no_such_session`, also when the
   session is removed while waiting, and with `not_running` when the
@@ -419,7 +426,7 @@ Waited
 | Field    | Type                                                                  | Meaning |
 | -------- | --------------------------------------------------------------------- | ------- |
 | `reason` | `exited` \| `matched` \| `status` \| `prompt` \| `quiet` \| `timeout` | |
-| `at`     | {offset, marker}                                                      | Just past the match; after the output holding the prompt; at the end of the stream; else the cursor when it ended. |
+| `at`     | {offset, marker}                                                      | Just past the match, after the output holding the prompt, or at stream end for exit. For status, quiet and timeout, the cursor of the check that decided the result. |
 | `exit`   | ({code} \| {signal})?                                                 | `exited`: the session's `exit`. |
 | `match`  | {text, offset}?                                                       | `matched`: the plain text that matched and the stream offset of its first byte. |
 | `record` | StatusRecord?                                                         | `status`: the record, as `inspect` shows it. |
