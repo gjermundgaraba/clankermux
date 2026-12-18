@@ -31,7 +31,7 @@ This checks sequential retention at the stated bounds. It omits exit ordering, m
 
 ## Investigate and maintain
 
-On failure, save the limits, trace, failing cursor and expected and actual values. For proptest keep the minimized input. Replay the events against the protocol by hand. Report a reproducible discrepancy in the implementation before changing the model. If the contract intentionally changed, update the protocol, reference model and bounds together.
+On failure, save the limits, trace, failing cursor and expected and actual values. For proptest keep the minimized input. Replay the events against the protocol by hand. Report a reproducible discrepancy in the implementation before changing the model. Update the oracle and bounds only for a documented contract change. Report a missing protocol change rather than editing the contract during verification.
 
 In a scratch copy, try discarding markers at `offset <= start` in `append`. A resize followed by one byte with both limits set to one should retain the resize. Also try keeping the prefix of an oversized append. With one byte of space, appending `[2,3]` should keep `[3]`. Also exclude a marker at the queried offset in `seq_at` or skip the first retained successor in `markers_after`. A single resize with room for one marker must expose each mistake. Confirm each variant fails independently, restore the original source and rerun both tests.
 
@@ -41,4 +41,4 @@ The last production code reviewed was `0280909871c4b5f6498ce6a0a43241f925d741d3`
 git diff 0280909871c4b5f6498ce6a0a43241f925d741d3 -- crates/server/src/stream.rs crates/server/src/stream/retention.rs PROTOCOL.md
 ```
 
-Advance the sync commit only after matching the code to the contract, exercising a broken variant for each changed invariant and rerunning the checks. See the [Cursor verification workflow](https://github.com/cursor/plugins/tree/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/create-formal-verification-skill) for choosing another target.
+Advance the sync commit only after matching the code to the contract, exercising a broken variant for each changed invariant and rerunning the checks. Use [maintain-formal-verification-skill](../maintain-formal-verification-skill/SKILL.md) to audit changes since sync and [create-formal-verification-skill](../create-formal-verification-skill/SKILL.md) to add a proof.
