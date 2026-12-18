@@ -1011,13 +1011,19 @@ before shutdown, whatever the session's status. A successful reply does
 not mean the change is already on disk.
 
 On start, the server selects each session's newest complete generation.
-It skips a session if the park version or engine id differs from its own
-and leaves the generation on disk. For sessions it loads, `status` is
-`exited` if the process had exited and `restored` otherwise. The saved
-size policy still applies. `read` decodes the snapshot on demand for
-`screen`, `history` and `alternate`. Stream bytes are not parked, so
-`tail` and `last_command` have none. `OPEN` streams the snapshot as a
-bootstrap with no stream frames after `SNAPSHOT_END`.
+A generation is incomplete if either required file is missing or is not
+a regular file. If the server cannot finish listing the generations or
+checking a file needed to choose one, it warns and skips that session
+without deleting anything in its directory. It does the same if it cannot
+read the selected metadata or if the version, engine id or session id
+does not match. A later restart tries again.
+
+For sessions it loads, `status` is `exited` if the process had exited
+and `restored` otherwise. The saved size policy still applies. `read`
+decodes the snapshot on demand for `screen`, `history` and `alternate`.
+Stream bytes are not parked, so `tail` and `last_command` have none.
+`OPEN` streams the snapshot as a bootstrap with no stream frames after
+`SNAPSHOT_END`.
 
 ## Carriers
 
