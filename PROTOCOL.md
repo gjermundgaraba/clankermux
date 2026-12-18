@@ -296,11 +296,10 @@ processed and answered.
   the session's terminal has mode 2004 set, else its newlines become
   carriage returns. The bytes are written to the PTY as one unit. The
   reply, Sent, comes once they are written; its `at` is the session's
-  cursor when the bytes were queued, so a `wait` with `after: at` misses
-  nothing written in answer. With `wait` (`{until, timeout_ms?}`), a
-  wait as `wait` describes it is armed at that cursor before the bytes
-  are queued, so it sees everything the program writes in answer, and the
-  reply comes when it ends, carrying its result. Its `status` counts only
+  cursor when the bytes were queued. Use it as `after` to search retained
+  output from that point. With `wait` (`{until, timeout_ms?}`), the server
+  arms the wait at that cursor before queuing the bytes and includes its
+  result in the reply. The same retention limits apply. Its `status` counts only
   records set after it was armed, not one already in a state. The
   terminal's echo of what was typed is output too: match on what only
   the program prints. Fails with `not_running` unless the session is
@@ -318,14 +317,17 @@ processed and answered.
     bytes): the stream from `after` on, as plain text: printable
     characters, newlines and tabs, with escape sequences, carriage
     returns and other controls left out, searched from `after.offset` or
-    the oldest retained byte when that is gone. Text more than 256 KiB
+    the oldest retained byte when that is gone. If the stream drops bytes
+    before the waiter scans them, the search restarts at the oldest retained
+    byte. It cannot match across the gap or recover a match in lost output.
+    As with an `after` inside an escape sequence, the search treats the
+    remaining part of that sequence as text. Text more than 256 KiB
     behind the newest may be dropped from the search, and a `regex` match
     is found when it starts at most 64 KiB before the output that
     completes it. On an empty plain-text stream a zero-width match
     points to the scanned offset. If the encoded reply exceeds
     `max_frame`, `wait` and `send` with `wait` return `limit_exceeded`.
-    Input already queued by `send` remains queued. An `after` inside an escape sequence reads the rest of
-    it as text;
+    Input already queued by `send` remains queued;
   - `status: {states, record?}`: a program status record, or the record
     with id `record`, is in one of `states` (`idle`, `working`, `done`,
     `blocked`, `error`);

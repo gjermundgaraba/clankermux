@@ -93,9 +93,10 @@ with `+` to a key (`ctrl+c`, `shift+tab`). Use `enter` and `esc` for
 Return and Escape. An unknown key exits 2. The server's `send {keys}` accepts the same names
 and refuses an unknown one with `invalid_request`.
 
-A wait given with `send` starts before the text is written, so it cannot
-miss a quick answer; its `--status` counts only a status set after the
-send. `--match` sees the output as plain text, without colours or other
+A wait given with `send` starts before the text is written. Its `--status`
+counts only a status set after the wait starts. If the server drops output
+before the wait can search it, `--match` starts over at the oldest retained
+byte. It sees the output as plain text, without colours or other
 escape sequences, and that includes the terminal's echo of what you
 typed: match on what only the program prints (`--match 'error|done'`
 also matches the echo of `echo done`). Ctrl-C cancels a wait.
