@@ -670,6 +670,26 @@ async fn an_ack_of_a_running_session_reaches_its_next_park() {
         .await;
 }
 
+#[tokio::test]
+async fn a_late_change_cannot_relist_a_removed_session() {
+    let server = start(fast_limits());
+    let mut c = client(&server).await;
+    c.ok("subscribe", json!({})).await;
+    let session = c
+        .create(json!({"on_exit": "keep", "argv": ["/bin/sh", "-c", "exit 0"]}))
+        .await;
+    let snapshot = c.wait_exit(&session.id).await;
+    c.ok("remove", json!({"session": session.id})).await;
+    let removed = c.numbered().await;
+    assert_eq!(removed.event, Event::SessionRemoved { id: session.id });
+
+    server.registry.emit_session(vec![], Some(snapshot));
+    let next = c.create(json!({"argv": ["/bin/cat"]})).await;
+    let published = c.numbered().await;
+    assert_eq!(published.event, Event::SessionCreated { session: next });
+    assert_eq!(published.seq, removed.seq + 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removal_closes_its_attachments_as_removed() {
     let server = start(fast_limits());

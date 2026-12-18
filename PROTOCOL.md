@@ -588,7 +588,9 @@ them. The server retains the latest `limits.events` events in memory for
 | `attachment_closed`      | `id, channel, reason`            | The attachment ended. |
 <!-- end generated -->
 
-`id` is the session id in every event that carries it.
+`id` is the session id in every event that carries it. After
+`session_removed`, the server sends no further `session_changed` for that
+id, even if a viewport report was pending when the session was removed.
 
 - `notification`: `title` and `body` are at most `limits.text` bytes each,
   truncated, and are untrusted text from the program. OSC 99 (kitty) is
