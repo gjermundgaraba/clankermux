@@ -101,16 +101,11 @@ struct Plain {
     bytes: Vec<u8>,
     runs: Vec<(usize, u64)>,
     next_kept: Option<u64>,
-    next_seen: Option<u64>,
     searched: usize,
 }
 
 impl Plain {
     fn push(&mut self, offset: u64, chunk: &[u8]) {
-        if self.next_seen.is_some_and(|next| next != offset) {
-            self.vt = Vt::Ground;
-        }
-        self.next_seen = Some(offset + chunk.len() as u64);
         self.bytes.reserve(chunk.len());
         let keep = |b| matches!(b, b'\n' | b'\t' | 0x20..=0x7e | 0x80..=0xff);
         let mut i = 0;
@@ -203,24 +198,22 @@ impl Waiter {
         }
     }
 
-    fn unscanned(&mut self, s: &Session) -> Option<(u64, Vec<u8>)> {
+    fn unscanned(&self, s: &Session) -> Option<(u64, Vec<u8>)> {
         self.facts.output.as_ref()?;
-        let Body::Live(live) = &s.body else {
-            return None;
-        };
-        self.scanned = self.scanned.max(live.stream.retained_start());
-        let chunk = live.stream.read(self.scanned, u64::MAX)?;
-        let at = self.scanned;
-        self.scanned += chunk.len() as u64;
-        Some((at, chunk))
+        let stream = &s.live()?.stream;
+        let at = self.scanned.max(stream.retained_start());
+        Some((at, stream.read(at, u64::MAX)?))
     }
 
     fn scan(&mut self, new: Option<(u64, Vec<u8>)>) -> Option<(usize, usize)> {
         let needle = self.facts.output.as_ref()?;
-        let before = self.plain.bytes.len();
-        if let Some((at, chunk)) = new {
-            self.plain.push(at, &chunk);
+        let (at, chunk) = new.unwrap_or((self.scanned, Vec::new()));
+        if at != self.scanned {
+            self.plain = Plain::default();
         }
+        let before = self.plain.bytes.len();
+        self.plain.push(at, &chunk);
+        self.scanned = at + chunk.len() as u64;
         let found = self.plain.find(needle, before);
         if found.is_none() {
             self.plain.trim();
@@ -409,6 +402,31 @@ mod tests {
         assert_eq!(p.find(&needle, 0), None);
         p.push(104, b"ng!");
         assert_eq!(p.find(&needle, 4), Some((2, 6)));
+    }
+
+    #[test]
+    fn a_gap_starts_a_fresh_output_search_at_the_retained_offset() {
+        for kind in ["text", "regex"] {
+            let until = serde_json::from_value(serde_json::json!({
+                "output": {(kind): "ready"}
+            }))
+            .unwrap();
+            let mut waiter = Waiter::new(
+                Facts::new(until).unwrap(),
+                StreamCursor {
+                    offset: 0,
+                    marker: 0,
+                },
+            );
+            let mut first = vec![b'x'; REGEX_REACH + 16];
+            first.extend_from_slice(b"re\x1b]0;unfinished");
+            let retained = first.len() as u64 + 120;
+            assert_eq!(waiter.scan(Some((0, first))), None);
+            let (start, _) = waiter
+                .scan(Some((retained, b"ady!ready".to_vec())))
+                .unwrap();
+            assert_eq!(waiter.plain.offset_of(start), retained + 4, "{kind}");
+        }
     }
 
     #[test]
