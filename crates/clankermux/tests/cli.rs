@@ -410,6 +410,59 @@ async fn send_chunks_to_the_input_queue() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn byte_pastes_keep_utf8_together_or_fail_before_writing() {
+    for (input_queue, character) in [(15, "€"), (16, "💚")] {
+        let server = Server::start(Limits {
+            input_queue,
+            ..Limits::default()
+        });
+        let conn = connect(&server).await;
+        let received = server.dir.path().join("received");
+        let expected = [
+            b"\x1b[200~\xff\x1b[201~\x1b[200~",
+            character.as_bytes(),
+            b"\x1b[201~",
+        ]
+        .concat();
+        let session = create(&conn, json!({
+            "argv": ["/bin/sh", "-c",
+                "stty raw -echo; printf '\\033[?2004h'; exec dd bs=1 count=\"$1\" of=\"$2\" 2>/dev/null",
+                "sh", expected.len().to_string(), received]
+        })).await;
+        wait_session(&conn, &session.id, |s| s.offset == 8).await;
+        let paste = async |text: &str| {
+            let input = server.dir.path().join("input");
+            std::fs::write(&input, [b"\xff", text.as_bytes()].concat()).unwrap();
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_clankermux"))
+                .arg("--socket")
+                .arg(&server.socket)
+                .args(["send", "-s", &session.id, "--bytes", "--paste"])
+                .stdin(std::fs::File::open(input).unwrap())
+                .output()
+                .await
+                .unwrap()
+        };
+        if input_queue == 15 {
+            let refused = paste("💚").await;
+            assert_eq!(
+                refused.status.code(),
+                Some(2),
+                "{}",
+                String::from_utf8_lossy(&refused.stderr)
+            );
+        }
+        let sent = paste(character).await;
+        assert!(
+            sent.status.success(),
+            "{}",
+            String::from_utf8_lossy(&sent.stderr)
+        );
+        wait_session(&conn, &session.id, |s| s.exit.is_some()).await;
+        assert_eq!(std::fs::read(received).unwrap(), expected);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn split_send_validates_and_arms_the_wait_before_writing() {
     let server = Server::start(Limits {
         input_queue: 32,
