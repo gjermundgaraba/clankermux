@@ -537,7 +537,7 @@ impl Connection {
         {
             self.writer.error(
                 channel,
-                ErrorCode::ReadOnly,
+                ErrorCode::InvalidRequest,
                 "operation not allowed on this connection",
             );
             return;

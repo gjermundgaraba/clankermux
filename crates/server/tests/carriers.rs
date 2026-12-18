@@ -422,9 +422,9 @@ async fn proxy_binds_a_connection_to_one_session() {
     let addr = listener.local_addr().unwrap();
     let task = tokio::spawn(server::ws::serve_proxy(listener, server.registry.clone()));
     let mut admin = client(&server).await;
-    let selected = admin.create(json!({"argv":["/bin/cat"]})).await;
     let other = admin.create(json!({"argv":["/bin/cat"]})).await;
     for mode in ["watch", "interact"] {
+        let selected = admin.create(json!({"argv":["/bin/cat"]})).await;
         let mut viewer = proxy_client(addr, &[&format!("{mode}:{}", selected.id)])
             .await
             .unwrap();
@@ -454,8 +454,33 @@ async fn proxy_binds_a_connection_to_one_session() {
             .await;
         let boot = viewer.bootstrap(1).await;
         assert_eq!(boot.attached.session.id, selected.id);
-        viewer.open(2, json!({"session":other.id})).await;
-        assert_eq!(viewer.expect_error(2).await, ErrorCode::ReadOnly);
+        let absent = uuid::Uuid::nil().to_string();
+        for session in [&other.id, &absent] {
+            viewer.open(2, json!({"session": session})).await;
+            let (header, error) = viewer.recv_json().await;
+            assert_eq!((header.channel, header.frame_type), (2, FrameType::Error));
+            assert_eq!(
+                error,
+                json!({
+                    "code": "invalid_request",
+                    "message": "operation not allowed on this connection"
+                })
+            );
+        }
+        assert_eq!(admin.inspect(&other.id).await.attachments, []);
+        viewer
+            .open(2, json!({"session": selected.id, "read_only": true}))
+            .await;
+        assert_eq!(viewer.bootstrap(2).await.attached.session.id, selected.id);
+        viewer.send(FrameType::Close, 2, &[]).await;
+        assert_eq!(viewer.expect_closed(2).await, ClosedReason::Closed);
+
+        let mut missing = proxy_client(addr, &[&format!("{mode}:{absent}")])
+            .await
+            .unwrap();
+        missing.open(1, json!({"session": absent})).await;
+        assert_eq!(missing.expect_error(1).await, ErrorCode::NoSuchSession);
+
         assert_eq!(
             viewer
                 .err("send", json!({"session":other.id,"text":"wrong"}))
@@ -465,6 +490,10 @@ async fn proxy_binds_a_connection_to_one_session() {
         if mode == "watch" {
             assert_watch(&mut viewer, &selected.id).await;
             assert_eq!(admin.inspect(&selected.id).await.cols, selected.cols);
+            admin
+                .ok("send", json!({"session": selected.id, "text":"visible\n"}))
+                .await;
+            viewer.output_until(1, b"visible").await;
         } else {
             viewer.send(FrameType::Input, 1, b"joined\n").await;
             wait_text(&mut admin, &selected.id, "joined").await;
