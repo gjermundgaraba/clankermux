@@ -101,6 +101,65 @@ test("the decoder steps through a snapshot as its bytes arrive", () => {
   released.free();
 });
 
+test("streaming decoders keep separate positions across wasm growth", () => {
+  const history = readFileSync(`${here}fixtures/history.ghostsnp`);
+  const split = readyEnd(history)!;
+  const first = new Decoder(engine, history.length);
+  first.push(history.subarray(0, split));
+  const screen = first.ready()!;
+  const rows = screen.scrollbackRows;
+
+  const basic = readFileSync(`${here}fixtures/basic.ghostsnp`);
+  const second = new Decoder(engine, basic.length);
+  second.push(basic);
+  expect(second.ready()!.title).toBe("fixture");
+  engine.scratch(engine.memory.byteLength + 65_536, () => {
+    first.push(history.subarray(split));
+    first.drainPages();
+  });
+  expect(screen.scrollbackRows).toBeGreaterThan(rows);
+  first.free();
+
+  second.drainPages();
+  expect(second.finished()).toBe(true);
+  expect(second.terminal()!.formatPlain()).toBe(
+    readFileSync(`${here}fixtures/basic.txt`, "utf-8")
+  );
+  second.free();
+});
+
+test("a failed streaming decoder constructor releases its input", () => {
+  const construct = vi.spyOn(engine, "construct").mockImplementationOnce(() => {
+    throw new Error("decoder allocation failed");
+  });
+  const free = vi.spyOn(engine, "free");
+  try {
+    expect(() => new Decoder(engine, 1024)).toThrow(
+      "decoder allocation failed"
+    );
+    expect(construct.mock.calls[0]![0]).toBe("ghostty_snapshot_decoder_new");
+    expect(free).toHaveBeenCalledWith(expect.any(Number), 1024 + 8);
+  } finally {
+    construct.mockRestore();
+    free.mockRestore();
+  }
+});
+
+test("wasm allocations above 2 GiB give unsigned byte offsets", () => {
+  const call = vi.spyOn(engine, "call").mockReturnValueOnce(-2_147_483_648);
+  try {
+    expect(engine.alloc(8)).toBe(2_147_483_648);
+  } finally {
+    call.mockRestore();
+  }
+});
+
+test("the snapshot and reader header must fit in wasm32", () => {
+  expect(() => new Decoder(engine, 0xff_ff_ff_ff)).toThrow(
+    "invalid snapshot size"
+  );
+});
+
 test("the decoder refuses more bytes than declared", () => {
   const decoder = new Decoder(engine, 4);
   expect(() => {

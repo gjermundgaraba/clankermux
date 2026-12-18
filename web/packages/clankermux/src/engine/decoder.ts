@@ -1,3 +1,4 @@
+import { SOURCE_HEADER_BYTES, RECEIVED_OFFSET } from "./reader.ts";
 import { Terminal } from "./terminal.ts";
 import type { Engine } from "./terminal.ts";
 
@@ -84,9 +85,8 @@ function afterPage(view: DataView, start: number): number | undefined {
 }
 
 export class Decoder {
-  private readonly buffer: number;
+  private readonly context: number;
   private decoder: number;
-  private filled = 0;
   private consumed = 0;
   private term: Terminal | undefined;
   private complete = false;
@@ -100,13 +100,24 @@ export class Decoder {
     this.engine = engine;
     this.capacity = capacity;
 
-    this.buffer = engine.alloc(capacity);
-    engine.memory.fill(0, this.buffer, this.buffer + capacity);
-    this.decoder = engine.construct(
-      "ghostty_snapshot_decoder_new_buf",
-      this.buffer,
-      capacity
-    );
+    const size = capacity + SOURCE_HEADER_BYTES;
+    if (!Number.isInteger(capacity) || capacity <= 0 || size > 0xff_ff_ff_ff) {
+      throw new Error("invalid snapshot size");
+    }
+    this.context = engine.alloc(size);
+    try {
+      engine.memory.fill(0, this.context, this.context + SOURCE_HEADER_BYTES);
+      const reader = engine.pack("GhosttyReader", {
+        read: engine.snapshotReader,
+        userdata: this.context,
+      });
+      this.decoder = engine.withBytes(reader, (ptr) =>
+        engine.construct("ghostty_snapshot_decoder_new", ptr)
+      );
+    } catch (error) {
+      engine.free(this.context, size);
+      throw error;
+    }
   }
 
   setMaxContinuationBytes(max: number): void {
@@ -124,16 +135,23 @@ export class Decoder {
     });
   }
 
+  private get filled(): number {
+    return this.engine.view.getUint32(this.context + RECEIVED_OFFSET, true);
+  }
+
   push(bytes: Uint8Array): void {
-    if (this.filled + bytes.length > this.capacity) {
+    const { filled } = this;
+    const end = filled + bytes.length;
+    if (end > this.capacity) {
       throw new Error(`snapshot exceeds its declared ${this.capacity} bytes`);
     }
-    this.engine.memory.set(bytes, this.buffer + this.filled);
-    this.filled += bytes.length;
+    this.engine.memory.set(bytes, this.context + SOURCE_HEADER_BYTES + filled);
+    this.engine.view.setUint32(this.context + RECEIVED_OFFSET, end, true);
   }
 
   private get source(): Uint8Array {
-    return this.engine.memory.subarray(this.buffer, this.buffer + this.filled);
+    const start = this.context + SOURCE_HEADER_BYTES;
+    return this.engine.memory.subarray(start, start + this.filled);
   }
 
   ready(): Terminal | undefined {
@@ -223,7 +241,7 @@ export class Decoder {
       return;
     }
     this.engine.call("ghostty_snapshot_decoder_free", this.decoder);
-    this.engine.free(this.buffer, this.capacity);
+    this.engine.free(this.context, this.capacity + SOURCE_HEADER_BYTES);
     this.decoder = 0;
     this.term?.free();
     this.term = undefined;

@@ -1,3 +1,5 @@
+import { installSnapshotReader } from "./reader.ts";
+
 interface Field {
   offset: number;
   size: number;
@@ -43,6 +45,11 @@ export class EngineError extends Error {
   }
 }
 
+type EngineExports = Record<string, (...args: number[]) => number> & {
+  memory: WebAssembly.Memory;
+  __indirect_function_table: WebAssembly.Table;
+};
+
 export class Engine {
   private readonly types: Record<string, TypeInfo>;
   private memoryView: Uint8Array | undefined;
@@ -54,15 +61,10 @@ export class Engine {
     INVALID_VALUE: number;
   };
   readonly id: string;
+  readonly snapshotReader: number;
 
-  private readonly exports: Record<string, (...args: number[]) => number> & {
-    memory: WebAssembly.Memory;
-  };
-  private constructor(
-    exports: Record<string, (...args: number[]) => number> & {
-      memory: WebAssembly.Memory;
-    }
-  ) {
+  private readonly exports: EngineExports;
+  private constructor(exports: EngineExports) {
     this.exports = exports;
 
     const ptr = this.call("ghostty_type_json");
@@ -77,6 +79,20 @@ export class Engine {
       INVALID_VALUE: result("INVALID_VALUE"),
     };
     this.id = this.readEngineId();
+    const table = exports.__indirect_function_table;
+    const { fields, size } = this.struct("GhosttyReader");
+    if (
+      typeof exports.ghostty_snapshot_decoder_new !== "function" ||
+      !(table instanceof WebAssembly.Table) ||
+      size !== 8 ||
+      fields.read?.offset !== 0 ||
+      fields.read.size !== 4 ||
+      fields.userdata?.offset !== 4 ||
+      fields.userdata.size !== 4
+    ) {
+      throw new Error("incompatible WASM snapshot reader");
+    }
+    this.snapshotReader = installSnapshotReader(this, table);
   }
 
   private readEngineId(): string {
@@ -93,7 +109,7 @@ export class Engine {
 
   static async load(wasm: BufferSource): Promise<Engine> {
     const { instance } = await WebAssembly.instantiate(wasm, {});
-    return new Engine(instance.exports as Engine["exports"]);
+    return new Engine(instance.exports as EngineExports);
   }
 
   /** Cached views are valid only until wasm grows its linear memory. */
@@ -140,7 +156,7 @@ export class Engine {
   }
 
   alloc(len: number): number {
-    const ptr = this.call("ghostty_wasm_alloc", len);
+    const ptr = this.call("ghostty_wasm_alloc", len) >>> 0;
     if (ptr === 0) {
       throw new Error("wasm allocation failed");
     }
