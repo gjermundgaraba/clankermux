@@ -21,7 +21,8 @@ export PATH="$base/dist:$base/lean/bin:$PATH"
 aeneas -version
 charon version
 lean --version
-rustup toolchain install nightly-2026-09-17 --profile minimal --component rustc-dev --no-self-update
+sed -n 's/^channel = "\(.*\)"/\1/p' dist/rust-toolchain > nightly
+rustup toolchain install "$(cat nightly)" --profile minimal --component rustc-dev --no-self-update
 lib=$base/dist/backends/lean
 mkdir pkgs
 while read -r name url rev; do

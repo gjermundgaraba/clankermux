@@ -32,7 +32,7 @@ Last verified source: `b78405978f3650aab2543952e3fddf70ed283746`. Compare [Strea
 | `initGood`, `addGood`, `historyGood` | For any limits, new starts at sequence zero. Each add_marker advances by one. After any finite history of successful additions and appends the stored numbers form a consecutive suffix ending at the latest, possibly empty. |
 | `appendMarkers` | Each successful append preserves the latest number and removes exactly the leading markers strictly before the resulting ring start. A marker at the start stays. |
 | `retained` | For every reachable state and u64 cursor, markers_retained_after succeeds and returns whether the number missed fits in the retained count. A future cursor misses zero; attach separately rejects future markers for the current incarnation. |
-| `resizeWitness` | With both limits one, new, resize and append of one byte succeed. One marker remains and cursor zero passes the marker check. |
+| `resizeWitness` | With both limits one, new, resize and append of one byte succeed. The sole marker is exactly at the resulting ring start and cursor zero passes the marker check. |
 
 Each operation is one exclusive call. Success means the extracted model returns `ok` with checked arithmetic. This excludes failures and wrapping release executions. Extraction uses Charon 0.1.322, [Aeneas 2e3d448](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.11.23-2e3d448) and Lean 4.36.0. It uses Rust nightly-2026-09-17 with rustc-dev and ignores the workspace minimum Rust version only for this build.
 

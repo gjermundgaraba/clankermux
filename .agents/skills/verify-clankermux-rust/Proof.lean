@@ -132,7 +132,8 @@ theorem resizeWitness :
     ∃ s t u, entry.stream.Stream.new (1#usize) (1#usize) = ok s ∧
       s.add_marker (.Resized (80#u16) (24#u16)) = ok t ∧
       t.append (Slice.from [65#u8] (by scalar_tac)) = ok u ∧
-      u.markers.items.length = 1 ∧ u.markers_retained_after (0#u64) = ok true := by
+      u.markers.items.map (fun m => m.offset.val) = [u.start.val] ∧
+      u.markers_retained_after (0#u64) = ok true := by
   simp [entry.stream.Stream.new, VecDequeTGlobal.new, entry.stream.Stream.add_marker,
     entry.stream.Stream.offset, VecDeque.len, VecDeque.push_back]
   have bits : System.Platform.numBits ≠ 0 := by rcases System.Platform.numBits_eq with h | h <;> omega

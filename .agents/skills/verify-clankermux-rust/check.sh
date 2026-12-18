@@ -9,7 +9,8 @@ if [[ ! -s $tools/leanpath ]]; then
   exit 1
 fi
 export PATH="$tools/dist:$tools/lean/bin:$PATH"
-export RUSTUP_HOME=$tools/rustup RUSTUP_TOOLCHAIN=nightly-2026-09-17
+read -r RUSTUP_TOOLCHAIN < "$tools/nightly"
+export RUSTUP_HOME=$tools/rustup RUSTUP_TOOLCHAIN
 export CARGO_TARGET_DIR=$tools/target LEAN_NUM_THREADS=3
 out=$(mktemp -d "$tools/check.XXXXXX")
 echo "Checking in $out"
@@ -19,8 +20,8 @@ proto=$(cargo build --locked --ignore-rust-version -p proto --message-format=jso
   jq -r 'select(.target.name == "proto") | .filenames[] | select(endswith(".rmeta"))')
 test -f "$proto"
 args=()
-for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out "$CARGO_TARGET_DIR"/debug/deps; do
-  if [[ -d $dir ]]; then args+=(-L "dependency=$dir"); fi
+for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
+  args+=(-L "dependency=$dir")
 done
 
 cd "$out"
