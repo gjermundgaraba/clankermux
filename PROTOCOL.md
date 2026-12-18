@@ -131,7 +131,7 @@ processed and answered.
 | `end`       | mutation | control  | `session`                                                         | `{}`                                                              | `invalid_request`, `no_such_session`, `not_running`, `signal_failed`, `read_only` |
 | `signal`    | mutation | control  | `session, signal`                                                 | `{}`                                                              | `invalid_request`, `no_such_session`, `not_running`, `signal_failed`, `read_only` |
 | `remove`    | mutation | control  | `session`                                                         | `{}`                                                              | `invalid_request`, `no_such_session`, `running`, `internal`, `read_only` |
-| `label`     | mutation | control  | `session, label`                                                  | Session                                                           | `invalid_request`, `no_such_session`, `limit_exceeded`, `read_only` |
+| `label`     | mutation | control  | `session, label`                                                  | Session                                                           | `invalid_request`, `no_such_session`, `limit_exceeded`, `internal`, `read_only` |
 | `resize`    | mutation | control  | `session, cols?, rows?, policy?`                                  | `{}`                                                              | `invalid_request`, `no_such_session`, `not_running`, `read_only` |
 | `read`      | read     | watch    | `session, scrollback?, format?, scope?`                           | Read                                                              | `invalid_request`, `no_such_session`, `scope_unavailable`, `internal` |
 | `tail`      | read     | watch    | `session, after, max_bytes?`                                      | Tail                                                              | `invalid_request`, `no_such_session`, `internal`, `limit_exceeded` |
@@ -141,7 +141,7 @@ processed and answered.
 | `cancel`    | mutation | control  | `id`                                                              | `{cancelled}`                                                     | `invalid_request`, `read_only` |
 | `detach`    | mutation | control  | `session, channel, reason?`                                       | `{}`                                                              | `invalid_request`, `no_such_session`, `no_such_attachment`, `limit_exceeded`, `read_only` |
 | `subscribe` | stream   | watch    | `after?, incarnation?`                                            | Subscribed                                                        | `invalid_request` |
-| `ack`       | mutation | control  | `session, record_ids?`                                            | `{record_ids}`                                                    | `invalid_request`, `no_such_session`, `read_only` |
+| `ack`       | mutation | control  | `session, record_ids?`                                            | `{record_ids}`                                                    | `invalid_request`, `no_such_session`, `internal`, `read_only` |
 | `describe`  | read     | watch    | `method?`                                                         | Description \| Catalog                                            | `invalid_request` |
 <!-- end generated -->
 
@@ -998,10 +998,15 @@ These times are the defaults; a server may be configured with others. A
 park that fails is tried again at any of these. A session is also parked
 once at the end of the stream with `on_exit: keep`, and on graceful stop
 when it is not being removed; a stop deletes the files of sessions being
-removed, then sends SIGHUP to each running session's process group. While
-the server stops, `run`, `create`, `remove` and `OPEN` fail with `internal`. An
-`ack` is parked with the session, whatever its status. Removing a session
-deletes `sessions/<id>/`.
+removed, then sends SIGHUP to each running session's process group.
+Removing a session deletes `sessions/<id>/`.
+
+While the server stops, `run`, `create`, `remove`, `OPEN`, `label` and `ack`
+fail with `internal`. This includes an `ack` that would mark nothing and
+applies even to sessions that are not parked. For sessions the server
+keeps, the final park includes labels and acknowledgements accepted
+before shutdown, whatever the session's status. A successful reply does
+not mean the change is already on disk.
 
 On start, the server selects each session's newest complete generation.
 It skips a session if the park version or engine id differs from its own

@@ -684,17 +684,30 @@ impl Registry {
         }
     }
 
-    pub fn metadata_changed(self: &Arc<Self>, session: &Shared) {
+    pub(crate) fn edit_metadata<T>(
+        self: &Arc<Self>,
+        id: &str,
+        edit: impl FnOnce(&mut Session) -> (T, bool),
+    ) -> Result<T, Fail> {
+        let session = self.get(id)?;
         let mut s = session.lock().unwrap();
-        if s.gone() || self.is_stopping() {
-            return;
+        if self.is_stopping() {
+            return Err(internal("server stopping"));
         }
-        s.touch();
-        if s.status() != Status::Running {
+        let (result, changed) = edit(&mut s);
+        let dirty = changed && !s.gone();
+        if dirty {
+            s.touch();
+        }
+        let park_now = dirty && s.status() != Status::Running;
+        let events = s.take_events();
+        drop(s);
+        self.emit_all(events);
+        if park_now {
             let registry = self.clone();
-            let session = session.clone();
             tokio::spawn(async move { registry.park_if(&session, true).await });
         }
+        Ok(result)
     }
 
     fn remove_after_grace(self: &Arc<Self>, id: String) {
@@ -1010,6 +1023,40 @@ mod tests {
 
     fn secs(n: u64) -> Duration {
         Duration::from_secs(n)
+    }
+
+    #[tokio::test]
+    async fn stopping_during_an_accepted_edit_still_saves_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = || {
+            let socket = AbsolutePath::new(&dir.path().join("sock")).unwrap();
+            Registry::new(Config {
+                state_dir: dir.path().to_owned(),
+                ..crate::default_config(socket)
+            })
+            .unwrap()
+        };
+        let first = start();
+        let session = first
+            .create(proto::CreateParams {
+                argv: Some(vec!["/bin/cat".into()]),
+                on_exit: Some(OnExit::Keep),
+                ..Default::default()
+            })
+            .unwrap();
+        first.stop().await;
+
+        let registry = start();
+        registry
+            .edit_metadata(&session.id, |s| {
+                s.label = "accepted".into();
+                registry.stopping.store(true, Ordering::Release);
+                ((), true)
+            })
+            .unwrap();
+        registry.stop().await;
+        let saved = park::load(&registry.sessions_dir()).pop().unwrap();
+        assert_eq!(saved.file.session.label, "accepted");
     }
 
     #[test]

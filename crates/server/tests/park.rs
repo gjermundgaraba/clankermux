@@ -337,6 +337,52 @@ async fn keep_parks_at_exit_and_restores_as_exited() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn shutdown_saves_an_accepted_ack_and_rejects_late_metadata_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let mut file = park_file(OTHER);
+    let unseen = |id| StatusRecord {
+        seen: Some(false),
+        ..record(id, ProgramState::Done, None)
+    };
+    file.session.program_status = Some(vec![unseen("first"), unseen("second")]);
+    let terminal = ghostty_vt::Terminal::new(20, 5).unwrap();
+    let snapshot = ghostty_vt::snapshot::encode(&terminal).unwrap();
+    server::park::write(&sessions_dir(&state), &file, 1, &snapshot).unwrap();
+
+    let server = start_with(fast_limits(), state.clone());
+    let mut c = client(&server).await;
+    let session = server.registry.get(OTHER).unwrap();
+    let lock = session.lock().unwrap().park_lock.clone();
+    let held = lock.lock().await;
+    let ack = json!({"session": OTHER, "record_ids": ["first"]});
+    assert_eq!(
+        c.ok("ack", ack.clone()).await,
+        json!({"record_ids": ["first"]})
+    );
+    let accepted = c.inspect(OTHER).await;
+    c.ok("subscribe", json!({})).await;
+
+    tokio::join!(biased; server.registry.stop(), async {
+        for (method, params) in [
+            ("label", json!({"session": OTHER, "label": "late"})),
+            ("ack", json!({"session": OTHER})),
+            ("ack", ack),
+        ] {
+            let error = c.request(method, params).await.unwrap_err();
+            assert_eq!(error.code, ErrorCode::Internal);
+            assert_eq!(error.message, "server stopping");
+        }
+        assert_eq!(c.inspect(OTHER).await, accepted);
+        assert!(c.events.is_empty());
+        drop(held);
+    });
+
+    let restarted = start_with(fast_limits(), state);
+    assert_eq!(client(&restarted).await.inspect(OTHER).await, accepted);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_stop_parks_an_exited_session_whose_final_park_is_waiting() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state");
