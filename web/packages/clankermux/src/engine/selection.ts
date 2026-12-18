@@ -11,40 +11,44 @@ const PIXELS_PER_CELL = 1000;
 const MULTI_CLICK_INTERVAL_MS = 500;
 
 export class SelectionGesture {
-  private readonly gesture: number;
-  private readonly events: { press: number; drag: number; release: number };
+  private readonly gesture: number = 0;
+  private readonly events = { press: 0, drag: 0, release: 0 };
   private term: Terminal | undefined;
 
   readonly engine: Engine;
   constructor(engine: Engine) {
     this.engine = engine;
 
-    this.gesture = engine.construct("ghostty_selection_gesture_new");
     const event = (type: string) =>
       engine.construct(
         "ghostty_selection_gesture_event_new",
         engine.enumValue("GhosttySelectionGestureEventType", type)
       );
-    this.events = {
-      press: event("PRESS"),
-      drag: event("DRAG"),
-      release: event("RELEASE"),
-    };
-    const f64 = new Uint8Array(8);
-    new DataView(f64.buffer).setFloat64(0, PIXELS_PER_CELL, true);
-    this.set(this.events.press, "REPEAT_DISTANCE", f64);
-    this.set(
-      this.events.press,
-      "REPEAT_INTERVAL_NS",
-      u64(MULTI_CLICK_INTERVAL_MS * 1e6)
-    );
+
+    try {
+      this.gesture = engine.construct("ghostty_selection_gesture_new");
+      this.events.press = event("PRESS");
+      this.events.drag = event("DRAG");
+      this.events.release = event("RELEASE");
+      const f64 = new Uint8Array(8);
+      new DataView(f64.buffer).setFloat64(0, PIXELS_PER_CELL, true);
+      this.#set(this.events.press, "REPEAT_DISTANCE", f64);
+      this.#set(
+        this.events.press,
+        "REPEAT_INTERVAL_NS",
+        u64(MULTI_CLICK_INTERVAL_MS * 1e6)
+      );
+    } catch (error) {
+      this.#release();
+      throw error;
+    }
   }
 
   press(term: Terminal, at: CellPoint, time: number): Uint8Array | undefined {
     this.term = term;
-    this.set(this.events.press, "REF", term.gridRef(at));
-    this.set(this.events.press, "POSITION", position(at));
-    this.set(this.events.press, "TIME_NS", u64(time * 1e6));
+    this.#set(this.events.press, "REF", term.gridRef(at));
+    this.#set(this.events.press, "POSITION", position(at));
+    this.#set(this.events.press, "TIME_NS", u64(time * 1e6));
     return this.apply(term, this.events.press);
   }
 
@@ -58,9 +62,9 @@ export class SelectionGesture {
     view.setUint32(4, PIXELS_PER_CELL, true);
     view.setUint32(8, 0, true);
     view.setUint32(12, term.rows * PIXELS_PER_CELL, true);
-    this.set(this.events.drag, "REF", term.gridRef(at));
-    this.set(this.events.drag, "POSITION", position(at));
-    this.set(this.events.drag, "GEOMETRY", geometry);
+    this.#set(this.events.drag, "REF", term.gridRef(at));
+    this.#set(this.events.drag, "POSITION", position(at));
+    this.#set(this.events.drag, "GEOMETRY", geometry);
     return this.apply(term, this.events.drag);
   }
 
@@ -68,11 +72,11 @@ export class SelectionGesture {
     if (this.term !== term) {
       return;
     }
-    this.set(this.events.release, "REF", term.gridRef(at));
+    this.#set(this.events.release, "REF", term.gridRef(at));
     this.apply(term, this.events.release);
   }
 
-  private set(event: number, option: string, value: Uint8Array): void {
+  #set(event: number, option: string, value: Uint8Array): void {
     const e = this.engine;
     e.withBytes(value, (ptr) => {
       e.check(
@@ -106,6 +110,10 @@ export class SelectionGesture {
   }
 
   free(term?: Terminal): void {
+    this.#release(term);
+  }
+
+  #release(term?: Terminal): void {
     for (const event of Object.values(this.events)) {
       this.engine.call("ghostty_selection_gesture_event_free", event);
     }

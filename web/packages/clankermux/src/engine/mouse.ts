@@ -32,9 +32,9 @@ export interface MouseCellSize {
 const MODS = { SHIFT: 1, CTRL: 1 << 1, ALT: 1 << 2 };
 
 export class MouseEncoder {
-  private readonly encoder: number;
-  private readonly probe: number;
-  private readonly event: number;
+  private readonly encoder: number = 0;
+  private readonly probe: number = 0;
+  private readonly event: number = 0;
   private readonly actions: Record<MouseAction, number>;
   private readonly buttons: Record<MouseButton, number>;
   private readonly options: {
@@ -47,9 +47,6 @@ export class MouseEncoder {
   constructor(engine: Engine) {
     this.engine = engine;
 
-    this.encoder = engine.construct("ghostty_mouse_encoder_new");
-    this.probe = engine.construct("ghostty_mouse_encoder_new");
-    this.event = engine.construct("ghostty_mouse_event_new");
     this.actions = {
       press: engine.enumValue("GhosttyMouseAction", "PRESS"),
       release: engine.enumValue("GhosttyMouseAction", "RELEASE"),
@@ -77,14 +74,23 @@ export class MouseEncoder {
         "TRACK_LAST_CELL"
       ),
     };
-    engine.withBytes(new Uint8Array([1]), (ptr) => {
-      engine.check(
-        "ghostty_mouse_encoder_set",
-        this.encoder,
-        this.options.trackLastCell,
-        ptr
-      );
-    });
+
+    try {
+      this.encoder = engine.construct("ghostty_mouse_encoder_new");
+      this.probe = engine.construct("ghostty_mouse_encoder_new");
+      this.event = engine.construct("ghostty_mouse_event_new");
+      engine.withBytes(new Uint8Array([1]), (ptr) => {
+        engine.check(
+          "ghostty_mouse_encoder_set",
+          this.encoder,
+          this.options.trackLastCell,
+          ptr
+        );
+      });
+    } catch (error) {
+      this.#release();
+      throw error;
+    }
   }
 
   tracking(term: Terminal): MouseTracking {
@@ -165,6 +171,10 @@ export class MouseEncoder {
   }
 
   free(): void {
+    this.#release();
+  }
+
+  #release(): void {
     this.engine.call("ghostty_mouse_event_free", this.event);
     this.engine.call("ghostty_mouse_encoder_free", this.probe);
     this.engine.call("ghostty_mouse_encoder_free", this.encoder);
