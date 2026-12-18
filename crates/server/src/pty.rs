@@ -327,6 +327,57 @@ mod holders {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn shutdown_waits_for_an_admitted_command_to_register() {
+        use crate::{AbsolutePath, Registry, default_config, log};
+        use futures_util::FutureExt;
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let socket = AbsolutePath::new(&dir.path().join("sock")).unwrap();
+        let mut config = default_config(socket);
+        config.state_dir = dir.path().join("state");
+        let logs = dir.path().join("logs");
+        std::fs::create_dir(&logs).unwrap();
+        config.log_dir = Some(logs.clone());
+        let registry = Registry::new(config).unwrap();
+        let command = proto::RunParams {
+            argv: vec!["/bin/sleep".into(), "10".into()],
+            cwd: None,
+            env: None,
+            interactive: false,
+        };
+
+        let mut stop = std::pin::pin!(registry.stop());
+        let launch = {
+            let gate = ONE_AT_A_TIME.lock().unwrap();
+            let server = registry.clone();
+            let params = command.clone();
+            let launch = tokio::task::spawn_blocking(move || server.run(params).unwrap());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while logs.read_dir().unwrap().next().is_none() {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            let stopped = stop.as_mut().now_or_never();
+            drop(gate);
+            assert!(stopped.is_none());
+            launch
+        };
+        assert_eq!(
+            registry.run(command).unwrap_err(),
+            (proto::ErrorCode::Internal, "server stopping".into())
+        );
+        let started = launch.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(3), stop)
+            .await
+            .unwrap();
+        assert!(matches!(
+            log::completion(&logs, &started.session).unwrap().exit,
+            proto::Exit::Signal { .. }
+        ));
+    }
+
     #[test]
     fn signal_names_round_trip() {
         assert_eq!(
