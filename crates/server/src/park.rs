@@ -80,7 +80,7 @@ pub fn load(sessions: &Path) -> Vec<Loaded> {
     let Ok(entries) = fs::read_dir(sessions) else {
         return out;
     };
-    for session_dir in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+    for session_dir in entries.flatten().map(|e| e.path()) {
         match load_session(&session_dir) {
             Ok(Some(loaded)) => out.push(loaded),
             Ok(None) => {
@@ -95,23 +95,44 @@ pub fn load(sessions: &Path) -> Vec<Loaded> {
 }
 
 fn load_session(session_dir: &Path) -> io::Result<Option<Loaded>> {
-    let mut generations: Vec<(u64, PathBuf)> = Vec::new();
-    for entry in fs::read_dir(session_dir)?.flatten() {
-        let path = entry.path();
-        match entry.file_name().to_string_lossy().parse::<u64>() {
-            Ok(generation) if FILES.iter().all(|f| path.join(f).is_file()) => {
-                generations.push((generation, path));
-            }
-            _ => {
-                let _ = fs::remove_dir_all(&path);
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(session_dir)? {
+        let entry = entry?;
+        let generation = entry.file_name().to_string_lossy().parse::<u64>().ok();
+        entries.push((generation, entry.path()));
+    }
+    entries.sort_unstable();
+    for (generation, path) in entries.iter().rev() {
+        if generation.is_none() || !complete(path)? {
+            continue;
+        }
+        let loaded = read_generation(session_dir, path)?;
+        for (_, other) in &entries {
+            if other != path {
+                let _ = fs::remove_dir_all(other);
             }
         }
+        return Ok(Some(loaded));
     }
-    generations.sort();
-    let Some((_, newest)) = generations.pop() else {
-        return Ok(None);
-    };
-    let file = read_session_json(&newest.join(SESSION_JSON))?;
+    Ok(None)
+}
+
+fn complete(dir: &Path) -> io::Result<bool> {
+    use io::ErrorKind::{NotADirectory, NotFound};
+
+    for name in FILES {
+        match fs::metadata(dir.join(name)) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return Ok(false),
+            Err(err) if matches!(err.kind(), NotFound | NotADirectory) => return Ok(false),
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(true)
+}
+
+fn read_generation(session_dir: &Path, generation: &Path) -> io::Result<Loaded> {
+    let file = read_session_json(&generation.join(SESSION_JSON))?;
     if file.version != VERSION || file.engine != ghostty_vt::ENGINE {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -127,13 +148,10 @@ fn load_session(session_dir: &Path) -> io::Result<Option<Loaded>> {
             format!("park names session {}", file.session.id),
         ));
     }
-    for (_, older) in generations {
-        let _ = fs::remove_dir_all(older);
-    }
-    Ok(Some(Loaded {
+    Ok(Loaded {
         file,
-        snapshot_path: newest.join(SNAPSHOT),
-    }))
+        snapshot_path: generation.join(SNAPSHOT),
+    })
 }
 
 fn read_session_json(path: &Path) -> io::Result<ParkFile> {

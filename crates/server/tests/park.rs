@@ -634,6 +634,38 @@ async fn loading_keeps_the_newest_complete_generation_only() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_failed_snapshot_lookup_preserves_both_generations_until_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let sessions = sessions_dir(&state);
+    let mut term = ghostty_vt::Terminal::new(20, 5).unwrap();
+    let snapshot = ghostty_vt::snapshot::encode(&term).unwrap();
+    server::park::write(&sessions, &park_file(OTHER), 1, &snapshot).unwrap();
+    let session = sessions.join(OTHER);
+    let older = session.join("1");
+    let newest = session.join("2");
+    std::fs::create_dir(&newest).unwrap();
+    std::fs::copy(older.join("session.json"), newest.join("session.json")).unwrap();
+    let path = newest.join("snapshot.ghostsnp");
+    std::os::unix::fs::symlink("snapshot.ghostsnp", &path).unwrap();
+
+    let server = start_with(fast_limits(), state.clone());
+    assert_eq!(client(&server).await.list().await.sessions, []);
+    server.registry.stop().await;
+    assert!(path.is_symlink());
+    assert!(older.join("session.json").is_file());
+    assert!(older.join("snapshot.ghostsnp").is_file());
+
+    std::fs::remove_file(&path).unwrap();
+    term.vt_write(b"newest");
+    std::fs::write(&path, ghostty_vt::snapshot::encode(&term).unwrap()).unwrap();
+    let restarted = start_with(fast_limits(), state);
+    let mut c = client(&restarted).await;
+    assert!(c.read(OTHER, 0).await.text.contains("newest"));
+    assert!(!older.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_park_of_another_version_is_skipped_without_deleting_it() {
     let id = "11111111-2222-3333-4444-555555555555";
     let mut older = serde_json::to_value(park_file(id)).unwrap();
@@ -644,7 +676,13 @@ async fn a_park_of_another_version_is_skipped_without_deleting_it() {
     for file in [older, unversioned] {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join("state");
-        let generation = sessions_dir(&state).join(id).join("100");
+        let sessions = sessions_dir(&state);
+        server::park::write(&sessions, &park_file(id), 50, b"GHOSTSNP").unwrap();
+        let session = sessions.join(id);
+        let pending = session.join(".200");
+        std::fs::create_dir(&pending).unwrap();
+        std::fs::write(pending.join("session.json"), b"pending").unwrap();
+        let generation = session.join("100");
         std::fs::create_dir_all(&generation).unwrap();
         std::fs::write(generation.join("session.json"), file.to_string()).unwrap();
         std::fs::write(generation.join("snapshot.ghostsnp"), b"GHOSTSNP").unwrap();
@@ -653,6 +691,8 @@ async fn a_park_of_another_version_is_skipped_without_deleting_it() {
         let mut c = client(&server).await;
         assert_eq!(c.list().await.sessions.len(), 0, "{file}");
         assert!(generation.join("session.json").is_file(), "{file}");
+        assert!(session.join("50/snapshot.ghostsnp").is_file());
+        assert!(pending.join("session.json").is_file());
     }
 }
 
