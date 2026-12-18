@@ -41,10 +41,8 @@ private theorem subVal {x y z : Std.Usize} (h : x - y = ok z) : z.val = x.val - 
   rw [h, Result.match.ok] at v
   omega
 
-private theorem castVal (n : Std.Usize) : (UScalar.cast .U64 n).val = n.val := by
-  apply UScalar.cast_val_mod_pow_greater_numBits_eq
-  change System.Platform.numBits ≤ 64
-  rcases System.Platform.numBits_eq with h | h <;> omega
+private theorem castVal (n : Std.Usize) : (UScalar.cast .U64 n).val = n.val :=
+  UScalar.cast_val_mod_pow_greater_numBits_eq .U64 n System.Platform.numBits_le
 
 private theorem satVal (x y : Std.Usize) :
     (core.num.Usize.saturating_sub x y).val = x.val - y.val := by
