@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
 
-import limits from "../../../../../crates/proto/vectors/limits.json";
 import { ClientError, Connection, hello } from "../../src/client/connection.ts";
 import type { SocketClose, Transport } from "../../src/client/connection.ts";
 import { FrameType, encodeFrame, parseFrame } from "../../src/proto/index.ts";
 import type { Frame } from "../../src/proto/index.ts";
+import { welcome } from "./bodies.ts";
 
 class Fake implements Transport {
   sent: Frame[] = [];
@@ -32,14 +32,8 @@ class Fake implements Transport {
   }
 }
 
-const welcome = {
-  version: 2,
-  server: { name: "test", version: "0" },
-  engine: "x",
-  incarnation: "i",
-  capabilities: [],
-  limits,
-};
+const greeting = welcome("i");
+const { limits } = greeting;
 
 async function connect(
   overrides: Partial<typeof limits> = {}
@@ -48,7 +42,7 @@ async function connect(
   const connecting = Connection.connect(fake, hello("test"));
   expect(fake.sent[0]!.header.type).toBe(FrameType.Hello);
   fake.push(FrameType.Welcome, 0, {
-    ...welcome,
+    ...greeting,
     limits: { ...limits, ...overrides },
   });
   return [fake, await connecting];
@@ -162,7 +156,7 @@ test("a rejected or closed handshake rejects", async () => {
 });
 
 test("before WELCOME a frame may be as long as the protocol's default max_frame", async () => {
-  const body = new TextEncoder().encode(JSON.stringify(welcome));
+  const body = new TextEncoder().encode(JSON.stringify(greeting));
   const handshake = (length: number) => {
     const fake = new Fake();
     const connecting = Connection.connect(fake, hello("test"));
