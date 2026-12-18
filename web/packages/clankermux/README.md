@@ -131,7 +131,7 @@ Typing and paste require a writable attachment to a running session. While recon
 
 A page that holds input back (a pause) holds these events, which the terminal acts on: on the input element `keydown`, `keyup`, `beforeinput`, `compositionstart`, `compositionend`, `paste`, `beforecopy` and `copy`; on the canvas `mousedown`, `mousemove`, `contextmenu` (focus, selection, or mouse reports when the program asked for them; drags continue on `window` `mousemove`/`mouseup`) and `wheel` (scrollback, mouse wheel reports when tracking is on, or arrow keys on the alternate screen). macOS press-and-hold accents send the base letter on its keydown and then the accented one, as in xterm.js.
 
-No test covers input methods; they are untested with a real input method, in Safari and in Firefox.
+The Chromium test simulates composition and checks that the text stays visible. We haven’t tested composition with a real input method or in Safari or Firefox.
 
 ## `onSessions`
 
