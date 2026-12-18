@@ -97,8 +97,8 @@ export function connect(options: ConnectOptions): Promise<Client> {
 
 /**
  * Mounted terminals share this client's connection. Protocol requests
- * reject with a `ClientError` carrying the server's error code or
- * `closed` when there is no connection.
+ * reject with a `ClientError`: `server` for a refusal, `closed` without
+ * a connection, or `protocol` for an oversized request or malformed frame.
  */
 export class Client extends SessionClient {
   private nextId = 1;

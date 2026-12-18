@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
 
-import limits from "../../../../../crates/proto/vectors/limits.json";
 import { ClientError, Connection, hello } from "../../src/client/connection.ts";
 import type { SocketClose, Transport } from "../../src/client/connection.ts";
 import { FrameType, encodeFrame, parseFrame } from "../../src/proto/index.ts";
 import type { Frame } from "../../src/proto/index.ts";
+import { welcome } from "./bodies.ts";
 
 class Fake implements Transport {
   sent: Frame[] = [];
@@ -32,22 +32,42 @@ class Fake implements Transport {
   }
 }
 
-const welcome = {
-  version: 2,
-  server: { name: "test", version: "0" },
-  engine: "x",
-  incarnation: "i",
-  capabilities: [],
-  limits: { max_frame: 1 << 20 },
-};
+const greeting = welcome("i");
+const { limits } = greeting;
 
-async function connect(): Promise<[Fake, Connection]> {
+async function connect(
+  overrides: Partial<typeof limits> = {}
+): Promise<[Fake, Connection]> {
   const fake = new Fake();
   const connecting = Connection.connect(fake, hello("test"));
   expect(fake.sent[0]!.header.type).toBe(FrameType.Hello);
-  fake.push(FrameType.Welcome, 0, welcome);
+  fake.push(FrameType.Welcome, 0, {
+    ...greeting,
+    limits: { ...limits, ...overrides },
+  });
   return [fake, await connecting];
 }
+
+test.each(["control_body", "max_frame"])(
+  "an oversized request fails locally at %s without disturbing other calls",
+  async (field) => {
+    const params = { after: "€\n" };
+    const limit = new TextEncoder().encode(
+      JSON.stringify({ id: 1, method: "list", params })
+    ).length;
+    const [fake, conn] = await connect({ [field]: limit });
+    const first = conn.request("list", params);
+    const large = conn.call("list", { after: `${params.after}x` });
+    expect(fake.sent).toHaveLength(2);
+    await expect(large).rejects.toMatchObject({ kind: "protocol" });
+    const next = conn.request("list", {});
+    expect(fake.sent).toHaveLength(3);
+    for (const { id, reply } of [first, next]) {
+      fake.push(FrameType.Reply, 0, { id, result: true });
+      await expect(reply).resolves.toBe(true);
+    }
+  }
+);
 
 test("requests are answered by id and errors typed", async () => {
   const [fake, conn] = await connect();
@@ -136,7 +156,7 @@ test("a rejected or closed handshake rejects", async () => {
 });
 
 test("before WELCOME a frame may be as long as the protocol's default max_frame", async () => {
-  const body = new TextEncoder().encode(JSON.stringify(welcome));
+  const body = new TextEncoder().encode(JSON.stringify(greeting));
   const handshake = (length: number) => {
     const fake = new Fake();
     const connecting = Connection.connect(fake, hello("test"));
