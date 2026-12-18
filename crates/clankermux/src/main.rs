@@ -696,14 +696,15 @@ struct SendArgs {
     #[arg(long, conflicts_with_all = ["bytes", "keys"])]
     enter: bool,
     /// Send the text (or stdin's bytes) as a paste: bracketed when the
-    /// program asked for it, control bytes made harmless.
+    /// program asked for it, control bytes made harmless. Large pastes
+    /// can span several requests without splitting valid UTF-8 characters.
     #[arg(long, conflicts_with = "keys")]
     paste: bool,
     /// Keys by name, encoded as the program expects them: `enter`,
     /// `tab`, `esc`, `up`, `f5`, `ctrl+c`, `shift+tab`, `alt+x`, `a`.
     #[arg(long, value_name = "KEY", num_args = 1.., conflicts_with = "bytes", value_parser = parse_key_name)]
     keys: Vec<String>,
-    /// Send stdin's bytes as they are.
+    /// Read stdin as bytes. Send them unchanged unless paired with `--paste`.
     #[arg(long)]
     bytes: bool,
     #[command(flatten)]
@@ -872,6 +873,50 @@ fn text_chunks(text: &str, budget: usize) -> Vec<String> {
 
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
+
+fn paste_boundary(data: &[u8], cut: usize) -> usize {
+    let mut start = cut.saturating_sub(3);
+    for chunk in data[start..data.len().min(cut + 3)].utf8_chunks() {
+        let text = chunk.valid();
+        if (start..start + text.len()).contains(&cut) {
+            return start + text.floor_char_boundary(cut - start);
+        }
+        start += text.len() + chunk.invalid().len();
+    }
+    cut
+}
+
+fn byte_chunks(
+    data: &[u8],
+    limit: usize,
+    paste: bool,
+) -> Result<impl Iterator<Item = &[u8]>, Fail> {
+    if paste
+        && limit < 4
+        && data
+            .utf8_chunks()
+            .any(|chunk| limit == 0 || chunk.valid().chars().any(|c| c.len_utf8() > limit))
+    {
+        return Err(Fail::Usage(
+            "server limits leave too little room for a paste".into(),
+        ));
+    }
+    let mut remaining = Some(data);
+    Ok(std::iter::from_fn(move || {
+        let bytes = remaining.take()?;
+        if bytes.len() <= limit {
+            return Some(bytes);
+        }
+        let end = if paste {
+            paste_boundary(bytes, limit)
+        } else {
+            limit
+        };
+        let (piece, rest) = bytes.split_at(end);
+        remaining = Some(rest);
+        Some(piece)
+    }))
+}
 
 async fn send_chunks(
     conn: &Connection,
@@ -1393,20 +1438,23 @@ async fn send(conn: &Connection, target: &Target, json: bool, args: SendArgs) ->
             return Err(Fail::Usage("wait leaves no room for input".into()));
         }
     }
-    let budget = budget.min(queue.saturating_sub(bracket)).max(1);
+    let queue_space = queue.saturating_sub(bracket);
     let pending = if bytes {
         let mut data = Vec::new();
         std::io::stdin().read_to_end(&mut data)?;
-        let requests = data
-            .chunks((budget / 4 * 3).max(1))
-            .chain(data.is_empty().then_some(&[][..]))
-            .map(|piece| SendParams {
-                data: Some(base64::engine::general_purpose::STANDARD.encode(piece)),
-                paste,
-                ..Default::default()
-            });
+        let limit = if paste {
+            (budget / 4 * 3).min(queue_space)
+        } else {
+            (budget.min(queue_space) / 4 * 3).max(1)
+        };
+        let requests = byte_chunks(&data, limit, paste)?.map(|piece| SendParams {
+            data: Some(base64::engine::general_purpose::STANDARD.encode(piece)),
+            paste,
+            ..Default::default()
+        });
         send_chunks(conn, &session, requests, wait).await?
     } else {
+        let budget = budget.min(queue_space).max(1);
         let mut keys = keys;
         let mut text = text;
         if enter {
