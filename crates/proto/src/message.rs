@@ -825,8 +825,9 @@ pub enum WaitReason {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Waited {
     pub reason: WaitReason,
-    /// Just past the match; after the output holding the prompt; at the
-    /// end of the stream; else the cursor when it ended.
+    /// Just past the match, after the output holding the prompt, or at
+    /// stream end for exit. For status, quiet and timeout, the cursor
+    /// of the check that decided the result.
     pub at: StreamCursor,
     /// `exited`: the session's `exit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
