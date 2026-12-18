@@ -128,6 +128,44 @@ test("streaming decoders keep separate positions across wasm growth", () => {
   second.free();
 });
 
+test.each([
+  ["ghostty_render_state_row_cells_new", 1, RenderState],
+  ["ghostty_mouse_encoder_set", 1, MouseEncoder],
+  ["ghostty_selection_gesture_event_new", 3, SelectionGesture],
+  ["ghostty_selection_gesture_event_set", 2, SelectionGesture],
+] as const)(
+  "failed %s releases earlier handles",
+  async (fail, occurrence, Owner) => {
+    const e = await Engine.load(readFileSync(`${here}../../ghostty-vt.wasm`));
+    const live = new Map<number, string>();
+    const construct = e.construct.bind(e);
+    e.construct = (name, ...args) => {
+      const handle = construct(name, ...args);
+      live.set(handle, name.replace("_new", "_free"));
+      return handle;
+    };
+    const call = e.call.bind(e);
+    let attempts = 0;
+    e.call = (name, ...args) => {
+      if (name === fail && ++attempts === occurrence) {
+        throw new Error("setup failed");
+      }
+      const handle = args[0]!;
+      if (
+        name.endsWith("_free") &&
+        name !== "ghostty_wasm_free" &&
+        handle !== 0
+      ) {
+        expect(live.get(handle)).toBe(name);
+        live.delete(handle);
+      }
+      return call(name, ...args);
+    };
+    expect(() => new Owner(e)).toThrow("setup failed");
+    expect(live.size).toBe(0);
+  }
+);
+
 test("a failed streaming decoder constructor releases its input", () => {
   const construct = vi.spyOn(engine, "construct").mockImplementationOnce(() => {
     throw new Error("decoder allocation failed");

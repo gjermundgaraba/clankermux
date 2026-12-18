@@ -119,9 +119,9 @@ export function packedText(cells: PackedCells, x: number): string {
 }
 
 export class RenderState {
-  private readonly state: number;
-  private readonly iterator: number;
-  private readonly cells: number;
+  private readonly state: number = 0;
+  private readonly iterator: number = 0;
+  private readonly cells: number = 0;
   private readonly keys: {
     data: Record<string, number>;
     row: Record<string, number>;
@@ -142,9 +142,6 @@ export class RenderState {
   constructor(engine: Engine) {
     this.engine = engine;
 
-    this.state = engine.construct("ghostty_render_state_new");
-    this.iterator = engine.construct("ghostty_render_state_row_iterator_new");
-    this.cells = engine.construct("ghostty_render_state_row_cells_new");
     const values = (name: string, members: string[]) =>
       Object.fromEntries(members.map((m) => [m, engine.enumValue(name, m)]));
     this.keys = {
@@ -194,6 +191,15 @@ export class RenderState {
         style,
       ])
     );
+
+    try {
+      this.state = engine.construct("ghostty_render_state_new");
+      this.iterator = engine.construct("ghostty_render_state_row_iterator_new");
+      this.cells = engine.construct("ghostty_render_state_row_cells_new");
+    } catch (error) {
+      this.#release();
+      throw error;
+    }
   }
 
   update(term: Terminal): Frame {
@@ -521,6 +527,10 @@ export class RenderState {
   }
 
   free(): void {
+    this.#release();
+  }
+
+  #release(): void {
     this.engine.call("ghostty_render_state_row_cells_free", this.cells);
     this.engine.call("ghostty_render_state_row_iterator_free", this.iterator);
     this.engine.call("ghostty_render_state_free", this.state);
