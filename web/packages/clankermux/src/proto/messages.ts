@@ -947,7 +947,7 @@ export type Until = {
   exited?: true;
   output?: OutputMatch;
   status?: StatusMatch;
-  /** `true`: the next OSC 133 `A`. */
+  /** `true`: the next primary prompt reported by the terminal engine. */
   prompt?: true;
   /** No output for this long. */
   quiet_ms?: number;

@@ -66,7 +66,7 @@ the reply skipped bytes. `stop` requests termination; only an `exit` in
     clankermux send -s build 'make' --enter --wait-match 'error|done' --timeout 5m
                                              # send, then wait for what it prints
     clankermux wait -s build --exit          # wait for it to exit
-    clankermux wait -s build --prompt        # wait for the shell's next prompt (OSC 133)
+    clankermux wait -s build --prompt        # wait for the next primary shell prompt
     clankermux wait -s build --status done,error   # wait for a program status (OSC 7501)
     clankermux wait -s build --quiet 2000    # wait until it prints nothing for 2 s
     clankermux label -s build release        # set the label

@@ -729,7 +729,7 @@ pub struct Until {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "optional_object")]
     pub status: Option<StatusMatch>,
-    /// `true`: the next OSC 133 `A`.
+    /// `true`: the next primary prompt reported by the terminal engine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<bool>,
     /// No output for this long.

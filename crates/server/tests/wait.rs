@@ -138,6 +138,47 @@ async fn wait(c: &mut Client, params: Value) -> Waited {
 }
 
 #[tokio::test]
+async fn prompt_waits_skip_auxiliary_marks_and_include_primary_redraws() {
+    let server = start(fast_limits());
+    let mut c = client(&server).await;
+    let s = c
+        .create(json!({"argv": ["/bin/sh", "-c", "stty raw -echo; printf ready; exec cat"]}))
+        .await;
+    wait_text(&mut c, &s.id, "ready").await;
+
+    let auxiliary = "\x1b]133;P;k=r\x07\x1b]133;P;k=c\x07\x1b]133;P;k=s\x07\x1b]133;A;k=s\x07";
+    for primary in ["133;A", "133;P;k=i", "133;N", "9;12"] {
+        let text = format!("{auxiliary}\x1b]{primary}\x07");
+        let until = json!({"prompt": true});
+        let sent: Sent = serde_json::from_value(
+            c.ok(
+                "send",
+                json!({
+                    "session": s.id, "text": text, "wait": {"until": until, "timeout_ms": 5000}
+                }),
+            )
+            .await,
+        )
+        .unwrap();
+        let live = sent.wait.unwrap();
+        assert_eq!(live.reason, WaitReason::Prompt);
+        assert_eq!(
+            live.at.offset,
+            sent.at.offset + text.len() as u64,
+            "{primary}"
+        );
+        let replay = wait(
+            &mut c,
+            json!({
+                "session": s.id, "after": sent.at, "until": until, "timeout_ms": 0
+            }),
+        )
+        .await;
+        assert_eq!(replay, live);
+    }
+}
+
+#[tokio::test]
 async fn each_until_fires() {
     let server = start(fast_limits());
     let mut c = client(&server).await;
