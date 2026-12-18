@@ -641,9 +641,6 @@ async fn exit_codes_tell_failure_usage_target_and_server_apart() {
     let conn = connect(&server).await;
     let session = create(&conn, json!({"argv": ["/bin/cat"]})).await;
     let socket = server.socket.to_str().unwrap();
-    let (code, _, err) = run_status(&["--socket", socket, "label", "-s", "", "wrong"], &[]).await;
-    assert_eq!(code, 2, "{err}");
-    assert_eq!(inspect(&conn, &session.id).await.label, "");
     let (code, _, err) = run_status(&["--socket", socket, "remove", "-s", &session.id], &[]).await;
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("running"), "{err}");
@@ -681,9 +678,6 @@ async fn usage_is_checked_first_and_the_session_default_is_its_server_s() {
     let server = start();
     let conn = connect(&server).await;
     let session = create(&conn, json!({"argv": ["/bin/cat"]})).await;
-    conn.call::<_, serde_json::Value>("label", json!({"session": session.id, "label": "build"}))
-        .await
-        .unwrap();
     let socket = server.socket.to_str().unwrap();
     let dead = server.dir.path().join("no-server");
     let dead = dead.to_str().unwrap();
@@ -700,6 +694,9 @@ async fn usage_is_checked_first_and_the_session_default_is_its_server_s() {
         ("CLANKERMUX_SESSION", session.id.as_str()),
         ("CLANKERMUX_SOCKET", socket),
     ];
+    let (code, _, err) = run_status(&["label", "-s", "", "wrong"], &inside).await;
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(inspect(&conn, &session.id).await.label, "");
     let (code, _, err) = run_status(&["send", "hello", "--enter"], &inside).await;
     assert_eq!(code, 0, "{err}");
     let elsewhere = [
