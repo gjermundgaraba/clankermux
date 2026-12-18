@@ -10,3 +10,4 @@ proptest-regressions/
 *.proptest-regressions
 web/packages/clankermux/dist
 /.evidence/verify-clankermux/
+/.evidence/verify-clankermux-rust/

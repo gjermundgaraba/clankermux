@@ -27,11 +27,11 @@ Read [Stream, offsets and markers](../../../PROTOCOL.md#stream-offsets-and-marke
 - `offset` counts all bytes. `retained_start` identifies the oldest byte that fits. `read` through `read_slices` must deliver each retained suffix exactly, including the empty suffix at the end. The test also queries one position beyond each boundary when possible.
 - `latest_seq` counts every marker. `markers_after` must return the retained sequence numbers and offsets in order for every marker cursor from zero to the latest. Markers at the first retained offset count, even when several resizes share that offset. At each queried byte offset, `seq_at` must count markers through that offset, with the last evicted sequence as its lower bound. `markers_retained_after` must reject any gap missing a marker.
 
-This checks sequential retention at the stated bounds. It omits exit ordering, marker payloads, counter overflow, concurrent clients, snapshot choice and delivery over the wire. Run [attach-resume](../verify-clankermux/features/attachments.md) for the viewer's outcome.
+For marker numbering, eviction at the ring start and the marker retention decision, also run [the Aeneas proofs](../verify-clankermux-rust/SKILL.md). This Rust check covers sequential retention at the stated bounds. It omits exit ordering, marker payloads, counter overflow, concurrent clients, snapshot choice and delivery over the wire. Run [attach-resume](../verify-clankermux/features/attachments.md) for the viewer's outcome.
 
 ## Investigate and maintain
 
-On failure, save the limits, trace, failing cursor and expected and actual values. For proptest keep the minimized input. Replay the events against the protocol by hand. Report a reproducible discrepancy in the implementation before changing the model. If the contract intentionally changed, update the protocol, reference model and bounds together.
+On failure, save the limits, trace, failing cursor and expected and actual values. For proptest keep the minimized input. Replay the events against the protocol by hand. Report a reproducible discrepancy in the implementation before changing the model. Update the oracle and bounds only for a documented contract change. Report a missing protocol change rather than editing the contract during verification.
 
 In a scratch copy, try discarding markers at `offset <= start` in `append`. A resize followed by one byte with both limits set to one should retain the resize. Also try keeping the prefix of an oversized append. With one byte of space, appending `[2,3]` should keep `[3]`. Also exclude a marker at the queried offset in `seq_at` or skip the first retained successor in `markers_after`. A single resize with room for one marker must expose each mistake. Confirm each variant fails independently, restore the original source and rerun both tests.
 
@@ -41,4 +41,4 @@ The last production code reviewed was `0280909871c4b5f6498ce6a0a43241f925d741d3`
 git diff 0280909871c4b5f6498ce6a0a43241f925d741d3 -- crates/server/src/stream.rs crates/server/src/stream/retention.rs PROTOCOL.md
 ```
 
-Advance the sync commit only after matching the code to the contract, exercising a broken variant for each changed invariant and rerunning the checks. See the [Cursor verification workflow](https://github.com/cursor/plugins/tree/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/create-formal-verification-skill) for choosing another target.
+Advance the sync commit only after matching the code to the contract, exercising a broken variant for each changed invariant and rerunning the checks. Use [maintain-formal-verification-skill](../maintain-formal-verification-skill/SKILL.md) to audit changes since sync and [create-formal-verification-skill](../create-formal-verification-skill/SKILL.md) to add a proof.
