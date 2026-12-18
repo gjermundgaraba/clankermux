@@ -45,7 +45,7 @@ impl Registry {
             .log_dir
             .as_deref()
             .ok_or_else(|| (ErrorCode::InvalidRequest, "run requires --log-dir".into()))?;
-        let launch = self.prepare(Some(p.argv), p.cwd, p.env)?;
+        let (launch, _admission) = self.prepare(Some(p.argv), p.cwd, p.env)?;
         let id = launch.id.clone();
         let log = log::create(dir, &id).map_err(internal)?;
         let started = Started {
@@ -62,7 +62,7 @@ impl Registry {
         };
         let log = keep_log(log);
         let (done, rx) = watch::channel(None);
-        let stop = CancellationToken::new();
+        let stop = self.stop_commands.child_token();
         let registry = self.clone();
         let screen = match &output {
             Output::Terminal(term) => {
@@ -71,20 +71,14 @@ impl Registry {
             }
             Output::Pipe(_) => None,
         };
-        {
-            let mut state = self.state.lock().unwrap();
-            if self.is_stopping() {
-                stop.cancel();
-            }
-            state.sessions.insert(
-                id.clone(),
-                Entry::Command {
-                    terminal: screen.clone(),
-                    stop: stop.clone(),
-                    done: rx,
-                },
-            );
-        }
+        self.state.lock().unwrap().sessions.insert(
+            id.clone(),
+            Entry::Command {
+                terminal: screen.clone(),
+                stop: stop.clone(),
+                done: rx,
+            },
+        );
         if let Some(screen) = &screen {
             let session = screen.lock().unwrap().to_proto(false);
             self.emit(Event::SessionCreated { session });
@@ -128,20 +122,16 @@ impl Registry {
         Ok(())
     }
 
-    pub(super) async fn shutdown_commands(&self) {
+    pub(super) async fn wait_for_commands(&self) {
         let commands: Vec<_> = self
             .state
             .lock()
             .unwrap()
             .sessions
             .values()
-            .filter_map(|entry| {
-                if let Entry::Command { stop, done, .. } = entry {
-                    stop.cancel();
-                    Some(done.clone())
-                } else {
-                    None
-                }
+            .filter_map(|entry| match entry {
+                Entry::Command { done, .. } => Some(done.clone()),
+                Entry::Standalone(_) => None,
             })
             .collect();
         let _ = tokio::time::timeout(STOP_AFTER + super::STOP_GRACE, async {

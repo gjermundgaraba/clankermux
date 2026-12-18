@@ -5,7 +5,6 @@ use std::fs::File;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
@@ -18,7 +17,7 @@ use tokio::io::unix::AsyncFd;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
+use tokio_util::task::{TaskTracker, task_tracker::TaskTrackerToken};
 
 use crate::cache::Recent;
 use crate::commands::Commands;
@@ -99,7 +98,8 @@ pub struct Registry {
     pub config: Config,
     pub incarnation: String,
     state: Mutex<State>,
-    stopping: AtomicBool,
+    launches: TaskTracker,
+    stop_commands: CancellationToken,
     pub(crate) shutdown: CancellationToken,
     pub(crate) attachments: TaskTracker,
     pub(crate) connections: TaskTracker,
@@ -152,7 +152,8 @@ impl Registry {
             config,
             incarnation: uuid::Uuid::new_v4().to_string(),
             state: Mutex::default(),
-            stopping: AtomicBool::new(false),
+            launches: TaskTracker::new(),
+            stop_commands: CancellationToken::new(),
             shutdown: CancellationToken::new(),
             attachments: TaskTracker::new(),
             connections: TaskTracker::new(),
@@ -201,7 +202,7 @@ impl Registry {
     }
 
     pub(crate) fn is_stopping(&self) -> bool {
-        self.stopping.load(Ordering::Acquire)
+        self.launches.is_closed()
     }
 
     fn sessions_dir(&self) -> PathBuf {
@@ -316,8 +317,10 @@ impl Registry {
     }
 
     pub async fn stop(self: &Arc<Self>) {
-        self.stopping.store(true, Ordering::Release);
-        self.shutdown_commands().await;
+        self.launches.close();
+        self.stop_commands.cancel();
+        self.launches.wait().await;
+        self.wait_for_commands().await;
         let mut parks = tokio::task::JoinSet::new();
         for session in self.sessions() {
             let registry = self.clone();
@@ -513,7 +516,8 @@ impl Registry {
         self: &Arc<Self>,
         mut params: proto::CreateParams,
     ) -> Result<proto::Session, Fail> {
-        let launch = self.prepare(params.argv.take(), params.cwd.take(), params.env.take())?;
+        let (launch, _admission) =
+            self.prepare(params.argv.take(), params.cwd.take(), params.env.take())?;
         let log = self
             .config
             .log_dir
@@ -547,7 +551,8 @@ impl Registry {
         argv: Option<Vec<String>>,
         cwd: Option<String>,
         env: Option<BTreeMap<String, String>>,
-    ) -> Result<Launch, Fail> {
+    ) -> Result<(Launch, TaskTrackerToken), Fail> {
+        let admission = self.launches.token();
         if self.is_stopping() {
             return Err((ErrorCode::Internal, "server stopping".into()));
         }
@@ -558,12 +563,15 @@ impl Registry {
         if self.config.preserve_env {
             env.retain(|name, _| std::env::var_os(name).is_none());
         }
-        Ok(Launch {
-            id: uuid::Uuid::new_v4().to_string(),
-            argv,
-            cwd,
-            env,
-        })
+        Ok((
+            Launch {
+                id: uuid::Uuid::new_v4().to_string(),
+                argv,
+                cwd,
+                env,
+            },
+            admission,
+        ))
     }
 
     fn terminal(
@@ -1050,7 +1058,7 @@ mod tests {
         registry
             .edit_metadata(&session.id, |s| {
                 s.label = "accepted".into();
-                registry.stopping.store(true, Ordering::Release);
+                registry.launches.close();
                 ((), true)
             })
             .unwrap();

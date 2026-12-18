@@ -1003,7 +1003,13 @@ when it is not being removed; a stop deletes the files of sessions being
 removed, then sends SIGHUP to each running session's process group.
 Removing a session deletes `sessions/<id>/`.
 
-While the server stops, `run`, `create`, `remove`, `OPEN`, `label` and `ack`
+When shutdown starts, the server requests cancellation of all managed
+commands, including those still starting. It pauses routine saves and
+waits for each launch it already accepted to fail or register. It then
+waits for command results and makes the final terminal saves. A stuck
+launch can delay these saves and release of the state lock indefinitely.
+
+While the server stops, new `run`, `create`, `remove`, `OPEN`, `label` and `ack`
 fail with `internal`. This includes an `ack` that would mark nothing and
 applies even to sessions that are not parked. For sessions the server
 keeps, the final park includes labels and acknowledgements accepted
