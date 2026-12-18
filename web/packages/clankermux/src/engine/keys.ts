@@ -58,16 +58,14 @@ function shiftProducedText(input: KeyInput, text: string): boolean {
 
 export class KeyEncoder {
   private readonly encoder: number;
-  private readonly event: number;
   private readonly unidentified: number;
 
   readonly engine: Engine;
   constructor(engine: Engine) {
     this.engine = engine;
 
-    this.encoder = engine.construct("ghostty_key_encoder_new");
-    this.event = engine.construct("ghostty_key_event_new");
     this.unidentified = engine.enumValue("GhosttyKey", "UNIDENTIFIED");
+    this.encoder = engine.construct("ghostty_key_encoder_new");
   }
 
   encode(term: Terminal, input: KeyInput): Uint8Array {
@@ -83,55 +81,59 @@ export class KeyEncoder {
       (input.ctrl && !composed ? MODS.CTRL : 0) |
       (input.alt && !composed ? MODS.ALT : 0) |
       (input.meta ? MODS.SUPER : 0);
-    e.call(
-      "ghostty_key_event_set_action",
-      this.event,
-      e.enumValue("GhosttyKeyAction", input.action.toUpperCase())
-    );
-    e.call("ghostty_key_event_set_key", this.event, key);
-    e.call("ghostty_key_event_set_mods", this.event, mods);
     const text = isText(input.key) ? input.key : "";
-    e.call(
-      "ghostty_key_event_set_consumed_mods",
-      this.event,
-      shiftProducedText(input, text) ? MODS.SHIFT : 0
-    );
-    e.call(
-      "ghostty_key_event_set_composing",
-      this.event,
-      input.composing === true ? 1 : 0
-    );
     const utf8 = new TextEncoder().encode(text);
     return e.withBytes(utf8, (textPtr) => {
-      const string = e.pack("GhosttyString", {
-        ptr: textPtr,
-        len: utf8.length,
-      });
-      // The string is passed by value, which the wasm ABI passes by address.
-      e.withBytes(string, (stringPtr) => {
-        e.check("ghostty_key_event_set_utf8", this.event, stringPtr);
-      });
-      const base = input.unshifted ?? (text ? text.toLowerCase() : "");
-      e.call(
-        "ghostty_key_event_set_unshifted_codepoint",
-        this.event,
-        base ? base.codePointAt(0)! : 0
-      );
-      return e.growing("ghostty_key_encoder_encode", 64, (buf, cap, len) =>
+      const event = e.construct("ghostty_key_event_new");
+      try {
         e.call(
-          "ghostty_key_encoder_encode",
-          this.encoder,
-          this.event,
-          buf,
-          cap,
-          len
-        )
-      );
+          "ghostty_key_event_set_action",
+          event,
+          e.enumValue("GhosttyKeyAction", input.action.toUpperCase())
+        );
+        e.call("ghostty_key_event_set_key", event, key);
+        e.call("ghostty_key_event_set_mods", event, mods);
+        e.call(
+          "ghostty_key_event_set_consumed_mods",
+          event,
+          shiftProducedText(input, text) ? MODS.SHIFT : 0
+        );
+        e.call(
+          "ghostty_key_event_set_composing",
+          event,
+          input.composing === true ? 1 : 0
+        );
+        const string = e.pack("GhosttyString", {
+          ptr: textPtr,
+          len: utf8.length,
+        });
+        // The string is passed by value, which the wasm ABI passes by address.
+        e.withBytes(string, (stringPtr) => {
+          e.check("ghostty_key_event_set_utf8", event, stringPtr);
+        });
+        const base = input.unshifted ?? (text ? text.toLowerCase() : "");
+        e.call(
+          "ghostty_key_event_set_unshifted_codepoint",
+          event,
+          base ? base.codePointAt(0)! : 0
+        );
+        return e.growing("ghostty_key_encoder_encode", 64, (buf, cap, len) =>
+          e.call(
+            "ghostty_key_encoder_encode",
+            this.encoder,
+            event,
+            buf,
+            cap,
+            len
+          )
+        );
+      } finally {
+        e.call("ghostty_key_event_free", event);
+      }
     });
   }
 
   free(): void {
-    this.engine.call("ghostty_key_event_free", this.event);
     this.engine.call("ghostty_key_encoder_free", this.encoder);
   }
 }

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { beforeAll, expect, test } from "vitest";
+import { beforeAll, expect, test, vi } from "vitest";
 
 import { readyEnd, stepEnd } from "../../src/engine/decoder.ts";
 import {
@@ -212,6 +212,40 @@ function keyboard() {
     );
   return { term, keys, press };
 }
+
+test("key text outlives its event even when encoding fails on retry", () => {
+  const { term, keys, press } = keyboard();
+  const call = engine.call.bind(engine);
+  let borrowed = 0;
+  let failRetry = false;
+  const calls = vi.spyOn(engine, "call").mockImplementation((name, ...args) => {
+    if (name === "ghostty_key_event_set_utf8") {
+      borrowed = engine.field("GhosttyString", args[1]!, "ptr");
+    } else if (name === "ghostty_key_event_free") {
+      borrowed = 0;
+    } else if (name === "ghostty_wasm_free") {
+      expect(args[0]).not.toBe(borrowed);
+    } else if (
+      name === "ghostty_key_encoder_encode" &&
+      failRetry &&
+      args[3]! > 64
+    ) {
+      throw new Error("failed retry");
+    }
+    return call(name, ...args);
+  });
+  try {
+    const long = "a".repeat(80);
+    expect(press("KeyA", long)).toBe(long);
+    failRetry = true;
+    expect(() => press("KeyA", long)).toThrow("failed retry");
+    expect(press("Enter", "Enter")).toBe("\r");
+  } finally {
+    calls.mockRestore();
+    keys.free();
+    term.free();
+  }
+});
 
 test("keys encode with the terminal's modes", () => {
   const { term, keys, press } = keyboard();
