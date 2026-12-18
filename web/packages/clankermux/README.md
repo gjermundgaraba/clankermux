@@ -86,7 +86,7 @@ A method rejects with a `ClientError`:
 
 A request is not retried across a reconnect. `end` rejects with `not_running` when the session is not running (`exited`, `restored`): there is nothing to end. Closing a pane for good is `end` for a running session, then `remove` once it has exited (`wait(id, {exited: true})` says when), and `remove` alone for one that has exited, or that a previous server left `restored`. With `on_exit: "remove"` an ended session removes itself.
 
-With control access, aborting a pending wait sends `cancel`. A cancelled wait rejects with `cancelled`. The server does not undo input. With `interact` access, including `interact:<id>`, the server permits `send` but refuses `cancel`. Set `wait.timeout_ms` to bound the wait; aborting alone may leave it pending.
+With control access, aborting a pending wait sends `cancel`. A cancelled wait rejects with `cancelled`. The server does not undo input. With `interact` or `interact:<id>`, `send` requires an open, writable attachment to that session on the same connection. Neither permission allows `cancel`. Set `wait.timeout_ms` to bound the wait; aborting alone may leave it pending.
 
 ## `Terminal`
 
@@ -170,7 +170,7 @@ type LinkEnd =
 type SocketClose = { code: number; reason: string };
 ```
 
-`retry` means the worker reconnects or attaches again by itself, so a `connecting` or `connected` follows. Otherwise nothing follows until the page calls `client.reconnect()` or `terminal.attach()`. The connection is the client's, so a connection-level change (the first table) reaches every terminal. After a connection-level end (`retry: false`) there is no connection: the client's methods reject with `closed`, and `client.reconnect()`, a terminal's `attach`, or a terminal mounted then connects again (`connecting` from attempt 1). An engine that failed to load rejects `connect`.
+`retry` means the worker reconnects or attaches again by itself, so a `connecting` or `connected` follows. Otherwise nothing follows until the page calls `client.reconnect()` or `terminal.attach()`. The connection is the client's, so a connection-level change (the first table) reaches every terminal except a scoped terminal showing its final screen. After a connection-level end (`retry: false`) there is no connection: the client's methods reject with `closed`, and `client.reconnect()`, a terminal's `attach`, or a terminal mounted then connects again (`connecting` from attempt 1). An engine that failed to load rejects `connect`.
 
 | When | Link |
 | --- | --- |
@@ -194,7 +194,7 @@ Once connected:
 | A session's screen is shown: a snapshot's first screen, a resume, again after a gap, a re-attach or a reconnect | `connected` with the session as `ATTACHED` described it; `status` tells `running`, `restored` or `exited`. A reconnect to the same server resumes from the terminal's place in the stream (`onStatus` says `resumed`); one to a restarted server shows the session `restored` |
 | A snapshot shows a session that has exited already | `connected`, then at once `ended exited` with its `exit`, `retry: false` (a resume onto such a session gets its `EXITED`, the next row, instead) |
 | The session's program exits (`EXITED`) | `ended exited` with `exit`, `retry: false` |
-| `CLOSED removed` | `ended removed`, `retry: false`; the worker forgets the session |
+| `CLOSED removed` | A scoped terminal that saw the exit keeps its screen and `ended exited` link. Otherwise `ended removed`, `retry: false`; the worker forgets the session |
 | `CLOSED stopping` | `ended stopping`, `retry: true`; the connection's close follows, and the reconnect attaches the session again (as `restored`) |
 | `CLOSED detached` (another client's `detach`) | `ended detached`, `retry: false`, `message` the reason it gave, if any; the worker forgets the session, so a reconnect does not take it back |
 | `OPEN` refused, or the attachment ended, with `no_such_session` or `engine_mismatch` | `ended` with that reason and code, `retry: false` |

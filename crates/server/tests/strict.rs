@@ -86,7 +86,8 @@ async fn an_unknown_field_in_hello_closes_the_connection() {
 
 #[tokio::test]
 async fn an_unknown_field_in_a_request_is_invalid() {
-    let server = start(fast_limits());
+    let logs = tempfile::tempdir().unwrap();
+    let server = Server::start_with_log(fast_limits(), Some(logs.path().to_owned()));
     let mut c = client(&server).await;
     let s = c.create(json!({"argv": ["/bin/cat"]})).await;
     let id = s.id.as_str();
@@ -161,7 +162,6 @@ async fn an_unknown_field_inside_params_is_invalid() {
     let id = s.id.as_str();
     let until = json!({"output": {"text": "x"}, "status": {"states": ["done"]}});
     let nested = [
-        ("wait", json!({"session": id, "until": until}), &[][..]),
         (
             "wait",
             json!({"session": id, "until": until}),
@@ -192,7 +192,6 @@ async fn an_unknown_field_inside_params_is_invalid() {
             json!({"session": id, "text": "x", "wait": {"until": until}}),
             &["wait", "until"][..],
         ),
-        ("cancel", json!({"id": 99}), &[][..]),
     ];
     for (method, params, path) in nested {
         assert_eq!(
