@@ -62,8 +62,13 @@ terminal.onScroll((rows) => {
 });
 let listed: Session[] = [];
 client.onSessions((sessions) => {
+  const wasListed = listed.some((s) => s.id === current);
   listed = sessions;
-  showSessions();
+  if (wasListed && !listed.some((s) => s.id === current)) {
+    selectSession(undefined);
+  } else {
+    showSessions();
+  }
 });
 
 function describeLink(link: Link): string {
@@ -105,32 +110,55 @@ function showSessions(): void {
     : "";
 }
 
-function show(session: string): void {
+function updateControls(): void {
+  const creating = container.inert;
+  newButton.textContent = creating ? "Creating session…" : "New session";
+  newButton.disabled = creating;
+  sessionsSelect.disabled = creating;
+  endButton.disabled = creating || !current;
+  removeButton.disabled = creating || !current;
+}
+
+function selectSession(session: string | undefined): void {
   current = session;
-  history.replaceState(
-    null,
-    "",
-    `?${new URLSearchParams({ ...Object.fromEntries(params), session })}`
-  );
-  terminal.attach(session);
+  const url = new URL(location.href);
+  if (session) {
+    url.searchParams.set("session", session);
+    status.textContent = "";
+    linkText.textContent = "Attaching…";
+    terminal.attach(session);
+  } else {
+    url.searchParams.delete("session");
+    terminal.detach();
+  }
+  history.replaceState(null, "", url);
   showSessions();
+  updateControls();
 }
 
 sessionsSelect.onchange = () => {
-  show(sessionsSelect.value);
-  canvas.focus();
+  selectSession(sessionsSelect.value);
+  terminal.focus();
 };
 async function createSession() {
+  container.inert = true;
+  updateControls();
   try {
     const session = await client.create(terminal.size());
-    show(session.id);
+    selectSession(session.id);
   } catch (error) {
     failed(error);
+    return;
+  } finally {
+    container.inert = false;
+    updateControls();
+  }
+  if (document.activeElement === document.body) {
+    terminal.focus();
   }
 }
 newButton.onclick = () => {
   void createSession();
-  canvas.focus();
 };
 endButton.onclick = () => {
   if (current) {
@@ -153,4 +181,5 @@ schemeSelect.onchange = () => {
     delete document.documentElement.dataset.scheme;
   }
 };
-canvas.focus();
+updateControls();
+terminal.focus();

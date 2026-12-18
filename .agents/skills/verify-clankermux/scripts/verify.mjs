@@ -350,22 +350,52 @@ async function browser(lab) {
     await page.locator('html[data-scheme="dark"]').waitFor();
     await page.waitForFunction(echoesVisible, rows);
     await proof("dark");
-    await button("End");
-    await until("exited", () => lab.inspect(id).status === "exited");
-    await sessions.locator("option:checked").filter({ hasText: "(exited)" }).waitFor({ state: "attached" });
-    await proof("exited");
-    await button("Remove");
-    await sessions.locator("option").filter({ hasText: "shared-proof" }).waitFor({ state: "detached" });
-    assert.deepEqual(lab.cli(["list"]), []);
-    await button("New session");
-    await page.getByText("connected, running", { exact: true }).waitFor();
+    const screen = (session) => lab.cli(["read", "-s", session]).text;
+    record({ whileCreating: ["early42", "refocus42"] });
+    lab.daemon.kill("SIGSTOP");
+    try {
+      await button("New session");
+      await page.keyboard.type("early42");
+      const box = await page.locator("#screen").boundingBox();
+      await page.mouse.click(box.x + 10, box.y + 10);
+      await page.keyboard.type("refocus42");
+      for (const control of [sessions, page.locator("#new"), page.locator("#end"), page.locator("#remove")]) {
+        assert(await control.isDisabled());
+      }
+      await proof("creating");
+    } finally {
+      lab.daemon.kill("SIGCONT");
+    }
+    await page.waitForFunction((old) => {
+      const selected = document.querySelector("#sessions").value;
+      return selected && selected !== old && document.querySelector("#link").textContent === "connected, running";
+    }, id);
     const created = await sessions.inputValue();
-    assert(created && created !== id);
+    assert.equal(new URL(page.url()).searchParams.get("session"), created);
     assert.equal(lab.inspect(created).status, "running");
+    assert.equal(lab.inspect(id).status, "running");
+    record({ typeInNewSession: "ready42" });
+    await page.keyboard.type("ready42");
+    await until("new terminal received input", () => screen(created).includes("ready42"));
+    assert.doesNotMatch(screen(id), /early42|refocus42|ready42/);
+    assert.doesNotMatch(screen(created), /early42|refocus42/);
     await proof("new-session");
     await button("End");
     await until("new shell exited", () => lab.inspect(created).status === "exited");
     await sessions.locator('option[value="' + created + '"]').waitFor({ state: "detached", timeout: 25000 });
+    assert.equal(await sessions.inputValue(), "");
+    assert.equal(new URL(page.url()).searchParams.has("session"), false);
+    await sessions.selectOption(id);
+    await page.getByText("connected, running", { exact: true }).waitFor();
+    await button("End");
+    await until("exited", () => lab.inspect(id).status === "exited");
+    await sessions.locator("option:checked").filter({ hasText: "(exited)" }).waitFor({ state: "attached" });
+    assert.equal(new URL(page.url()).searchParams.get("session"), id);
+    await proof("exited");
+    await button("Remove");
+    await sessions.locator("option").filter({ hasText: "shared-proof" }).waitFor({ state: "detached" });
+    assert.equal(new URL(page.url()).searchParams.has("session"), false);
+    assert.equal(new URL(page.url()).searchParams.get("ws"), ws);
     assert.deepEqual(lab.cli(["list"]), []);
     await proof("empty");
     assert.deepEqual(errors, []);
