@@ -449,7 +449,7 @@ test("under the kitty keyboard protocol, shifted symbols reach the program as ty
   await page.context().close();
 });
 
-test("a key the input method processes puts the input element at the cursor", async () => {
+test("the input method anchors at the cursor and stays visible while composing", async () => {
   const session = await create("/bin/sh", "-c", "printf abcdef; exec cat");
   const page = await opened();
   await page.evaluate((s) => {
@@ -473,6 +473,25 @@ test("a key the input method processes puts the input element at the cursor", as
         : undefined;
     })
   );
+  await page.focus("#only");
+  const input = page.getByRole("textbox", { name: "Terminal input" });
+  const opacity = () => input.evaluate((el) => getComputedStyle(el).opacity);
+  expect(await opacity()).toBe("0");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", {
+    text: "日本",
+    selectionStart: 2,
+    selectionEnd: 2,
+  });
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "rawKeyDown",
+    key: "Process",
+    code: "KeyN",
+    windowsVirtualKeyCode: 229,
+  });
+  expect(await opacity()).toBe("1");
+  await cdp.send("Input.insertText", { text: "日本" });
+  expect(await opacity()).toBe("0");
   await page.context().close();
 });
 
