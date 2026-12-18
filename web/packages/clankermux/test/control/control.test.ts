@@ -193,14 +193,31 @@ test("control methods send the protocol requests and decode results", async () =
   });
   await expect(labeled).resolves.toMatchObject({ label: "renamed" });
 
-  const resized = client.resize("s1", { cols: 100, rows: 40, policy: "fixed" });
+  const previous = { session: "s2" };
+  const sent = client.send("s1", { ...previous, text: "hi" });
+  expect(answer({ at: { offset: 4, marker: 0 } })).toMatchObject({
+    method: "send",
+    params: { session: "s1", text: "hi" },
+  });
+  await sent;
+
+  const resized = client.resize("s1", {
+    ...previous,
+    cols: 100,
+    rows: 40,
+    policy: "fixed",
+  });
   expect(answer({})).toMatchObject({
     method: "resize",
     params: { session: "s1", cols: 100, rows: 40, policy: "fixed" },
   });
   await expect(resized).resolves.toBeUndefined();
 
-  const read = client.read("s1", { scope: "history", format: "vt" });
+  const read = client.read("s1", {
+    ...previous,
+    scope: "history",
+    format: "vt",
+  });
   expect(
     answer({ text: "hi", cols: 10, rows: 3, offset: 2, status: "running" })
   ).toMatchObject({
@@ -209,7 +226,8 @@ test("control methods send the protocol requests and decode results", async () =
   });
   await expect(read).resolves.toMatchObject({ text: "hi" });
 
-  const tailed = client.tail("s1", 4, { max_bytes: 64 });
+  const page = { ...previous, after: 0, max_bytes: 64 };
+  const tailed = client.tail("s1", 4, page);
   expect(
     answer({ text: "ok", start_offset: 4, next_offset: 6, complete: true })
   ).toMatchObject({
