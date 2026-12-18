@@ -310,16 +310,11 @@ fn send_signal(registry: &Registry, id: &str, signal: Signal) -> Result<proto::E
 }
 
 fn ack(registry: &Arc<Registry>, p: &proto::AckParams) -> Result<proto::Acked, Fail> {
-    let session = registry.get(&p.session)?;
-    let (record_ids, events) = {
-        let mut s = session.lock().unwrap();
-        let record_ids = s.ack(p.record_ids.as_deref());
-        (record_ids, s.take_events())
-    };
-    registry.emit_all(events);
-    if !record_ids.is_empty() {
-        registry.metadata_changed(&session);
-    }
+    let record_ids = registry.edit_metadata(&p.session, |s| {
+        let ids = s.ack(p.record_ids.as_deref());
+        let changed = !ids.is_empty();
+        (ids, changed)
+    })?;
     Ok(proto::Acked { record_ids })
 }
 
@@ -327,13 +322,10 @@ fn label(registry: &Arc<Registry>, p: proto::LabelParams) -> Result<proto::Sessi
     if p.label.len() > proto::cap(registry.config.limits.label) {
         return Err((ErrorCode::LimitExceeded, "label too long".into()));
     }
-    let session = registry.get(&p.session)?;
-    let out = {
-        let mut s = session.lock().unwrap();
+    let out = registry.edit_metadata(&p.session, |s| {
         s.label = p.label;
-        s.to_proto(false)
-    };
-    registry.metadata_changed(&session);
+        (s.to_proto(false), true)
+    })?;
     registry.emit(Event::SessionChanged {
         session: out.clone(),
     });

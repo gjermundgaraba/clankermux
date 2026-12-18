@@ -254,7 +254,7 @@ methods! {
         examples [("params/remove", "empty/basic")],
         "Deletes a stopped session and its park files, not its logs or exit record.";
     Label "label" Mutation Control (LabelParams) -> Session,
-        errors [InvalidRequest, NoSuchSession, LimitExceeded],
+        errors [InvalidRequest, NoSuchSession, LimitExceeded, Internal],
         examples [("params/label", "session/running")],
         "Sets the session's label.";
     Resize "resize" Mutation Control (ResizeParams) -> Empty,
@@ -294,7 +294,7 @@ methods! {
         examples [("params/subscribe", "subscribed/first"), ("params/subscribe-after", "subscribed/after")],
         "Starts `EVENT` frames on this connection: from now, or replayed after a `seq`.";
     Ack "ack" Mutation Control (AckParams) -> Acked,
-        errors [InvalidRequest, NoSuchSession],
+        errors [InvalidRequest, NoSuchSession, Internal],
         examples [("params/ack", "acked/basic")],
         "Marks `done` and `error` records seen.";
     Describe "describe" Read Watch (DescribeParams) -> Described,
