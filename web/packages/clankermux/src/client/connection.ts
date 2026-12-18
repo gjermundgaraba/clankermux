@@ -152,6 +152,19 @@ export class Connection extends CatalogClient {
     if (this.ended) {
       throw this.ended;
     }
+    if (type === FrameType.Request) {
+      const { limits } = this.welcome;
+      const limit = Math.min(
+        limits.control_body,
+        limits.max_frame,
+        0xff_ff_ff_ff
+      );
+      if (payload.length > limit) {
+        throw ClientError.protocol(
+          `request is ${payload.length} bytes; limit is ${limit} bytes`
+        );
+      }
+    }
     this.transport.send(encodeFrame(type, channel, payload));
   }
 

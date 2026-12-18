@@ -1486,6 +1486,28 @@ test("the link: an answered connection's error ends it, and nothing reconnects u
   });
 });
 
+test("the link ends if the initial subscription cannot fit", async () => {
+  const worker = await start();
+  worker.mount(1);
+  const server = await socket(0);
+  await vi.waitFor(() => {
+    expect(server.bodies(FrameType.Hello)).toHaveLength(1);
+  });
+  const greeting = welcome("i", ENGINE);
+  server.push(FrameType.Welcome, 0, {
+    ...greeting,
+    limits: { ...greeting.limits, control_body: 16 },
+  });
+  await vi.waitFor(() => {
+    expect(worker.links().at(-1)).toMatchObject({
+      state: "ended",
+      reason: "error",
+      retry: false,
+    });
+  });
+  expect(server.bodies(FrameType.Request)).toEqual([]);
+});
+
 test("the link: a refused subscription closes the connection for good", async () => {
   const worker = await start();
   worker.mount(1);

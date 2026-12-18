@@ -84,7 +84,9 @@ A method rejects with a `ClientError`:
 
 - `kind: "server"` when the server refuses, with `code` (and `server`, its `ERROR`): `no_such_session`, `not_running`, `running`, `cancelled` for a cancelled wait, and the rest of PROTOCOL.md's codes;
 - `kind: "closed"` when there is no connection (before the first, between a loss and the reconnect, after the server ended it), when the connection is lost meanwhile, and after `close()`;
-- `kind: "protocol"` when the server sent a malformed frame meanwhile.
+- `kind: "protocol"` for a malformed server frame or a request that exceeds the server’s advertised limits.
+
+The browser and control clients check the UTF-8 byte length of the complete JSON request, including the id, method and parameters, against both `control_body` and `max_frame`. An oversized request fails locally without sending any of it or interrupting other calls on the same connection.
 
 A request is not retried across a reconnect. `end` rejects with `not_running` when the session is not running (`exited`, `restored`): there is nothing to end. Closing a pane for good is `end` for a running session, then `remove` once it has exited (`wait(id, {exited: true})` says when), and `remove` alone for one that has exited, or that a previous server left `restored`. With `on_exit: "remove"` an ended session removes itself.
 

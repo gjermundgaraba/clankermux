@@ -312,10 +312,6 @@ function refusedByServer(err: unknown): boolean {
   );
 }
 
-function endedTheConnection(err: unknown): boolean {
-  return err instanceof ClientError && err.server?.id === undefined;
-}
-
 function pasteChunkSize(limits: Welcome["limits"]): number {
   const bytesFittingAsBase64 =
     Math.floor((limits.control_body - SEND_REQUEST_OVERHEAD_BYTES) / 4) * 3;
@@ -752,11 +748,7 @@ class Hub {
         await this.subscribe(conn);
       }
     } catch (error) {
-      if (
-        gen !== this.generation ||
-        this.conn !== conn ||
-        endedTheConnection(error)
-      ) {
+      if (gen !== this.generation || this.conn !== conn) {
         return;
       }
       this.conn = undefined;

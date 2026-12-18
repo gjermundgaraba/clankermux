@@ -185,6 +185,21 @@ impl Connection {
     }
 
     pub fn send(&self, frame_type: FrameType, channel: u32, payload: &[u8]) -> Result<(), Error> {
+        if frame_type == FrameType::Request {
+            let limits = &self.welcome.limits;
+            let limit = limits
+                .control_body
+                .min(limits.max_frame)
+                .min(u64::from(u32::MAX));
+            if payload.len() > proto::cap(limit) {
+                return Err(self.ended().unwrap_or_else(|| {
+                    Error::Protocol(format!(
+                        "request is {} bytes; limit is {limit} bytes",
+                        payload.len()
+                    ))
+                }));
+            }
+        }
         self.send_frame(encode_frame(frame_type, channel, payload))
     }
 
@@ -212,6 +227,11 @@ impl Connection {
         channel: u32,
         body: &T,
     ) -> Result<(), Error> {
+        if frame_type == FrameType::Request {
+            let payload = serde_json::to_vec(body)
+                .map_err(|e| Error::Protocol(format!("cannot encode request: {e}")))?;
+            return self.send(frame_type, channel, &payload);
+        }
         self.send_frame(encode_json_frame(frame_type, channel, body))
     }
 
@@ -230,7 +250,7 @@ impl Connection {
             }
             routes.pending.insert(id, reply_tx);
         }
-        self.send_json(
+        if let Err(error) = self.send_json(
             FrameType::Request,
             0,
             &proto::Request {
@@ -238,7 +258,10 @@ impl Connection {
                 method: method.into(),
                 params,
             },
-        )?;
+        ) {
+            self.routes.lock().unwrap().pending.remove(&id);
+            return Err(error);
+        }
         Ok(Reply { id, rx: reply_rx })
     }
 
@@ -683,8 +706,7 @@ mod tests {
         assert!(frames_rx.recv().await.is_none());
     }
 
-    #[tokio::test]
-    async fn outgoing_overflow_cancels_a_blocked_writer_and_pending_replies() {
+    async fn connected(limits: Limits) -> (Connection, tokio::io::DuplexStream) {
         let (socket, mut peer) = tokio::io::duplex(64);
         let handshake = tokio::spawn(async move {
             let mut decoder = FrameDecoder::default();
@@ -707,7 +729,7 @@ mod tests {
                 engine: ghostty_vt::ENGINE.into(),
                 incarnation: "test".into(),
                 capabilities: vec![],
-                limits: Limits::default(),
+                limits,
             };
             peer.write_all(&encode_json_frame(FrameType::Welcome, 0, &welcome))
                 .await
@@ -717,7 +739,56 @@ mod tests {
         let conn = Connection::handshake(socket, hello("test", Some(ghostty_vt::ENGINE)))
             .await
             .unwrap();
-        let mut peer = handshake.await.unwrap();
+        (conn, handshake.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn oversized_requests_leave_other_replies_and_the_connection_intact() {
+        let exact = r#"{"id":1,"method":"list","params":{"after":"€\n"}}"#;
+        let limit = exact.len() as u64;
+        for limits in [
+            Limits {
+                control_body: limit,
+                ..Limits::default()
+            },
+            Limits {
+                max_frame: limit,
+                ..Limits::default()
+            },
+        ] {
+            let (conn, mut peer) = connected(limits).await;
+            let first = conn
+                .begin("list", serde_json::json!({"after":"€\n"}))
+                .unwrap();
+            assert!(matches!(
+                conn.begin("list", serde_json::json!({"after":"€\nx"})),
+                Err(Error::Protocol(_))
+            ));
+            assert_eq!(conn.routes.lock().unwrap().pending.len(), 1);
+            let next = conn.begin("list", serde_json::json!({})).unwrap();
+            for reply in [first, next] {
+                let mut header = [0; proto::HEADER_LEN];
+                peer.read_exact(&mut header).await.unwrap();
+                let header = proto::parse_header(&header, limit).unwrap();
+                let mut payload = vec![0; header.length as usize];
+                peer.read_exact(&mut payload).await.unwrap();
+                let request: proto::Request = serde_json::from_slice(&payload).unwrap();
+                assert_eq!(request.id, reply.id());
+                let response = proto::Reply {
+                    id: request.id,
+                    result: true,
+                };
+                peer.write_all(&encode_json_frame(FrameType::Reply, 0, &response))
+                    .await
+                    .unwrap();
+                assert_eq!(conn.finish(reply).await.unwrap(), true);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn outgoing_overflow_cancels_a_blocked_writer_and_pending_replies() {
+        let (conn, mut peer) = connected(Limits::default()).await;
         let mut frames = conn
             .open(
                 1,
