@@ -31,6 +31,34 @@ theorem success {α β : Type} {r : Result α} {k : α → Result β} {y : β} :
     (r >>= k) = ok y ↔ ∃ x, r = ok x ∧ k x = ok y := by
   cases r <;> simp [bind_tc_eq]
 
+private theorem addVal {ty} {x y z : UScalar ty} (h : x + y = ok z) : z.val = x.val + y.val := by
+  have v := UScalar.add_equiv x y
+  rw [h, Result.match.ok] at v
+  exact v.2.1
+
+private theorem subVal {x y z : Std.Usize} (h : x - y = ok z) : z.val = x.val - y.val := by
+  have v := UScalar.sub_equiv x y
+  rw [h, Result.match.ok] at v
+  omega
+
+private theorem castVal (n : Std.Usize) : (UScalar.cast .U64 n).val = n.val :=
+  UScalar.cast_val_mod_pow_greater_numBits_eq .U64 n System.Platform.numBits_le
+
+private theorem satVal (x y : Std.Usize) :
+    (core.num.Usize.saturating_sub x y).val = x.val - y.val := by
+  have hx := x.hBounds
+  simp only [core.num.Usize.saturating_sub, UScalar.saturating_sub, UScalar.val, BitVec.toNat_ofNat,
+    Nat.zero_max]
+  apply Nat.mod_eq_of_lt
+  exact lt_of_le_of_lt (Nat.sub_le ..) hx
+
+private theorem lenVal {T A} {q : VecDeque T A} {n : Std.Usize}
+    (h : q.len = ok n) : n.val = q.items.length := by
+  have v := UScalar.tryMk_eq .Usize q.items.length
+  unfold VecDeque.len at h
+  rw [h, Result.match.ok] at v
+  exact v.1
+
 theorem initGood {cap lim : Std.Usize} {s : entry.stream.Stream}
     (h : entry.stream.Stream.new cap lim = ok s) : s.max_markers = lim ∧ s.latest_seq.val = 0 ∧ Good s := by
   simp [entry.stream.Stream.new, VecDequeTGlobal.new] at h
@@ -46,18 +74,14 @@ theorem addMarkers {s t : entry.stream.Stream} {k : MarkerKind}
       t.markers.items = newest s.max_markers.val (s.markers.items ++ [⟨t.latest_seq, atByte, k⟩]) := by
   unfold entry.stream.Stream.add_marker at h
   obtain ⟨i, hi, h⟩ := success.mp h
-  have v := UScalar.add_equiv s.latest_seq (1#u64)
-  rw [hi, Result.match.ok] at v
+  have seq := addVal hi
   obtain ⟨j, hj, h⟩ := success.mp h
   simp only [VecDeque.push_back, bind_ok] at h
   obtain ⟨size, hs, h⟩ := success.mp h
   let xs := s.markers.items ++ [⟨i, j, k⟩]
-  have len := UScalar.tryMk_eq .Usize xs.length
-  change UScalar.tryMk .Usize xs.length = ok size at hs
-  rw [hs, Result.match.ok] at len
-  have count : size.val = xs.length := len.1
+  have count : size.val = xs.length := lenVal hs
   have pushed : xs.length = s.markers.items.length + 1 := by simp [xs]
-  split at h <;> simp [VecDeque.pop_front] at h <;> subst t <;> refine ⟨rfl, v.2.1, j, hj, ?_⟩
+  split at h <;> simp [VecDeque.pop_front] at h <;> subst t <;> refine ⟨rfl, seq, j, hj, ?_⟩
   · change xs.tail = xs.drop (xs.length - s.max_markers.val)
     rw [show xs.length - s.max_markers.val = 1 by scalar_tac, List.drop_one]
   · change xs = xs.drop (xs.length - s.max_markers.val)
@@ -117,18 +141,18 @@ theorem appendGood {s t : entry.stream.Stream} {b : Slice Std.U8}
   have suffix : surviving t.start s.markers.items <:+ s.markers.items := List.dropWhile_suffix _
   exact ⟨chainSuffix g.1 suffix, suffix.length_le.trans g.2⟩
 
-inductive Reachable : entry.stream.Stream → Prop where
-  | start {c l s} : entry.stream.Stream.new c l = ok s → Reachable s
-  | add {s t k} : Reachable s → s.add_marker k = ok t → Reachable t
-  | append {s t b} : Reachable s → s.append b = ok t → Reachable t
+inductive Reachable (c : Std.Usize) : List Std.U8 → entry.stream.Stream → Prop where
+  | start {l s} : entry.stream.Stream.new c l = ok s → Reachable c [] s
+  | add {xs s t k} : Reachable c xs s → s.add_marker k = ok t → Reachable c xs t
+  | append {xs s t b} : Reachable c xs s → s.append b = ok t → Reachable c (xs ++ b.val) t
 
-theorem historyGood {s} (r : Reachable s) : Good s := by
+theorem historyGood {s c xs} (r : Reachable c xs s) : Good s := by
   induction r with
   | start h => exact (initGood h).2.2
   | add _ h ih => exact addGood ih h
   | append _ h ih => exact appendGood ih h
 
-theorem retained {s : entry.stream.Stream} (r : Reachable s) (a : Std.U64) :
+theorem retained {s : entry.stream.Stream} {c xs} (r : Reachable c xs s) (a : Std.U64) :
     s.markers_retained_after a = ok (decide (s.latest_seq.val - a.val ≤ s.markers.items.length)) := by
   unfold entry.stream.Stream.markers_retained_after
   have g := (historyGood r).1
@@ -156,20 +180,117 @@ theorem retained {s : entry.stream.Stream} (r : Reachable s) (a : Std.U64) :
 private theorem checkedAdd {ty} (x y : UScalar ty) :
     x + y = UScalar.tryMk ty (x.val + y.val) := rfl
 
+def Bytes (c : Std.Usize) (xs : List Std.U8) (s : entry.stream.Stream) :=
+  s.max_ring = c ∧ s.start.val = xs.length - c.val ∧ s.ring.items = xs.drop (xs.length - c.val)
+
+theorem appendBytes {s t : entry.stream.Stream} {c xs} {b : Slice Std.U8}
+    (g : Bytes c xs s) (h : s.append b = ok t) : Bytes c (xs ++ b.val) t := by
+  unfold entry.stream.Stream.append at h
+  simp only [lift, bind_ok, VecDeque.Insts.CoreIterTraitsCollectExtendSharedAT.extend] at h
+  obtain ⟨n, hn, h⟩ := success.mp h
+  obtain ⟨space, hspace, h⟩ := success.mp h
+  obtain ⟨drained, hd, h⟩ := success.mp h
+  obtain ⟨total, ht, h⟩ := success.mp h
+  obtain ⟨delta, hdelta, h⟩ := success.mp h
+  obtain ⟨start, hs, h⟩ := success.mp h
+  obtain ⟨skip, hk, h⟩ := success.mp h
+  obtain ⟨chunk, hc, h⟩ := success.mp h
+  obtain ⟨_, _, h⟩ := success.mp h
+  apply lenVal at hn
+  apply subVal at hspace
+  apply addVal at ht
+  apply subVal at hdelta
+  apply addVal at hs
+  apply subVal at hk
+  simp [VecDeque.drain] at hd
+  simp [core.slice.index.SliceIndexRangeFromUsizeSlice.index] at hc
+  rw [← ok_injective h]
+  obtain ⟨rfl, st, ring⟩ := g
+  simp only [Bytes, List.length_append, true_and]
+  simp only [satVal, castVal, core.cmp.impls.OrdUsize.min_val, Slice.len_val, Slice.length,
+    ring, List.length_drop] at hn hspace ht hdelta hs hk
+  constructor
+  · omega
+  split at hd <;> simp at hd
+  split at hc <;> simp at hc
+  rw [← hd, ← hc, List.drop_append]
+  simp only [ring, List.drop_drop, satVal, Slice.getElem!_val_drop]
+  congr 1
+  · by_cases small : b.val.length ≤ s.max_ring.val
+    · congr 1; omega
+    · rw [List.drop_of_length_le (by omega), List.drop_of_length_le (by omega)]
+  · congr 1; omega
+
+theorem historyBytes {s c xs} (r : Reachable c xs s) : Bytes c xs s := by
+  induction r with
+  | start h =>
+    simp [entry.stream.Stream.new, VecDequeTGlobal.new] at h
+    subst_vars
+    simp [Bytes]
+  | add _ h ih =>
+    unfold entry.stream.Stream.add_marker at h
+    repeat obtain ⟨_, _, h⟩ := success.mp h
+    split at h <;> simp [VecDeque.pop_front] at h <;> subst_vars <;> exact ih
+  | append _ h ih => exact appendBytes ih h
+
+theorem byteCursors {s c xs} (r : Reachable c xs s) :
+    s.retained_start = ok s.start ∧ s.start.val = xs.length - c.val ∧
+    s.offset = UScalar.tryMk .U64 xs.length := by
+  obtain ⟨_, st, ring⟩ := historyBytes r
+  refine ⟨rfl, st, ?_⟩
+  have size : UScalar.inBounds .Usize s.ring.items.length := by
+    rw [ring, List.length_drop]
+    have := c.hBounds
+    unfold UScalar.inBounds
+    omega
+  unfold entry.stream.Stream.offset VecDeque.len
+  rw [UScalar.tryMk, UScalar.tryMkOpt, dite_eq_left ((UScalar.check_bounds_eq_inBounds ..).mpr size)]
+  simp only [Result.ofOption, lift, bind_ok, checkedAdd, castVal, UScalar.ofNatCore_val_eq]
+  rw [st, ring, List.length_drop, Nat.add_sub_of_le (Nat.sub_le ..)]
+
+section Witnesses
+
+private theorem twoFits : 2 < 2 ^ System.Platform.numBits := by
+  rcases System.Platform.numBits_eq with h | h <;> rw [h] <;> decide
+
+private theorem zeroVal : (⟨BitVec.ofNat System.Platform.numBits 0⟩ : Std.Usize).val = 0 := by simp [UScalar.val]
+
+private theorem checkedSub {ty} (x y : UScalar ty) : x - y = UScalar.sub x y := rfl
+
+attribute [local simp] entry.stream.Stream.new VecDequeTGlobal.new entry.stream.Stream.add_marker
+  entry.stream.Stream.offset VecDeque.len VecDeque.push_back checkedAdd UScalar.tryMk UScalar.tryMkOpt
+  Result.ofOption lift twoFits
+
+attribute [local simp] entry.stream.Stream.append core.cmp.impls.OrdUsize.min checkedSub UScalar.sub
+  core.num.Usize.saturating_sub UScalar.saturating_sub VecDeque.drain
+  core.slice.index.SliceIndexRangeFromUsizeSlice.index
+  VecDeque.Insts.CoreIterTraitsCollectExtendSharedAT.extend evictExact surviving zeroVal
+
+theorem byteWitness :
+    (∃ s t, entry.stream.Stream.new (0#usize) (1#usize) = ok s ∧
+      s.append (Slice.from [65#u8] (by scalar_tac)) = ok t ∧ t.ring.items = [] ∧
+      t.retained_start = ok (1#u64) ∧ t.offset = ok (1#u64)) ∧
+    (∃ s t u v, entry.stream.Stream.new (1#usize) (1#usize) = ok s ∧
+      s.append (Slice.from [64#u8] (by scalar_tac)) = ok t ∧
+      t.append (Slice.from [65#u8, 66#u8] (by scalar_tac)) = ok u ∧
+      u.add_marker (.Resized (80#u16) (24#u16)) = ok v ∧
+      v.ring.items = [66#u8] ∧ v.retained_start = ok (2#u64) ∧ v.offset = ok (3#u64) ∧
+      v.markers.items.map (fun m => m.offset.val) = [3]) := by
+  have three : 3 < 2 ^ System.Platform.numBits := by
+    rcases System.Platform.numBits_eq with h | h <;> rw [h] <;> decide
+  have one : (⟨BitVec.ofNat System.Platform.numBits 1⟩ : Std.Usize).val = 1 := by simp [UScalar.val]
+  have two : (⟨BitVec.ofNat System.Platform.numBits 2⟩ : Std.Usize).val = 2 := by
+    simp [UScalar.val, Nat.mod_eq_of_lt twoFits]
+  simp [entry.stream.Stream.retained_start, NeZero.ne System.Platform.numBits,
+    three, one, two, UScalar.ofNatCore_bv]
+
 theorem resizeWitness :
     ∃ s t u, entry.stream.Stream.new (1#usize) (1#usize) = ok s ∧
       s.add_marker (.Resized (80#u16) (24#u16)) = ok t ∧
       t.append (Slice.from [65#u8] (by scalar_tac)) = ok u ∧
       u.markers.items.map (fun m => m.offset.val) = [u.start.val] ∧
       u.markers_retained_after (0#u64) = ok true := by
-  simp [entry.stream.Stream.new, VecDequeTGlobal.new, entry.stream.Stream.add_marker,
-    entry.stream.Stream.offset, VecDeque.len, VecDeque.push_back]
-  have zero : (⟨BitVec.ofNat System.Platform.numBits 0⟩ : Std.Usize).val = 0 := by simp [UScalar.val]
-  have minus {ty} (x y : UScalar ty) : x - y = UScalar.sub x y := rfl
-  simp [checkedAdd, UScalar.tryMk, UScalar.tryMkOpt, Result.ofOption, lift, NeZero.ne System.Platform.numBits,
-    entry.stream.Stream.append, VecDeque.len, core.cmp.impls.OrdUsize.min, minus, UScalar.sub, core.num.Usize.saturating_sub,
-    UScalar.saturating_sub, VecDeque.drain, core.slice.index.SliceIndexRangeFromUsizeSlice.index,
-    VecDeque.Insts.CoreIterTraitsCollectExtendSharedAT.extend, evictExact, surviving, zero,
+  simp [NeZero.ne System.Platform.numBits,
     List.dropWhile, entry.stream.Stream.markers_retained_after, VecDeque.front,
     core.option.Option.is_some_and,
     entry.stream.Stream.markers_retained_after.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MarkerBool.call_once]
@@ -182,8 +303,6 @@ theorem capacityWitness :
       t.add_marker (.Resized (90#u16) (24#u16)) = ok u ∧
       t.markers.items.map (fun m => m.offset.val) = [0] ∧
       u.markers.items.map (fun m => (m.seq.val, m.offset.val)) = [(2, 0)]) := by
-  have two : 2 < 2 ^ System.Platform.numBits := by
-    rcases System.Platform.numBits_eq with h | h <;> rw [h] <;> decide
-  simp [entry.stream.Stream.new, VecDequeTGlobal.new, entry.stream.Stream.add_marker,
-    entry.stream.Stream.offset, VecDeque.len, VecDeque.push_back, VecDeque.pop_front,
-    checkedAdd, UScalar.tryMk, UScalar.tryMkOpt, Result.ofOption, lift, NeZero.ne System.Platform.numBits, two]
+  simp [VecDeque.pop_front, NeZero.ne System.Platform.numBits]
+
+end Witnesses

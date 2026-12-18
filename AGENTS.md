@@ -15,7 +15,7 @@ Follow the [design principles](.agents/principles.md) and use the [project skill
 - Follow the [reviewer guide](.agents/reviewers.md) when reviewing and `review-findings` when acting on findings. Use `technical-writing` and `unslop` for prose.
 - Use `landing-a-change` to prepare a PR and the [handoff guide](.agents/handoff.md) to report the result. Run `just check` before every commit. Use `verify-clankermux` for live proof and `maintain-verification-skill` when its map needs updating.
 - Use [create-formal-verification-skill](.agents/skills/create-formal-verification-skill/SKILL.md) to plan or add Aeneas proofs for Rust guarantees and [maintain-formal-verification-skill](.agents/skills/maintain-formal-verification-skill/SKILL.md) to audit existing proofs and bounded checks after source changes.
-- Use [verify-stream-retention](.agents/skills/verify-stream-retention/SKILL.md) for changes to output retention, marker eviction or resume cursors. Run [verify-clankermux-rust](.agents/skills/verify-clankermux-rust/SKILL.md) for changes to marker numbering, eviction or the marker retention decision.
+- Use [verify-stream-retention](.agents/skills/verify-stream-retention/SKILL.md) for changes to output retention, marker eviction or resume cursors. Run [verify-clankermux-rust](.agents/skills/verify-clankermux-rust/SKILL.md) for changes to byte retention, offsets, marker numbering, eviction or the marker retention decision.
 
 ## When to benchmark
 
