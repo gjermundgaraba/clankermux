@@ -334,7 +334,7 @@ export function mountOn(
     caretColor: "transparent",
   });
   canvas.after(input);
-  function placeInput(isComposing: boolean): void {
+  function placeInput(): void {
     const cell = canvas.getBoundingClientRect();
     const parent = input.offsetParent;
     let left = cell.left + window.scrollX;
@@ -346,10 +346,12 @@ export function mountOn(
     }
     input.style.left = `${left + cursorAt.x * metrics.cellWidth}px`;
     input.style.top = `${top + cursorAt.y * metrics.cellHeight}px`;
-    if (!isComposing) {
-      Object.assign(input.style, hidden);
-      return;
-    }
+  }
+  function hideComposition(): void {
+    Object.assign(input.style, hidden);
+  }
+  function showComposition(): void {
+    placeInput();
     const { fg, bg } = colors();
     Object.assign(input.style, {
       opacity: "1",
@@ -401,7 +403,7 @@ export function mountOn(
         send({ type: "key", input: key });
         e.preventDefault();
       } else if (composing(e)) {
-        placeInput(false);
+        placeInput();
       }
     },
     { signal }
@@ -430,20 +432,8 @@ export function mountOn(
     },
     { signal }
   );
-  input.addEventListener(
-    "compositionstart",
-    () => {
-      placeInput(true);
-    },
-    { signal }
-  );
-  input.addEventListener(
-    "blur",
-    () => {
-      placeInput(false);
-    },
-    { signal }
-  );
+  input.addEventListener("compositionstart", showComposition, { signal });
+  input.addEventListener("blur", hideComposition, { signal });
   input.addEventListener(
     "compositionend",
     (e) => {
@@ -451,7 +441,7 @@ export function mountOn(
       if (what) {
         typed(what);
       }
-      placeInput(false);
+      hideComposition();
       setTimeout(() => {
         input.value = "";
       }, 0);
