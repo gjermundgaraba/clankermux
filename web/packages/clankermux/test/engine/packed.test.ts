@@ -80,12 +80,11 @@ describe.each([
         expect(
           first.lines.every((row) => row.cells.graphemes.length === 0)
         ).toBe(true);
-        write(
-          `\x1B[H\x1B[1;2;3;4;5;7;8;9;53m漢e${"\u0301".repeat(40)}👩‍💻\x1B[0m`
+        const cluster = `e${"\u0301".repeat(40)}`;
+        write(`\x1B[H\x1B[1;2;3;4;5;7;8;9;53m漢${cluster}👩‍💻\x1B[0m`);
+        expect(compare().lines.flatMap((row) => row.cells.graphemes)).toContain(
+          cluster
         );
-        expect(
-          compare().lines.some((row) => row.cells.graphemes.length > 0)
-        ).toBe(true);
         for (const term of terms) {
           const gesture = new SelectionGesture(engine);
           gesture.press(term, { x: 0.2, y: 0.5 }, 1000);

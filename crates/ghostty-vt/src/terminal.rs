@@ -147,7 +147,6 @@ impl Handler for () {}
 pub fn color_scheme_report(scheme: ColorScheme) -> Vec<u8> {
     let mut buf = [0u8; 32];
     let mut written = 0;
-    // SAFETY: buf holds buf.len() writable bytes; the report is short.
     let result = unsafe {
         sys::ghostty_color_scheme_report_encode(
             scheme.raw(),
@@ -355,7 +354,6 @@ impl<H: Handler> Terminal<H> {
         let mut raw = ptr::null_mut();
         // SAFETY: a null allocator selects the default allocator.
         check(unsafe { sys::ghostty_terminal_new(ptr::null(), &raw mut raw, cols, rows) })?;
-        // SAFETY: raw is a fresh caller-owned terminal.
         Ok(unsafe { Terminal::install(raw, handler) })
     }
 
@@ -463,7 +461,6 @@ impl<H: Handler> Terminal<H> {
     }
 
     pub fn vt_write(&mut self, data: &[u8]) {
-        // SAFETY: data is a valid slice for the duration of the call.
         unsafe { sys::ghostty_terminal_vt_write(self.term.0, data.as_ptr(), data.len()) }
     }
 
@@ -474,7 +471,6 @@ impl<H: Handler> Terminal<H> {
         cell_width: u32,
         cell_height: u32,
     ) -> Result<()> {
-        // SAFETY: raw is a live terminal.
         check(unsafe {
             sys::ghostty_terminal_resize(self.term.0, cols, rows, cell_width, cell_height)
         })

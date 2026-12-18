@@ -43,7 +43,9 @@ client.onLink(async (link) => {
 });
 ```
 
-A page holds one client: one worker, one WebSocket, the session list and the event stream. Every terminal it mounts is one attachment on that connection, so a page with many panes holds one connection, and the client's methods serve them all.
+One client shares a worker and WebSocket across all terminals on the page. Each mounted terminal uses one attachment.
+
+On a session-scoped connection (`watch:<id>` or `interact:<id>`), mount the UUID supplied by the host and follow the terminal's `onLink`. The client skips discovery: there is no session list or event subscription. After the terminal sees the exit, it keeps the final screen read-only when the server removes the session.
 
 ## `connect`
 
@@ -63,15 +65,15 @@ Each method is the protocol method of the same name (PROTOCOL.md has their param
 | `end(id)`, `signal(id, name)`, `remove(id)` | `end` (SIGHUP), `signal`, `remove`; resolve with nothing |
 | `label(id, text)` | `label`; resolves with the session |
 | `resize(id, {cols?, rows?, policy?})` | `resize` |
-| `send(id, {text \| keys \| data, paste?, wait?}, {signal?})` | `send`; resolves with `{at, wait?}`. Aborting `signal` cancels its `wait` |
+| `send(id, {text \| keys \| data, paste?, wait?}, {signal?})` | `send`; resolves with `{at, wait?}`. Aborting `signal` requests cancellation of its wait (control access only) |
 | `wait(id, until, {after?, timeout_ms?, signal?})` | `wait`; resolves with `{reason, at, exit?, match?, record?}`, a timeout being a result. Aborting `signal` sends `cancel`, and the wait rejects with `cancelled` |
 | `read(id, {scrollback?, format?, scope?})` | `read` |
 | `tail(id, after, {max_bytes?})` | `tail` |
 | `ack(id, recordIds?)` | `ack` |
 | `detach(id, channel, reason?)` | `detach`: another attachment, by its `channel` in `attachments` |
 | `onLink(listener)` | the connection's link: `connecting {attempt}`, `connected` (with no session) or `ended`, the connection-level rows of the tables below; the latest at once to a listener added later |
-| `onSessions(listener)` | every session at each change (below) |
-| `onEvent(listener)` | each event, without loss across reconnects (below) |
+| `onSessions(listener)` | session list changes on unscoped connections |
+| `onEvent(listener)` | events and replay gaps on unscoped connections |
 | `mount(options)` | a `Terminal` on this connection |
 | `reconnect()` | starts a fresh connection attempt immediately (resolving `url` again if it is a function), closing any open or pending connection and resetting backoff |
 | `close()` | disposes the terminals and terminates the worker, which ends the connection |
@@ -84,7 +86,7 @@ A method rejects with a `ClientError`:
 
 A request is not retried across a reconnect. `end` rejects with `not_running` when the session is not running (`exited`, `restored`): there is nothing to end. Closing a pane for good is `end` for a running session, then `remove` once it has exited (`wait(id, {exited: true})` says when), and `remove` alone for one that has exited, or that a previous server left `restored`. With `on_exit: "remove"` an ended session removes itself.
 
-While connected, a cancelled wait is cancelled by the server, so it rejects with the server's `cancelled` also when its signal was aborted before the request was sent; without a connection it rejects with `closed`, as any request does.
+With control access, aborting a pending wait sends `cancel`. A cancelled wait rejects with `cancelled`. The server does not undo input. With `interact` or `interact:<id>`, `send` requires an open, writable attachment to that session on the same connection. Neither permission allows `cancel`. Set `wait.timeout_ms` to bound the wait; aborting alone may leave it pending.
 
 ## `Terminal`
 
@@ -129,13 +131,13 @@ No test covers input methods; they are untested with a real input method, in Saf
 
 ## `onSessions`
 
-`client.onSessions(listener)` reports every session on the server at each change: a session created, exited or removed, and a `session_changed`, which the server sends when a session's label, size, size policy, attachments, title, working directory or attention changes. A listener added once the list is known gets it at once. `attachments` is the list of open attachments in the order they opened, each `{channel, client: {name, version}, read_only, viewport?: {cols, rows}, since, last_input?}`: `channel` is unique on the server, `client` the connecting page or program's own name, `viewport` its latest size report, `last_input` when it last typed (input alone sends no `session_changed`). `size` is `{policy, owner?}`, `owner` being the channel whose report sets the size under `latest`. The title is the program's (OSC 0 or 2), the working directory the one it reports (OSC 7, as a path), each empty until set, and both cleared by a full reset. A status line takes them from the session its terminal shows; the `session` of a `connected` link is the one `ATTACHED` described, and does not follow these changes.
+On unscoped connections, `client.onSessions(listener)` reports every session on the server at each change: a session created, exited or removed, and a `session_changed`, which the server sends when a session's label, size, size policy, attachments, title, working directory or attention changes. A listener added once the list is known gets it at once. `attachments` is the list of open attachments in the order they opened, each `{channel, client: {name, version}, read_only, viewport?: {cols, rows}, since, last_input?}`: `channel` is unique on the server, `client` the connecting page or program's own name, `viewport` its latest size report, `last_input` when it last typed (input alone sends no `session_changed`). `size` is `{policy, owner?}`, `owner` being the channel whose report sets the size under `latest`. The title is the program's (OSC 0 or 2), the working directory the one it reports (OSC 7, as a path), each empty until set, and both cleared by a full reset. A status line takes them from the session its terminal shows; the `session` of a `connected` link is the one `ATTACHED` described, and does not follow these changes.
 
 A session's `attention`, when present, is the program status record that most wants the user (`{state, kind?, app?, msg?, record}`: `blocked`, then an unseen `error`, then an unseen `done`, then `working`), so a badge needs no request per session; a `session_changed` follows each change of it.
 
 ## `onEvent`
 
-`client.onEvent(listener)` reports [server events](https://github.com/gjermundgaraba/clankermux/blob/main/PROTOCOL.md#events) across all sessions in `seq` order. After a reconnect, the client subscribes from the last event it received (`subscribe {after, incarnation}`). The server replays missed events before sending later ones.
+On unscoped connections, `client.onEvent(listener)` reports [server events](https://github.com/gjermundgaraba/clankermux/blob/main/PROTOCOL.md#events) across all sessions in `seq` order. After a reconnect, the client subscribes from the last event it received (`subscribe {after, incarnation}`). The server replays missed events before sending later ones.
 
 If the server restarted or no longer retains the missed events, the client refreshes the session list. Once `onSessions` has the current list, the event listener receives `{event: "gap", incarnation}`. A connection loss during the initial list or a refresh restarts the list on reconnect and preserves the event cursor.
 
@@ -168,7 +170,7 @@ type LinkEnd =
 type SocketClose = { code: number; reason: string };
 ```
 
-`retry` means the worker reconnects or attaches again by itself, so a `connecting` or `connected` follows. Otherwise nothing follows until the page calls `client.reconnect()` or `terminal.attach()`. The connection is the client's, so a connection-level change (the first table) reaches every terminal. After a connection-level end (`retry: false`) there is no connection: the client's methods reject with `closed`, and `client.reconnect()`, a terminal's `attach`, or a terminal mounted then connects again (`connecting` from attempt 1). An engine that failed to load rejects `connect`.
+`retry` means the worker reconnects or attaches again by itself, so a `connecting` or `connected` follows. Otherwise nothing follows until the page calls `client.reconnect()` or `terminal.attach()`. The connection is the client's, so a connection-level change (the first table) reaches every terminal except a scoped terminal showing its final screen. After a connection-level end (`retry: false`) there is no connection: the client's methods reject with `closed`, and `client.reconnect()`, a terminal's `attach`, or a terminal mounted then connects again (`connecting` from attempt 1). An engine that failed to load rejects `connect`.
 
 | When | Link |
 | --- | --- |
@@ -192,7 +194,7 @@ Once connected:
 | A session's screen is shown: a snapshot's first screen, a resume, again after a gap, a re-attach or a reconnect | `connected` with the session as `ATTACHED` described it; `status` tells `running`, `restored` or `exited`. A reconnect to the same server resumes from the terminal's place in the stream (`onStatus` says `resumed`); one to a restarted server shows the session `restored` |
 | A snapshot shows a session that has exited already | `connected`, then at once `ended exited` with its `exit`, `retry: false` (a resume onto such a session gets its `EXITED`, the next row, instead) |
 | The session's program exits (`EXITED`) | `ended exited` with `exit`, `retry: false` |
-| `CLOSED removed` | `ended removed`, `retry: false`; the worker forgets the session |
+| `CLOSED removed` | A scoped terminal that saw the exit keeps its screen and `ended exited` link. Otherwise `ended removed`, `retry: false`; the worker forgets the session |
 | `CLOSED stopping` | `ended stopping`, `retry: true`; the connection's close follows, and the reconnect attaches the session again (as `restored`) |
 | `CLOSED detached` (another client's `detach`) | `ended detached`, `retry: false`, `message` the reason it gave, if any; the worker forgets the session, so a reconnect does not take it back |
 | `OPEN` refused, or the attachment ended, with `no_such_session` or `engine_mismatch` | `ended` with that reason and code, `retry: false` |
@@ -251,7 +253,7 @@ type CopySource = "release" | "keys" | "browser" | "program";
 ```
 
 - `source`: `release`, the selection copied as the button came up; `keys`, Ctrl+Shift+C; `browser`, the browser's own copy (Cmd+C, the Copy menu); `program`, the program's OSC 52 write.
-- `chars` is the text's length in characters (code points). The text itself is in the clipboard, and `selection()` has it.
+- `chars` is the text's length in characters (code points). A program copy does not change `selection()`.
 - `ok: true` once the browser's write resolved (for `browser`, once the `copy` event's data was set).
 - `refused`: the browser rejected the write, `message` its error (`NotAllowedError: …`): a permission denied, a document without the focus, an Electron shell that does not allow it. `timeout`: the copy did not finish within two seconds (the worker's text or the write); without the worker's text it has no `chars`. `unavailable`: the page has no `navigator.clipboard` (it is not a secure context).
 - A release that selected nothing (a click) is no copy and tells nothing; nor does a release whose copy a newer one replaced before its text arrived. Each copy is told once.
@@ -288,17 +290,29 @@ To pin it, set `color-scheme` on the canvas (or an ancestor) in CSS, or pass `sc
 
 `@gjermundgaraba/clankermux/control` exports a control-only client that wraps `Connection` without a `Worker`, DOM, or WASM, sending `HELLO` without `engine`.
 
+For a server started with `clankermux --socket /path/to/sock serve --log-dir /private/logs`, pass the same socket path to the control client. Use `call` for typed protocol requests, including `run`, `follow` and `stop`.
+
 ```ts
 import { connectSocket } from "@gjermundgaraba/clankermux/control";
 
-const client = await connectSocket("/run/user/1000/clankermux.sock");
-client.onEvent((event) => console.log(event));
-await client.subscribe();
-const session = await client.create({ argv: ["/bin/sh"], on_exit: "keep" });
-await client.send(session.id, { text: "echo hello\n" });
-client.close();
+const client = await connectSocket("/path/to/sock");
+try {
+  const { session } = await client.call("run", {
+    argv: ["/bin/echo", "hello"],
+  });
+  const result = await client.call("follow", {
+    session,
+    after: 0,
+    timeout_ms: 1000,
+  });
+  console.log(result);
+} finally {
+  client.close();
+}
 ```
+
+`data` is base64. If there is no `exit`, follow again with `after: result.next_offset`. Cancelling a follow does not stop the command.
 
 - `connectControl(transport, options?)` connects over any `Transport` (Node, Deno, Bun, workers, tests) and resolves with a `ControlClient`.
 - `UnixSocketTransport` frames a `ByteSocket` (such as Node's `net.Socket`) with the wire header; `connectSocket(path, options?)` connects to a Unix socket path and completes `HELLO`/`WELCOME`.
-- `ControlClient` exposes the same typed control methods as `Client` (`describe`, `create`, `sessions`, `list`, `inspect`, `end`, `signal`, `remove`, `label`, `resize`, `send`, `wait`, `read`, `tail`, `ack`, `detach`, plus `subscribe` and `call`), `onEvent`, `onEnd`, `welcome`, and `close`. Aborting `signal` on `wait`, `send`, or `call` sends `cancel` for the pending request.
+- `ControlClient` exposes the same typed control methods as `Client` (`describe`, `create`, `sessions`, `list`, `inspect`, `end`, `signal`, `remove`, `label`, `resize`, `send`, `wait`, `read`, `tail`, `ack`, `detach`, plus `subscribe` and `call`), `onEvent`, `onEnd`, `welcome`, and `close`. Aborting `signal` requests cancellation. The server can cancel `wait`, the wait in `send`, and `follow` with control access.

@@ -156,7 +156,6 @@ fn point(term: &Term, tag: sys::GhosttyPointTag, x: u16, y: u32) -> Result<sys::
         },
     };
     let mut out = sys::GhosttyGridRef::default();
-    // SAFETY: term is live and out is a GhosttyGridRef.
     check(unsafe { sys::ghostty_terminal_grid_ref(term.raw(), point, &raw mut out) })?;
     Ok(out)
 }

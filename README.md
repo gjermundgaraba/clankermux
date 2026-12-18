@@ -10,6 +10,7 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | Rust | `rust-toolchain.toml`, which rustup installs on first use |
 | libclang | 18 or newer for the C23 headers in the bindings check |
 | pnpm | `packageManager` in `web/package.json`, Node from `.node-version` |
+| jq | only for `just pin` |
 | Python | 3.9 or later for the benchmark report tests and PTY workloads |
 | Playwright Chromium | run `just browsers` for the browser tests and smoke check |
 
@@ -26,7 +27,7 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | `just dev-serve` | release server: state and socket in `target/dev/`, `wss://127.0.0.1:7438/` with a self-signed certificate, origins `http://app.clankerspace-dev.localhost:10094` and `http://127.0.0.1:8787` |
 | `cd web/apps/client && pnpm build && pnpm serve` | demo page on `http://127.0.0.1:8787/?ws=wss://127.0.0.1:7438/`; after `just check`, which installs `web/` and builds the wasm |
 | `target/release/clankermux --socket target/dev/sock create` | a session on the dev server |
-| `node web/apps/client/scripts/headless.mjs <page url> <socket> <session id> <screenshot.png>` | Playwright opens the demo page on the given session in headless Chromium, types an ASCII `echo` command, checks the echoed input and output with `read` over the Unix socket, and saves a screenshot. This smoke check does not cover modifiers or keyboard layouts. |
+| `node web/apps/client/scripts/headless.ts <page url> <socket> <session id> <screenshot.png>` | Playwright opens the demo page on the given session in headless Chromium, types an ASCII `echo` command, checks the echoed input and output with `read` over the Unix socket, and saves a screenshot. This smoke check does not cover modifiers or keyboard layouts. |
 
 `just dev-serve` makes its self-signed certificate once, in `target/dev/`, because a loopback `--ws` without certificate files asks Tailscale for one. The demo page's server (`pnpm serve`) listens on loopback unless `--host` names another address. Without `?ws=`, the page connects to port 7438 on its own host, which works only when the page is served on the node's tailnet name (`--host <node>.<tailnet>.ts.net`, the name on the server's certificate), not on loopback; the server must then list the page's origin (`--origin http://<host>:<port>`).
 
@@ -83,7 +84,9 @@ Use the returned session ID for `follow` or `stop`. Add `"interactive":true` to 
 
 ## Completed output
 
-With `serve --log-dir DIR`, a control client can recover a command after session removal. Use `clankermux api call record '{"session":"<uuid>","after":0,"max_bytes":36864}'` to read the exit status and the last 36 KiB of PTY output as filtered text. The server publishes `<id>.exit` only after flushing the log and checks its final byte count before returning the record. Earlier exit files lack that count and remain available on disk only.
+For a command started with `run`, keep using `follow` after removal or restart. It returns raw bytes as base64 and can report a known exit even if the log is incomplete.
+
+For filtered text from a complete log, use `clankermux api call record '{"session":"<uuid>","after":0,"max_bytes":36864}'` to read the exit status and text from the last 36 KiB of output. The server publishes `<id>.exit` only after flushing the log and checks its final byte count before returning the record. Earlier exit files lack that count and remain available on disk only.
 
 ## Parks
 
@@ -91,7 +94,7 @@ With `serve --log-dir DIR`, a control client can recover a command after session
 
 ## Release
 
-Bump `version` in `crates/clankermux/Cargo.toml` and/or `web/packages/clankermux/package.json`, commit, tag `v<version>` and push the tag. `release.yml` attaches `clankermux-<version>-{x86_64,aarch64}-unknown-linux-gnu` (linked against glibc 2.17 via zig) and `clankermux-<version>-aarch64-apple-darwin` to the tag's GitHub release, named after the tag. `npm.yml` publishes `@gjermundgaraba/clankermux` through npm trusted publishing if npm doesn't have its version yet. A new package's first version is published by hand (`pnpm publish` in its directory); then `npm trust github <package> --repo <owner>/<repo> --file npm.yml` lets `npm.yml` publish the later ones.
+Bump `version` in `crates/clankermux/Cargo.toml` for the CLI and `web/packages/clankermux/package.json` for the web package. After a CLI bump, run `cargo check -p clankermux` and include the updated `Cargo.lock` in the commit. Tag `v<version>` and push the tag. `release.yml` attaches `clankermux-<version>-{x86_64,aarch64}-unknown-linux-gnu` (linked against glibc 2.17 via zig) and `clankermux-<version>-aarch64-apple-darwin` to the tag's GitHub release, named after the tag. `npm.yml` publishes `@gjermundgaraba/clankermux` through npm trusted publishing if npm doesn't have its version yet. A new package's first version is published by hand (`pnpm publish` in its directory); then `npm trust github <package> --repo <owner>/<repo> --file npm.yml` lets `npm.yml` publish the later ones.
 
 ### Versions
 

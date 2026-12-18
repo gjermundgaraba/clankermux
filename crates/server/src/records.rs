@@ -375,8 +375,8 @@ mod tests {
         put(ProgramStatusState::Working, "w");
         put(ProgramStatusState::Done, "d1");
         put(ProgramStatusState::Done, "d2");
-        put(ProgramStatusState::Error, "x/child");
         put(ProgramStatusState::Error, "x");
+        put(ProgramStatusState::Error, "x/child");
         let attention = |r: &Records| r.attention().map(|a| (a.state, a.record));
         assert_eq!(
             attention(&r),

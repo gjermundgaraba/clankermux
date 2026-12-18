@@ -86,7 +86,8 @@ async fn an_unknown_field_in_hello_closes_the_connection() {
 
 #[tokio::test]
 async fn an_unknown_field_in_a_request_is_invalid() {
-    let server = start(fast_limits());
+    let logs = tempfile::tempdir().unwrap();
+    let server = Server::start_with_log(fast_limits(), Some(logs.path().to_owned()));
     let mut c = client(&server).await;
     let s = c.create(json!({"argv": ["/bin/cat"]})).await;
     let id = s.id.as_str();
@@ -104,6 +105,9 @@ async fn an_unknown_field_in_a_request_is_invalid() {
     );
 
     let requests = [
+        ("run", json!({"argv": ["/bin/cat"]})),
+        ("follow", json!({"session": id, "after": 0})),
+        ("stop", json!({"session": id})),
         ("create", json!({"argv": ["/bin/cat"]})),
         ("list", json!({})),
         ("subscribe", json!({})),
@@ -121,6 +125,13 @@ async fn an_unknown_field_in_a_request_is_invalid() {
             json!({"session": id, "channel": 1, "reason": "x"}),
         ),
         ("read", json!({"session": id})),
+        ("tail", json!({"session": id, "after": 0})),
+        ("record", json!({"session": id, "after": 0})),
+        (
+            "wait",
+            json!({"session": id, "until": {"exited": true}, "timeout_ms": 0}),
+        ),
+        ("cancel", json!({"id": 1})),
         ("send", json!({"session": id, "data": ""})),
         ("ack", json!({"session": id})),
         ("subscribe", json!({"after": 0, "incarnation": "x"})),
@@ -135,9 +146,10 @@ async fn an_unknown_field_in_a_request_is_invalid() {
         );
     }
     assert_eq!(
-        c.err("subscribe", json!({"after": id})).await,
+        c.err("subscribe", json!({"after": id, "incarnation": "x"}))
+            .await,
         ErrorCode::InvalidRequest,
-        "subscribe takes no after"
+        "the subscription cursor must be numeric"
     );
     assert_untouched(&mut c, id).await;
 }
@@ -150,7 +162,6 @@ async fn an_unknown_field_inside_params_is_invalid() {
     let id = s.id.as_str();
     let until = json!({"output": {"text": "x"}, "status": {"states": ["done"]}});
     let nested = [
-        ("wait", json!({"session": id, "until": until}), &[][..]),
         (
             "wait",
             json!({"session": id, "until": until}),
@@ -181,7 +192,6 @@ async fn an_unknown_field_inside_params_is_invalid() {
             json!({"session": id, "text": "x", "wait": {"until": until}}),
             &["wait", "until"][..],
         ),
-        ("cancel", json!({"id": 99}), &[][..]),
     ];
     for (method, params, path) in nested {
         assert_eq!(
@@ -237,19 +247,9 @@ async fn until(c: &mut Client, channel: u32, frame_type: FrameType) -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn the_payloads_of_the_0_2_0_web_package_are_accepted() {
+async fn browser_payloads_attach_resize_and_resume() {
     let server = start(fast_limits());
-    let mut c = Client::connect(&server).await;
-    c.send_json(
-        FrameType::Hello,
-        0,
-        &json!({"version": VERSION, "client": {"name": "clankermux-web", "version": "0.2.0"},
-                "capabilities": [], "engine": ghostty_vt::ENGINE}),
-    )
-    .await;
-    let (header, _) = c.recv_json().await;
-    assert_eq!(header.frame_type, FrameType::Welcome);
-
+    let mut c = client(&server).await;
     let mut events = client(&server).await;
     events.ok("subscribe", json!({})).await;
     let kept: Session = serde_json::from_value(

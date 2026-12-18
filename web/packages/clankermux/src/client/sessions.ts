@@ -102,7 +102,8 @@ export abstract class SessionClient extends CatalogClient {
 
   /** Text, keys or bytes to the session's program, with a wait armed
    * before they are written when `input.wait` is given; aborting
-   * `options.signal` cancels that wait. */
+   * `options.signal` requests cancellation (control only). With interact
+   * access, set `input.wait.timeout_ms` to bound the wait. */
   send(
     session: string,
     input: SendInput,

@@ -73,8 +73,6 @@ fn zig_target(rust_target: &str) -> String {
     }
 }
 
-/// `<target dir>/zig-cache`, found from `OUT_DIR`
-/// (`<target dir>/<profile>/build/<crate>-<hash>/out`).
 fn zig_cache(out: &Path) -> PathBuf {
     out.ancestors()
         .find(|p| p.file_name().is_some_and(|n| n == "build"))

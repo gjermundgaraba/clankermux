@@ -288,7 +288,6 @@ mod holders {
                 };
                 capacity / size_of::<libc::proc_fdinfo>()
             ];
-            // SAFETY: the buffer holds `size` bytes of proc_fdinfo.
             let size = unsafe {
                 libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), size)
             };
@@ -297,11 +296,9 @@ mod holders {
                 .iter()
                 .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_VNODE as u32)
             {
-                // SAFETY: the struct is plain data.
                 let mut info: VnodeFdInfoWithPath = unsafe { std::mem::zeroed() };
                 let len = i32::try_from(size_of::<VnodeFdInfoWithPath>())
                     .expect("vnode_fdinfowithpath fits an int");
-                // SAFETY: the out pointer is a VnodeFdInfoWithPath of `len` bytes.
                 let got = unsafe {
                     libc::proc_pidfdinfo(
                         pid,
