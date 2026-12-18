@@ -404,12 +404,25 @@ mod tests {
         ] {
             let facts = Facts::new(serde_json::from_value(until).unwrap()).unwrap();
             let mut waiter = Waiter::for_send(facts, &session.lock().unwrap());
-            let before = waiter.after;
+            session.lock().unwrap().output(b"prefix");
+            let before = session.lock().unwrap().cursor();
             let pass = waiter.observe(&session.lock().unwrap(), poll.then_some(waiter.started));
             session
                 .lock()
                 .unwrap()
                 .output(b"ready\x1b]133;A\x07\x1b]7501;state=done:id=t\x1b\\");
+            if poll {
+                let mut s = session.lock().unwrap();
+                let mut size = s.size();
+                size.cols += 1;
+                assert!(s.apply_report(
+                    proto::Viewport {
+                        size,
+                        profile: None
+                    },
+                    crate::session::Source::Resize,
+                ));
+            }
             match waiter.resolve(&session, pass).unwrap() {
                 Check::Fired(result) => {
                     assert!(poll);
