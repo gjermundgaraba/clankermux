@@ -352,7 +352,7 @@ In a disposable checkout change one thing at a time in stream.rs, limits.rs or a
 - Make three separate copies panic on valid calls: create with limits (0,7), append four bytes at byte capacity three, or add a first resize with limits (3,0). Check `constructSuccess`, `appendSuccess` and `markerSuccess` respectively. A proof about the state after a successful call alone would not rule out that panic.
 - Start latest_seq at 1: even the empty history has the wrong count. Advance by 2 instead of 1: two resizes with space for both leave 2 and 4, not consecutive numbers.
 - Pop twice on marker overflow. With both limits one, two resizes at offset zero must leave the second marker and accept cursor 1. An empty queue would still be consecutive. Also try skipping eviction at limit zero and evicting when the count equals the limit. One resize exposes either error.
-- Replace the supplied marker kind with a fixed 80×24 resize. Check a 90×24 resize directly in Rust: the history oracle checks sequence numbers and offsets, not payloads.
+- Replace the supplied marker kind with a fixed 80×24 resize. The Rust history oracle must reject the first retained 80×24 resize when it expects 81×24.
 - Change the append eviction comparison to `<=`. With both limits one, resize then append one byte. The resize at offset zero disappears. The suffix alone can still be valid.
 - Change the front marker test to `< after + 1`. One retained resize should satisfy cursor zero, but the predicate rejects it.
 
