@@ -282,7 +282,7 @@ impl Shell {
                 }
             }
             Action::Output(bytes) => {
-                if term.is_some_and(|t| self.update_passthrough(t)) {
+                if term.is_some_and(|t| t.handler().passthrough && self.update_passthrough(t)) {
                     write_out(&bytes);
                 } else if self.repaint_at.is_none() {
                     self.repaint_at = Some(Instant::now() + REPAINT);
