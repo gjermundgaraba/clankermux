@@ -31,6 +31,13 @@ the audited theorem and its assumptions. Identify missing steps between
 them. Review changes to the prose and any removals against the previous
 contract: a renderer can check region names, not the meaning of a paragraph.
 
+## Binary frames
+
+[Wire.lean](V2/Wire.lean) defines the tags, frame classes, header and
+complete-message parser. Changing a tag changes both the lookup rule and
+the [frame export](V2/frames.json). The [Rust proof](coverage/wire.md)
+checks the implementation against the Lean rules, not the export.
+
 ## Stream finality
 
 [Finality.lean](V2/Finality.lean) defines [stream finality](../PROTOCOL.md#stream-finality).
@@ -53,10 +60,13 @@ just check
 Before merging changes to the model, exporter, pin or export, run
 `spec/check.sh` and review the diff. It checks the proofs, evaluates the
 examples against independent expectations and compares a fresh export
-byte for byte. Normal builds and CI use the [committed JSON](V2/finality.json).
+byte for byte. Normal builds and CI use committed JSON, not Lean.
 `cargo xtask protocol --check` requires every [declared region](../xtask/src/main.rs)
-exactly once and checks each rule against that file, not against Lean.
-Editing the JSON and the reference together can pass that check.
+exactly once and checks each rule against its [export](V2/finality.json).
+It also compares all 19 [frame rows](V2/frames.json) with the Rust catalog
+by name, byte, sender, channel and payload class, in order. Editing both
+sides together can pass that check. Only `spec/check.sh` checks the exports
+against Lean.
 
 ## What the checks cover
 

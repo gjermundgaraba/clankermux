@@ -4,33 +4,38 @@ open Aeneas Aeneas.Std Result proto.frame
 theorem listedTags (t : FrameType) : t ∈ FrameType.ALL.val ∧ FrameType.ALL.val.length = 19 := by
   cases t <;> simp [FrameType.ALL]
 
-def sentByServer : FrameType → Bool
-  | .Hello | .Request | .Open | .Input | .Viewport | .Close => false
-  | _ => true
+theorem listedKinds : FrameType.ALL.val.map kind = V2.FrameKind.all := by
+  simp [FrameType.ALL, kind, V2.FrameKind.all]
 
-def permitsChannel (t : FrameType) (c : Std.U32) : Bool :=
-  match t with
-  | .Hello | .Request | .Welcome | .Reply | .Event => c = 0#u32
-  | .Error => true
-  | _ => c != 0#u32
+theorem frameDirection (t : FrameType) : t.is_server = ok ((kind t).direction == .server) := by
+  cases t <;> simp [FrameType.is_server, kind, V2.FrameKind.direction, lift, UScalar.cast] <;>
+    decide +kernel
 
-def payloadFormat : FrameType → Payload
-  | .Input | .Snapshot | .Output => .Raw
-  | .Close | .SnapshotReady | .SnapshotEnd => .Empty
-  | _ => .Json
-
-theorem frameDirection (t : FrameType) : t.is_server = ok (sentByServer t) := by
-  cases t <;> simp [FrameType.is_server, sentByServer, lift, UScalar.cast] <;> decide +kernel
+def channelKind : V2.ChannelKind → ChannelKind
+  | .control => .Control
+  | .attachment => .Attachment
+  | .either => .Either
 
 theorem frameChannel (t : FrameType) (c : Std.U32) :
-    t.allowed_on c = ok (permitsChannel t c) := by
-  cases t <;> simp [FrameType.allowed_on, FrameType.channel_kind, permitsChannel]
+    t.channel_kind = ok (channelKind (kind t).channelKind) ∧
+    t.allowed_on c = ok ((kind t).allowedOn c.bv) := by
+  cases t <;> simp [FrameType.allowed_on, FrameType.channel_kind, kind, channelKind,
+    V2.FrameKind.allowedOn, V2.FrameKind.channelKind] <;> try rfl
+  all_goals
+    apply Bool.eq_iff_iff.mpr
+    simp
+    exact ⟨congrArg U32.bv, congrArg (@UScalar.mk UScalarTy.U32)⟩
+
+def payloadFormat : V2.PayloadKind → Payload
+  | .json => .Json
+  | .raw => .Raw
+  | .empty => .Empty
 
 theorem frameEncoding (t : FrameType) :
-    t.payload = ok (payloadFormat t) ∧
-    t.is_json = ok (match payloadFormat t with | .Json => true | _ => false) := by
-  cases t <;> simp [FrameType.payload, payloadFormat, FrameType.is_json,
-    Payload.Insts.CoreCmpPartialEqPayload.eq, Payload.read_discriminant]
+    t.payload = ok (payloadFormat (kind t).payloadKind) ∧
+    t.is_json = ok ((kind t).payloadKind == .json) := by
+  cases t <;> simp [FrameType.payload, payloadFormat, FrameType.is_json, kind,
+    V2.FrameKind.payloadKind, Payload.Insts.CoreCmpPartialEqPayload.eq, Payload.read_discriminant]
 
 theorem encodeHeader (t : FrameType) (channel length : Std.U32) :
     encode_header t channel length = ok (.from
@@ -64,10 +69,57 @@ theorem parseHeader (bytes : Std.Array Std.U8 (10#usize)) (maxFrame : Std.U64) :
   casesm* Data.ListN.ListN _ _
   simp only [parse_header, Std.Array.index_usize, Std.Array.getElem?_Usize_eq]
   cases ht : tagType tag <;>
-    simp [expectedHeader, Std.Array.val, Data.ListN.ListN.toList, frame.FrameType.from_u8, ht,
+    simp [expectedHeader, Std.Array.val, Data.ListN.ListN.toList, joinedLookup, ht,
       core.option.Option.ok_or, core.result.Result.Insts.CoreOpsTry.branch, lift,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, apply_ite ok]
   rfl
+
+def headerView (h : Header) : V2.Header := ⟨kind h.frame_type, h.channel.bv, h.length.bv⟩
+
+def errorView : FrameError → V2.FrameError
+  | .Short => .short
+  | .UnknownType b => .unknownType b.bv
+  | .TooLong length limit => .tooLong length.bv limit.val
+  | .LengthMismatch length actual => .lengthMismatch length.bv actual.val
+
+def view {α β : Type} (f : α → β) : core.result.Result α FrameError → Except V2.FrameError β
+  | .Err e => .error (errorView e)
+  | .Ok x => .ok (f x)
+
+theorem writeWord (x : BitVec 32) : x.toLEBytes = V2.wordBytes x := by
+  simp [BitVec.toLEBytes, V2.wordBytes]
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> ext i hi <;>
+    simp [BitVec.getElem_extractLsb', BitVec.getLsbD_ushiftRight, ← Nat.add_assoc,
+      show 8 + i < 16 by omega, show 8 + i < 24 by omega, show 16 + i < 24 by omega]
+
+theorem encodeHeaderV2 (t : FrameType) (channel length : Std.U32) :
+    ∃ bytes, encode_header t channel length = ok bytes ∧
+      bytes.val.map U8.bv = V2.encodeHeader (headerView ⟨t, channel, length⟩) := by
+  refine ⟨_, encodeHeader t channel length, ?_⟩
+  have e : (U8.bv ∘ @UScalar.mk UScalarTy.U8) = id := rfl
+  simp [List.map_map, e, V2.encodeHeader, headerView, discriminant, writeWord]
+
+theorem readWord (a b c d : Std.U8) :
+    (leWord [a, b, c, d]).bv = d.bv ++ c.bv ++ b.bv ++ a.bv := by
+  change (BitVec.fromLEBytes [a.bv, b.bv, c.bv, d.bv]).setWidth 32 = _
+  rw [← V2.bytesRoundTrip, ← writeWord, BitVec.fromLEBytes_toLEBytes (by decide)]
+  simp
+
+theorem headerMeaning (a : Std.Array Std.U8 10#usize) (tail : V2.WireBytes) (m : Std.U64) :
+    view headerView (expectedHeader a m) = V2.parseHeader (a.val.map U8.bv ++ tail) m.val := by
+  obtain ⟨_ | ⟨tag, _⟩⟩ := a
+  casesm* Data.ListN.ListN _ _
+  cases ht : V2.decodeTag tag.bv <;>
+    simp [expectedHeader, Std.Array.val, Data.ListN.ListN.toList, tagType, ht, V2.parseHeader]
+  · rfl
+  rw [apply_ite (view headerView)]
+  have value (a b c d : Std.U8) : (leWord [a, b, c, d]).val = (d.bv ++ c.bv ++ b.bv ++ a.bv).toNat :=
+    congrArg BitVec.toNat (readWord a b c d)
+  simp [value, view, errorView, headerView, kindFrameType, readWord]
+
+theorem parseHeaderV2 (a : Std.Array Std.U8 10#usize) (m : Std.U64) :
+    ∃ r, parse_header a m = ok r ∧ view headerView r = V2.parseHeader (a.val.map U8.bv) m.val := by
+  exact ⟨_, parseHeader a m, by simpa using headerMeaning a [] m⟩
 
 private theorem leWordBytes (x : Std.U32) :
     leWord (x.bv.toLEBytes.map (@UScalar.mk UScalarTy.U8)) = x := by
@@ -146,6 +198,37 @@ theorem parseFrame (message : Slice Std.U8) (limit : Std.U64) :
   · exact shortFrame message limit (by assumption)
   · apply framePayload
     simp [Slice.drop]
+
+def frameView (frame : Header × Slice Std.U8) := (headerView frame.1, frame.2.val.map U8.bv)
+
+theorem parseFrameV2 (bytes : Slice Std.U8) (m : Std.U64) :
+    ∃ r, parse_frame bytes m = ok r ∧
+      view frameView r = V2.parseFrame (bytes.val.map U8.bv) m.val := by
+  refine ⟨_, parseFrame bytes m, ?_⟩
+  unfold V2.parseFrame
+  split
+  · rw [V2.shortHeader _ _ (by simp; assumption)]
+    rfl
+  · rename_i long
+    let a := Std.Array.from (n := 10#usize) (bytes.val.take 10)
+      (by simp [List.length_take, Nat.min_eq_left (Nat.le_of_not_lt long)])
+    let payload := bytes.drop 10#usize
+    have parts : bytes.val.map U8.bv = a.val.map U8.bv ++ payload.val.map U8.bv := by
+      simp [a, payload, Slice.drop]
+    have size : (a.val.map U8.bv).length = 10 := by simp
+    have drop := List.drop_left (l₁ := a.val.map U8.bv) (l₂ := payload.val.map U8.bv)
+    rw [size] at drop
+    rw [parts, ← headerMeaning, drop]
+    change view frameView (frameResult (expectedHeader a m) payload) = _
+    cases expectedHeader a m with
+    | Err e => rfl
+    | Ok h =>
+      change view frameView (frameResult (.Ok h) payload) =
+        (if h.length.val = (payload.val.map U8.bv).length
+          then Except.ok (headerView h, payload.val.map U8.bv)
+          else Except.error (V2.FrameError.lengthMismatch h.length.bv (payload.val.map U8.bv).length))
+      rw [List.length_map, frameResult]
+      split <;> rfl
 
 theorem parseOutput (payload : Slice Std.U8) :
     parse_output payload = ok (

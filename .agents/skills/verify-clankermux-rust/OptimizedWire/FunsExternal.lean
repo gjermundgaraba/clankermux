@@ -1,5 +1,5 @@
 module
-public import Wire.Types
+public import OptimizedWire.Types
 @[expose] public section
 open Aeneas Aeneas.Std Result
 

@@ -1,3 +1,4 @@
+import V2.Wire
 import V2.Finality
 import Lean.Data.Json
 
@@ -55,7 +56,25 @@ def trace (name : String) (batches : List (List Event)) (expected : Option Nat :
 def event (observation : Observation) (channel := 1) (connection := 1) : Event :=
   { observation, channel, connection }
 
-def main : IO Unit := do
+def frameRow (k : FrameKind) : Json :=
+  let direction := match k.direction with
+    | .client => "client"
+    | .server => "server"
+  let channel := match k.channelKind with
+    | .control => "0"
+    | .attachment => "n"
+    | .either => "0 or n"
+  let payload := match k.payloadKind with
+    | .json => "json"
+    | .raw => "raw"
+    | .empty => "empty"
+  Json.mkObj [("name", k.name), ("type", toJson k.tag.toNat), ("direction", direction),
+    ("channel", channel), ("payload", payload)]
+
+def main (args : List String) : IO Unit := do
+  let [out] := args | throw <| IO.userError "expected an output directory"
+  let path := System.FilePath.mk out
+  IO.FS.writeFile (path / "frames.json") ((toJson (FrameKind.all.map frameRow)).pretty 110 ++ "\n")
   let start := event (.opened .fresh)
   let hello := event (.output "hello")
   let resize := event (.resized 20 5)
@@ -98,4 +117,4 @@ def main : IO Unit := do
     ("scope", scope),
     ("initial", toJson initial), ("transitions", toJson transitions),
     ("examples", toJson examples), ("projection", toJson projection), ("reconnect", toJson reconnect)]
-  IO.println (rule.pretty 110)
+  IO.FS.writeFile (path / "finality.json") (rule.pretty 110 ++ "\n")

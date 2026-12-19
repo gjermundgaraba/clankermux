@@ -108,7 +108,9 @@ extract Model \
 translate() {
   local model=$1 log=$1.log
   shift
-  aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files -dest "$model" "$model.llbc" > "$log" 2>&1 || {
+  local namespace=()
+  if [[ $model == OptimizedWire ]]; then namespace=(-namespace Optimized); fi
+  aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${namespace[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
   }
@@ -129,10 +131,15 @@ audit() {
   for claim in "$@"; do
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
-    if [[ $claim == V2.validStream_of_exitIsFinal ]]; then
+    if [[ $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
+          $claim == kindFrameType || $claim == frameTypeKind ]]; then
+      echo "'$claim' does not depend on any axioms" >> "$file.expected"
+      continue
+    elif [[ $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
+          $claim == V2.FrameKind.serverBit ]]; then
       axioms="propext"
     elif [[ $claim == V2.exitIsFinal || $claim == V2.run_append ||
-          $claim == seqPredicate ||
+          $claim == V2.wordRoundTrip || $claim == V2.bytesRoundTrip || $claim == seqPredicate ||
           $claim == Wait.runPredicate || $claim == Wait.retainPredicate ||
           $claim == Journal.nextNumbers ]]; then
       axioms="propext, Quot.sound"
@@ -185,24 +192,19 @@ audit Journal Journal.evict Journal.nextLeast Journal.nextNumbers Journal.initia
 for dep in schemars serde serde_json; do
   externs+=(--extern "$dep=$(metadata "$dep")")
 done
-mkdir -p lookup/Wire
-cp "$skill"/Lookup/FunsExternal.lean "$skill"/Wire/TagTable.lean lookup/Wire/
-cp "$skill"/Lookup.lean lookup/
-extract lookup/Wire \
+mkdir OptimizedWire
+cp "$skill"/OptimizedWire/FunsExternal.lean OptimizedWire/
+cp "$skill"/Lookup.lean .
+extract OptimizedWire \
   --start-from crate::frame::_::from_u8 --mir optimized --rustc-arg=-Zinline-mir=yes \
   --rustc-arg=-Zinline-mir-hint-threshold=4 --include core::iter::adapters::copied::Copied \
   --exclude core::slice::iter::_::find --include core::iter::adapters::copied::_::next -- \
   --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
-(
-  cd lookup
-  export LEAN_PATH="$PWD:${LEAN_PATH#*:}"
-  translate Wire Types FunsExternal Funs TagTable
-  audit Lookup Lookup.lookupByte
-)
+translate OptimizedWire Types FunsExternal Funs
+audit Lookup Lookup.discriminant Lookup.allKinds Lookup.lookupByte
 
 mkdir Wire
-cp "$skill"/Wire/{TypesExternal,FunsExternal}.lean Wire/
-cp lookup/Wire/TagTable.lean Wire/
+cp "$skill"/Wire/{TypesExternal,Tags,FunsExternal}.lean Wire/
 cp "$skill"/{Protocol,Decoder}.lean .
 extract Wire \
   --start-from crate::frame::encode_header --start-from crate::frame::FrameType::ALL \
@@ -211,13 +213,17 @@ extract Wire \
   --start-from crate::frame::_::is_server --start-from crate::frame::_::allowed_on \
   --start-from crate::frame::_::is_json --opaque crate::frame::_::from_u8 --include core::option::_::branch -- \
   --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
-translate Wire TypesExternal Types TagTable FunsExternal Funs
+translate Wire TypesExternal Types Tags FunsExternal Funs
 
 rustc --edition 2024 -Dwarnings --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" \
   "${args[@]}" "$skill/verify-wire.rs" -o verify-wire
 ./verify-wire
 lean -DwarningAsError=true -o Protocol.olean Protocol.lean
-audit Decoder BitVec.toLEBytes_getElem_testBit BitVec.fromLEBytes_getElem listedTags protocolTags \
+audit Decoder V2.FrameKind.listed V2.FrameKind.uniqueNames V2.FrameKind.serverBit V2.decodeTag_iff \
+  V2.headerLength V2.shortHeader V2.flagsIgnored V2.wordRoundTrip V2.bytesRoundTrip V2.headerRoundTrip V2.frameRoundTrip \
+  kindFrameType frameTypeKind discriminant lookupTag joinedLookup listedKinds \
+  writeWord readWord headerMeaning encodeHeaderV2 parseHeaderV2 parseFrameV2 \
+  BitVec.toLEBytes_getElem_testBit BitVec.fromLEBytes_getElem listedTags protocolTags \
   frameDirection frameChannel frameEncoding encodeHeader parseHeader headerRoundTrip parseFrame parseOutput \
   outputExample missingOffset pushBytes needHeader headerError nextBody splitFrame decoderExample
 
@@ -283,7 +289,7 @@ diff -u inputs final-inputs
 {
   cat inputs sources diagnostics
   echo "Named axiom audits (claims and dependencies in each .audit):"
-  wc -l *.audit lookup/*.audit
+  wc -l *.audit
   echo "Bounds and exclusions: .agents/skills/verify-clankermux-rust/SKILL.md"
   echo "Selected translations with library models; not delivery or the separate bounded Rust oracle."
 } > report

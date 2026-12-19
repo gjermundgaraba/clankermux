@@ -1,6 +1,7 @@
 module
 public import Library
-public import Wire.TagTable
+public import Wire.Tags
+public import Lookup
 @[expose] public section
 open Aeneas Aeneas.Std Result proto
 
@@ -11,7 +12,13 @@ def core.slice.Slice.split_at_checked {T : Type} (s : Slice T) (n : Std.Usize) :
     ok (some parts)
   else ok none
 
-def frame.FrameType.from_u8 (b : Std.U8) := ok (tagType b)
+def frame.FrameType.from_u8 (b : Std.U8) : Result (Option frame.FrameType) := do
+  let found ← Optimized.frame.FrameType.from_u8 b
+  ok (found.map (frameType ∘ Lookup.kind))
+
+theorem joinedLookup (b : Std.U8) : frame.FrameType.from_u8 b = ok (tagType b) := by
+  obtain ⟨found, call, projected⟩ := Lookup.lookupByte b
+  rw [frame.FrameType.from_u8, call, bind_ok, tagType, ← projected, Option.map_map]
 
 def core.ops.range.RangeTo.Insts.CoreOpsRangeRangeBounds.start_bound {T : Type}
     (_ : core.ops.range.RangeTo T) : Result (core.ops.range.Bound T) := ok .Unbounded

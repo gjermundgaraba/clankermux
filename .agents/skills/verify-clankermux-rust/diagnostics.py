@@ -11,7 +11,7 @@ reviewed = {
     "History": [
         ("entry::history::Commands::current", "rfind", deque, "TraitDefault"),
     ],
-    "lookup/Wire": [
+    "OptimizedWire": [
         ("proto::frame::FrameType::from_u8", "find", "core::iter::adapters::copied::Copied", "TraitDefault"),
     ],
     "Model": [
