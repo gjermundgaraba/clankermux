@@ -83,6 +83,12 @@ def terminal {T : Type} : Option (Std.I64 × Answer T) → List V2.Pending.Termi
   | some (id, .Ok _) => [.answer id.val]
   | some (id, .Err e) => [.reject id.val (Admission.error e)]
 
+private theorem noTerminal {T : Type} {r : Option (Std.I64 × Answer T)} (h : terminal r = []) :
+    r = none := by
+  rcases r with (_ | ⟨_, answer⟩)
+  · rfl
+  · cases answer <;> contradiction
+
 theorem finish (p : PendingMap) (c : Claim) {T : Type} (out : Answer T) :
     ∃ result next, gate.finish p c out = ok (result, next) ∧
       (terminal result, state next) = V2.Pending.finish (state p) (claim c) (outcome out) ∧
@@ -136,11 +142,7 @@ theorem canceledCannotWin (p : PendingMap) (c : Claim) (caller : Std.I64)
   obtain ⟨reported, last, completion, refinement, _, same⟩ := finish next c out
   rw [silent] at refinement
   have nothing : terminal reported = [] := congrArg Prod.fst refinement
-  have stop : reported = none := by
-    rcases reported with (_ | ⟨_, response⟩)
-    · rfl
-    · cases response <;> contradiction
-  rw [stop] at completion
+  have stop := noTerminal nothing
   simpa only [stop, same stop] using completion
 
 theorem cancelling (p : PendingMap) (caller : Std.I64) (q : gate.proto.message.CancelParams) :
@@ -180,10 +182,7 @@ theorem reuse {T U : Type} (p : PendingMap) (id caller : Std.I64) (first : Answe
     simp; exact ne_of_gt (show (state p).serial < (state b).serial by change p.serial.val < b.serial.val; omega)
   simp only [V2.Pending.finish, ite_eq_right before] at prior
   have silent : terminal r = [] := congrArg Prod.fst prior
-  have empty : r = none := by
-    rcases r with (_ | ⟨_, answer⟩)
-    · rfl
-    · cases answer <;> contradiction
+  have empty := noTerminal silent
   rw [same empty, empty] at rejected
   obtain ⟨res, final, completed, agree, passed, _⟩ := finish d fresh (.Ok last)
   refine ⟨old, a, reply, result, b, fresh, d, final, registered, stopped, reported,
@@ -315,10 +314,7 @@ theorem stopped {T : Type} (p : PendingMap) (c : Claim) (out : Answer T) :
   rw [spec] at agrees
   have silent : terminal reply = [] := by
     simpa [V2.Pending.finish, V2.Pending.disconnect] using congrArg Prod.fst agrees
-  have lost : reply = none := by
-    rcases reply with (_ | ⟨_, e⟩)
-    · rfl
-    · cases e <;> contradiction
+  have lost := noTerminal silent
   exact ⟨next, cleared, spec, by simpa only [lost, unchanged lost] using actual⟩
 
 theorem acknowledgedAfterCancel {T W C : Type} (p : PendingMap) (id caller : Std.I64)
