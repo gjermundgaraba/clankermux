@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder or the binary output layout, or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/ghostty-vt/src/snapshot.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -21,9 +21,9 @@ On each change run:
 .agents/skills/verify-clankermux-rust/check.sh
 ```
 
-[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment and protocol sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [binary frames](Protocol.lean) and [incremental decoding](Decoder.lean). The check also runs a Rust probe of every possible tag and an output frame.
+[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment, protocol and native snapshot sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
 
-Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and Model.log or Wire.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
+Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and Model.log, Wire.log or Plain.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
 ## Coverage
 
@@ -139,6 +139,25 @@ For `splitFrame`, require P plus the full frame size to fit usize and, separatel
 
 The [drain model](Wire/FunsExternal.lean) accepts only an unbounded start and an excluded end within the buffer. It evaluates the supplied range callbacks. It assumes that dropping the unused drain removes the whole prefix. Recheck the [representation](Wire/TypesExternal.lean) if Rust starts using the returned iterator.
 
+### Native snapshot boundaries
+
+[The server](../../../crates/server/src/attach.rs) splits a snapshot at READY. [The native client](../../../crates/client/src/attachment.rs) feeds it to a [decoder](../../../crates/ghostty-vt/src/snapshot.rs) that cannot retry a short read. Check which bytes have to arrive before each step. The bytes needed to decide and the bytes consumed can differ.
+
+[The extraction](snapshot.py) copies the constants and four Rust functions verbatim, without linking Ghostty. Compare snapshot.rs with native.rs in the check directory and inspect all three loops in Plain/Funs.lean. Check that [lib.rs](../../../crates/ghostty-vt/src/lib.rs) still declares the module in the [2024 edition](../../../Cargo.toml). The digest covers everything outside the two ranges, including tests. If it changes, inspect the excluded diff, imports, attributes and call sites before updating it. Never patch the extracted Rust.
+
+For buffer B and position P, a complete header needs ten bytes at P. The first two give the tag and the next four give length L, both little-endian. Ignore four checksum bytes. A complete record also needs L bytes of payload. Its end is E = P + 10 + L. The claims hold on arbitrary bytes, not only valid snapshots.
+
+| Claim | Result |
+| --- | --- |
+| `headerLen`, `envelopeLen` | Record headers and the initial envelope each occupy ten bytes. |
+| `scannerRoom` | Sufficient bounds: max(buffer length, P, 10) + 10 and buffer length + u32::MAX fit usize. The proofs also work with the second bound replaced by E fitting at every full header in B, including unaligned ones. |
+| `recordShort`, `recordFull` | `record_at` returns the tag and E exactly for a complete record, otherwise None. |
+| `readyFrontier` | From byte ten, skip complete records up to and including the first READY (5). Return its end. |
+| `stepFrontier` | From P, scan to the first complete FINISH (6), image payload (9) or PAGE (3). Return its end for 6 or 9. For 3 continue with the rule below. |
+| `lookFrontier` | After PAGE, skip complete unknown records (0 or above 10). Include placements (10) through the end. For tags 1–9 require only a complete header and return its **start**, which may be P itself. |
+
+Each scan returns None at the first missing required byte. Continuing consumes at least ten bytes. The [library model](Plain/FunsExternal.lean) assumes the widths of u16 and u32, inclusive range membership using the supplied comparisons and Option failure propagation. This does not prove snapshot validity, checksum or version checks, FFI behavior, page application, compaction, capture consistency, rendering or browser behavior. Run `ZIG=$(mise which zig) cargo test --locked -p ghostty-vt` for real snapshots, including Kitty image history in chunks of 1, 7 and 4,096 bytes.
+
 ### Assumptions
 
 The protocol promises at least the configured byte tail. The proof checks the stronger rule used by Stream and the Rust oracle. Each operation is one exclusive call. Success means the extracted model returns `ok` with checked arithmetic. This excludes failures and wrapping release executions. Extraction uses Charon 0.1.322, [Aeneas 2e3d448](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.11.23-2e3d448) and Lean 4.36.0. It uses Rust nightly-2026-09-17 with rustc-dev and ignores the workspace minimum Rust version only for this build.
@@ -196,5 +215,9 @@ Give 0x98 the extra meaning Output in the Lean table. Require `protocolTags` to 
 For the decoder, poll after each chunk. Send an empty CLOSE, then an INPUT header declaring two bytes followed by A. Expect the CLOSE and then no frame. Push B and the start of another header. Expect AB exactly once. Complete the third frame to check the suffix. Try discarding unread bytes on compaction, keeping consumed bytes or requiring one extra byte before delivery.
 
 With a one-byte limit, feed just the header `98 00 01 00 00 00 02 00 00 00`. Expect `UnknownType(0x98)`. Change only the first byte to 0x11 and expect `TooLong` with length 2 and limit 1. Neither call should wait for a payload.
+
+For `SnapshotExample.firstReady`, follow a ten-byte envelope with two empty READY records. Return the first start instead of the end: expect 20, not 10. In `record_at`, replace <= with <. An empty record with tag bytes 02 01 and exactly ten bytes at position zero must yield (258, 10).
+
+For `SnapshotExample.lookahead`, use an empty PAGE, an empty unknown record (11) and a FINISH declaring one byte. Poll from zero. With 29 bytes expect None, with 30 expect 20. Try consuming the lookahead header: 30 is wrong. Change FINISH to placements (10): at 30 bytes expect None, at 31 expect 31. Check both cases directly in Rust.
 
 A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and advance the sync revision only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.
