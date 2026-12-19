@@ -1,4 +1,6 @@
+mod plain;
 pub mod stream;
+mod vt;
 
 use proto::{Exited, FrameType, OUTPUT_OFFSET_LEN, Resized, StreamCursor};
 use stream::{MarkerKind, Stream};

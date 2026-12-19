@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/ghostty-vt/src/snapshot.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -21,7 +21,7 @@ On each change run:
 .agents/skills/verify-clankermux-rust/check.sh
 ```
 
-[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment, protocol and native snapshot sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
+[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment, wait, VT, protocol and native snapshot sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [wait positions](Wait.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
 
 Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and Model.log, Wire.log or Plain.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
@@ -64,6 +64,21 @@ Review `Reachable` in [Proof.lean](Proof.lean). It tracks the original limits, a
 | `capacityWitness` | At limit zero an addition succeeds and retains nothing. At limit one, two resizes at the same offset succeed and leave only sequence 2. |
 
 The replay theorem combines the extracted stream methods at one state. It checks neither the caller’s branching nor whether the client really observed that cursor. It does not cover incarnation checks, snapshot choice or how the server interleaves markers and bytes on the wire.
+
+### Wait positions
+
+A match in filtered text points back into the raw byte stream. Check [wait.rs](../../../crates/server/src/wait.rs) against [Waited](../../../PROTOCOL.md#control). [The extraction](plain.py) takes the Plain fields, `offset_of` and the two assignments in `Waiter::resolve` verbatim. Inspect plain.rs and Model/Funs.lean. The adapter receives match indices instead of running a search, supplies the next raw offset (`scanned`) and Plain state and returns the two computed offsets. The digest guards the excluded context, including writers, the match consumer and tests. Review those before updating it.
+
+Pair each byte of nonempty plain text with an increasing raw position below `scanned`. Assume ordered runs with a start for the first byte and no starts beyond the last. Within a run starting at plain index i and raw position R, the position of byte j is R + (j − i). Adjacent runs need not have gaps. Empty text has no runs.
+
+| Claim | Result |
+| --- | --- |
+| `Wait.runPredicate` | Every partition probe tests start ≤ index without changing the captured index. The slice model reuses the deque partition check for ordered answers, not a specific search order. |
+| `Wait.rawOffset` | On nonempty text every byte maps to its original position. At the end, return one past the last kept byte, even with trailing controls. |
+| `Wait.resolveOffsets` | For a nonempty match [i, j), report `raw(i)` and resume at `raw(j − 1) + 1`. Resuming at the next kept byte would skip intervening control bytes. A zero-width match repeats the position twice. On empty text both positions equal `scanned`. |
+| `Wait.resolveLive` | Applying `seq_at` to the resume offset on any reachable live stream gives the evicted count plus all retained markers up to and including that position. |
+
+This checks the mapping given a valid run table, not its construction, trimming or gap reset. It does not verify text or regex matching, conversion to strings, the live or parked branch of `at`, retention at lookup time, timing or notification.
 
 ### Frame ordering
 
@@ -219,5 +234,7 @@ With a one-byte limit, feed just the header `98 00 01 00 00 00 02 00 00 00`. Exp
 For `SnapshotExample.firstReady`, follow a ten-byte envelope with two empty READY records. Return the first start instead of the end: expect 20, not 10. In `record_at`, replace <= with <. An empty record with tag bytes 02 01 and exactly ten bytes at position zero must yield (258, 10).
 
 For `SnapshotExample.lookahead`, use an empty PAGE, an empty unknown record (11) and a FINISH declaring one byte. Poll from zero. With 29 bytes expect None, with 30 expect 20. Try consuming the lookahead header: 30 is wrong. Change FINISH to placements (10): at 30 bytes expect None, at 31 expect 31. Check both cases directly in Rust.
+
+For the two wait examples, start at 100 and send `a`, ESC, `[31m`, `b`, CR. Match a alone: expect (100, 101), not (100, 106). Use the position of the next kept byte as the resume offset to break `Wait.Example.beforeEscape`. An empty match at the end gives (107, 107), not (108, 108), as in `Wait.Example.afterLast`. Change the partition comparison to strict less-than. Check the second byte at a run boundary and the first byte, where a zero count makes the subtraction fail. With only ESC and `[31m` from 100, expect (105, 105) without a lookup.
 
 A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and advance the sync revision only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.
