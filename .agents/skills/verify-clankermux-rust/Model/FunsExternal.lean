@@ -163,8 +163,6 @@ def entry.alloc.vec.Vec.insert {T : Type} (v : alloc.vec.Vec T) (i : Std.Usize) 
 def alloc.collections.vec_deque.VecDequeTGlobal.Insts.CoreDefaultDefault.default
     (T : Type) := alloc.collections.vec_deque.VecDequeTGlobal.new T
 
-def core.hint.must_use {T : Type} (x : T) := ok x
-
 def alloc.fmt.format (_ : core.fmt.Arguments) := ok ""
 
 def alloc.string.String.Insts.CoreCmpPartialEqString.eq (x y : String) := ok (x == y)
