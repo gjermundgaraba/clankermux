@@ -82,4 +82,4 @@ jobs:
       - id: registry
         run: python3 scripts/npm_registry.py "$RUNNER_TEMP"/package/*.tgz
       - if: steps.registry.outputs.publish == 'true'
-        run: pnpm -C web publish "$RUNNER_TEMP"/package/*.tgz --no-git-checks --access public --provenance
+        run: pnpm -C web publish "$RUNNER_TEMP"/package/*.tgz --no-git-checks --provenance
