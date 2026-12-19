@@ -46,6 +46,14 @@ const css = (color: number, fallback: string) =>
 
 const SCROLLBACK_MARK_WIDTH_PX = 3;
 
+const cellSpan = (flags: number) => (flags & FLAG.WIDE ? 2 : 1);
+
+function flagsAt(cells: Cells | undefined, x: number): number {
+  return Array.isArray(cells)
+    ? (cells[x]?.flags ?? 0)
+    : (cells?.data[x * PACKED_STRIDE + PACKED_STYLE] ?? 0) & PACKED_FLAGS_MASK;
+}
+
 /**
  * Draws frames onto a 2D context: changed rows only, then the cursor, then
  * the scrollback mark. Rows are cached so the rows the cursor or the mark
@@ -210,7 +218,7 @@ export class CanvasRenderer {
       if (flags & FLAG.SPACER) {
         continue;
       }
-      const width = flags & FLAG.WIDE ? 2 : 1;
+      const width = cellSpan(flags);
       if (foreground !== lastForeground) {
         fgColor = css(foreground, this.foreground);
         lastForeground = foreground;
@@ -292,7 +300,15 @@ export class CanvasRenderer {
 
   private drawCursor(cursor: NonNullable<Frame["cursor"]>): void {
     const { cellWidth, cellHeight, baseline } = this.metrics;
-    const x = cursor.x * cellWidth;
+    const cells = this.rows.get(cursor.y)?.cells;
+    let column = cursor.x;
+    let flags = flagsAt(cells, column);
+    if (flags & FLAG.SPACER) {
+      column--;
+      flags = flagsAt(cells, column);
+    }
+    const x = column * cellWidth;
+    const width = cellSpan(flags) * cellWidth;
     const y = cursor.y * cellHeight;
     const color = css(cursor.color, this.palette.cursor);
     this.ctx.globalAlpha = 1;
@@ -303,31 +319,23 @@ export class CanvasRenderer {
         return;
       }
       case "underline": {
-        this.ctx.fillRect(x, y + cellHeight - 2, cellWidth, 2);
+        this.ctx.fillRect(x, y + cellHeight - 2, width, 2);
         return;
       }
       case "block_hollow": {
-        this.ctx.fillRect(x, y, cellWidth, 1);
-        this.ctx.fillRect(x, y + cellHeight - 1, cellWidth, 1);
+        this.ctx.fillRect(x, y, width, 1);
+        this.ctx.fillRect(x, y + cellHeight - 1, width, 1);
         this.ctx.fillRect(x, y, 1, cellHeight);
-        this.ctx.fillRect(x + cellWidth - 1, y, 1, cellHeight);
+        this.ctx.fillRect(x + width - 1, y, 1, cellHeight);
         return;
       }
       default: {
-        this.ctx.fillRect(x, y, cellWidth, cellHeight);
-        const cells = this.rows.get(cursor.y)?.cells;
+        this.ctx.fillRect(x, y, width, cellHeight);
         let text = "";
-        let flags = 0;
         if (Array.isArray(cells)) {
-          const cell = cells[cursor.x];
-          if (cell) {
-            ({ text, flags } = cell);
-          }
-        } else if (cells && cursor.x < cells.data.length / PACKED_STRIDE) {
-          text = packedText(cells, cursor.x);
-          flags =
-            cells.data[cursor.x * PACKED_STRIDE + PACKED_STYLE]! &
-            PACKED_FLAGS_MASK;
+          text = cells[column]?.text ?? "";
+        } else if (cells && column < cells.data.length / PACKED_STRIDE) {
+          text = packedText(cells, column);
         }
         if (!(flags & FLAG.INVISIBLE) && text !== "" && text !== " ") {
           this.ctx.fillStyle = this.background;

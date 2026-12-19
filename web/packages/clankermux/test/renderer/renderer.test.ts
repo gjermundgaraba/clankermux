@@ -272,7 +272,7 @@ test("transferred rows preserve canvas operations and stay cached for cursor and
       y: 0,
       selection: [0, 2] as [number, number],
       cells: [
-        cell("漢", { flags: FLAG.WIDE }),
+        cell("漢", { flags: FLAG.WIDE | FLAG.BOLD }),
         cell("", { flags: FLAG.SPACER }),
         cell("e\u0301", { fg: 0xff_00_00, flags: FLAG.ITALIC, underline: 2 }),
       ],
@@ -293,8 +293,8 @@ test("transferred rows preserve canvas operations and stay cached for cursor and
         y: 1,
         cells: [
           cell("c", { flags: FLAG.INVERSE | FLAG.FAINT }),
-          blank(),
-          blank(),
+          cell("字", { flags: FLAG.WIDE | FLAG.INVISIBLE }),
+          cell("", { flags: FLAG.SPACER }),
         ],
       },
     ],
@@ -319,7 +319,7 @@ test("transferred rows preserve canvas operations and stay cached for cursor and
                 0x6f_22,
                 -1,
                 -1,
-                FLAG.WIDE,
+                FLAG.WIDE | FLAG.BOLD,
                 0,
                 -1,
                 -1,
@@ -368,14 +368,14 @@ test("transferred rows preserve canvas operations and stay cached for cursor and
                 -1,
                 -1,
                 FLAG.INVERSE | FLAG.FAINT,
+                0x5b_57,
+                -1,
+                -1,
+                FLAG.WIDE | FLAG.INVISIBLE,
                 0,
                 -1,
                 -1,
-                0,
-                0,
-                -1,
-                -1,
-                0,
+                FLAG.SPACER,
               ]),
               graphemes: [],
             },
@@ -386,13 +386,44 @@ test("transferred rows preserve canvas operations and stay cached for cursor and
     [scrolled, { ...scrolled, lines: [] }],
   ];
   for (const [objects, packed] of steps) {
+    normal.ops = [];
+    compact.ops = [];
     objectRenderer.draw(objects);
     const transferred = structuredClone(packed, {
       transfer: packed.lines.map((row) => row.cells.data.buffer),
     });
     packedRenderer.draw(transferred);
     expect(compact.ops).toEqual(normal.ops);
+  }
+
+  const move = (
+    x: number,
+    style: NonNullable<Frame["cursor"]>["style"],
+    y = 0
+  ) => {
+    const step = frame([], { ...cursor, x, y, style });
     normal.ops = [];
     compact.ops = [];
-  }
+    objectRenderer.draw(step);
+    packedRenderer.draw(step);
+    expect(compact.ops).toEqual(normal.ops);
+    return normal.ops;
+  };
+  expect(move(0, "underline").at(-1)).toEqual(["rect", "#0f0", 0, 18, 20, 2]);
+  expect(move(1, "bar").at(-1)).toEqual(["rect", "#0f0", 0, 0, 2, 20]);
+  expect(move(1, "block_hollow").slice(-4)).toEqual([
+    ["rect", "#0f0", 0, 0, 20, 1],
+    ["rect", "#0f0", 0, 19, 20, 1],
+    ["rect", "#0f0", 0, 0, 1, 20],
+    ["rect", "#0f0", 19, 0, 1, 20],
+  ]);
+  expect(move(1, "block").slice(-2)).toEqual([
+    ["rect", "#0f0", 0, 0, 20, 20],
+    ["text", "b", "漢", 0, 15],
+  ]);
+  expect(move(2, "block").slice(-2)).toEqual([
+    ["rect", "#0f0", 20, 0, 10, 20],
+    ["text", "i", "e\u0301", 20, 15],
+  ]);
+  expect(move(2, "block", 1).at(-1)).toEqual(["rect", "#0f0", 10, 20, 20, 20]);
 });
