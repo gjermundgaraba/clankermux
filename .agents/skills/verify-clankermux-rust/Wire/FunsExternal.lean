@@ -1,10 +1,8 @@
 module
+public import Library
 public import Wire.Types
 @[expose] public section
 open Aeneas Aeneas.Std Result proto
-
-def core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-    (T : Type) (_ : Option Never) : Result (Option T) := ok none
 
 def core.slice.Slice.split_at_checked {T : Type} (s : Slice T) (n : Std.Usize) :
     Result (Option (Slice T × Slice T)) := do

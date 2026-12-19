@@ -1,5 +1,6 @@
 mod journal;
 mod plain;
+mod read;
 pub mod stream;
 mod vt;
 

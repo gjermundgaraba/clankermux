@@ -1,4 +1,5 @@
 module
+public import Library
 public import Model.Types
 @[expose] public section
 open Aeneas Aeneas.Std Result entry
@@ -83,8 +84,6 @@ def proto.message.Exited.Insts.CoreCloneClone.clone (e : proto.message.Exited) :
 
 def Shared0T.Insts.CoreBorrowBorrow.borrow {T : Type} (x : T) := ok x
 def core.option.OptionShared0T.copied {T : Type} (_ : core.marker.Copy T) (x : Option T) := ok x
-def core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-    (T : Type) (_ : Option Never) : Result (Option T) := ok none
 def alloc.collections.vec_deque.VecDeque.get {T A : Type}
     (q : alloc.collections.vec_deque.VecDeque T A) (i : Std.Usize) := ok q.items[i.val]?
 def alloc.slice.Slice.concat {T Item Out : Type}
@@ -171,3 +170,16 @@ def alloc.fmt.format (_ : core.fmt.Arguments) := ok ""
 def alloc.string.String.Insts.CoreCmpPartialEqString.eq (x y : String) := ok (x == y)
 
 def alloc.string.String.Insts.CoreConvertFromShared0Str.from (_ : Str) := ok ""
+
+def core.str.error.Utf8Error.Insts.CoreFmtDebug.fmt := core.fmt.DebugUnit.fmt
+
+def core.str.converts.from_utf8 (s : Slice Std.U8) : Result (core.result.Result Str core.str.error.Utf8Error) :=
+  if s.val.all (fun x => x.val < 128) then ok (.Ok s) else fail .panic
+
+def alloc.string.String.new : Result String := ok ""
+
+def alloc.string.String.push_str (s : String) (t : Str) : Result String :=
+  let bs := (show Slice Std.U8 from t).val
+  if bs.all (fun x => x.val < 128) then
+    ok (s ++ String.ofList (bs.map fun x => Char.ofNat x.val))
+  else fail .panic
