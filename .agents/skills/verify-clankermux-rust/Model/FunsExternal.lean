@@ -11,10 +11,10 @@ def start_bound {T : Type} (r : core.ops.range.RangeFrom T) :
 def end_bound {T : Type} (_ : core.ops.range.RangeFrom T) :
     Result (entry.core.ops.range.Bound T) := ok .Unbounded
 end core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds
-namespace core.ops.range.RangeTo.Insts.CoreOpsRangeRangeBounds
+namespace entry.core.ops.range.RangeTo.Insts.CoreOpsRangeRangeBounds
 def start_bound {T : Type} (_ : core.ops.range.RangeTo T) : Result (entry.core.ops.range.Bound T) := ok .Unbounded
 def end_bound {T : Type} (r : core.ops.range.RangeTo T) : Result (entry.core.ops.range.Bound T) := ok (.Excluded r.end)
-end core.ops.range.RangeTo.Insts.CoreOpsRangeRangeBounds
+end entry.core.ops.range.RangeTo.Insts.CoreOpsRangeRangeBounds
 namespace alloc.collections.vec_deque
 def VecDequeTGlobal.new (T : Type) : Result (VecDeque T alloc.alloc.Global) := ok ⟨[], 0⟩
 namespace VecDeque
@@ -119,7 +119,7 @@ def alloc.vec.Vec.reserve {T : Type} (_ : Type) (v : alloc.vec.Vec T) (n : Std.U
 def alloc.vec.Vec.Insts.CoreDefaultDefault.default (T : Type _) :
     Result (alloc.vec.Vec T) := ok (alloc.vec.Vec.new T)
 
-def alloc.vec.Vec.drain {T : Type} (A : Type) {R : Type}
+def entry.alloc.vec.Vec.drain {T : Type} (A : Type) {R : Type}
     (bounds : core.ops.range.RangeBounds R Std.Usize) (v : alloc.vec.Vec T) (r : R) :
     Result (alloc.vec.drain.Drain T A × alloc.vec.Vec T) := do
   let first ← bounds.start_bound r

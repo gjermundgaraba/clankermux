@@ -7,6 +7,8 @@ attach = Path("attach.rs").read_text()
 control = Path("control.rs").read_text()
 client = Path("attachment.rs").read_text()
 session = Path("session.rs").read_text()
+ws = Path("ws.rs").read_text()
+registry = Path("registry.rs").read_text()
 
 
 def one(source, pattern):
@@ -50,6 +52,10 @@ def omitted(source, *parts):
 context = [
     one(control, r"^pub fn dispatch\(.*?^    match call \{\n"),
     one(session, r"^use std::sync::\{Arc, Mutex\};\n"),
+    one(ws, r"^use proto::\{[^\n]+\n"),
+    one(ws, r"^async fn serve_socket<.*?^}\n\nimpl<.*? FrameReader for .*?^}\n"),
+    one(registry, r"^pub struct Config \{.*?^}\n"),
+    one(registry, r"^pub struct Registry \{.*?^}\n"),
     *omitted(connection, access, writable, request, request_id, rejection, permits, lookup,
              scope, channel, refusal, force, write),
     *omitted(attach, handle, state, observe, upgrade),
@@ -57,8 +63,108 @@ context = [
     *omitted(client, keep),
 ]
 digest = sha256("\0".join(context).encode()).hexdigest()
-if digest != "9e88afad9c58ba88024baf0698c00779a818970a202fa4442177a6755818af76":
-    raise SystemExit("Review caller order, handle writers, request and OPEN projections: " + digest)
+if digest != "a3ef6d9bbd303482c4a26ab55583cee47c2767ae23453ea2519d4d5bcfb66111":
+    raise SystemExit("Review connection setup, framing, handshake, request and OPEN projections: " + digest)
+
+def routing(connection):
+    def part(begin, end):
+        before, rest = connection.split(begin)
+        body, after = rest.split(end, 1)
+        return body
+
+    body = part("    async fn receive(", "        ControlFlow::Continue(())")
+    route = body.split("\n", 1)[1]
+    close = part("            FrameType::Close => {\n", "                    handle.close();")
+    route = route.replace(close + "                    handle.close();\n                }\n            }",
+                          "\n                Action::Close(channel)\n            }")
+    route = route.replace("        match frame_type {", "        Ok(match frame_type {")
+    route = route.replace("_ => {}\n        }\n", "_ => Action::Drop,\n        })\n")
+
+    def fatal(body):
+        return re.sub(
+            r"self\.fatal\(\s*(ErrorCode::\w+),.*?\);\n +return ControlFlow::Break\(\(\)\);",
+            r"return Err(\1);", body, flags=re.S)
+
+    route = re.sub(r"self\.(\w+)(\([^\n]+?\))(?:\.await|\?)?,\n",
+                   lambda m: "Action::" + m[1].title() + m[2] + ",\n", fatal(route))
+    route = route.replace("return self.hello(payload);", "return Ok(Action::Hello(payload));")
+    hello = part("    fn hello(&mut self, payload: &[u8]) -> ControlFlow<()> {\n",
+                 "        ControlFlow::Continue(())")
+    hello = fatal(hello).replace("serde_json::from_slice::<serde_json::Value>(payload)", "raw")
+    hello = hello.replace("serde_json::Value::as_u64", "|v| v.as_u64()")
+    hello = hello.replace("serde_json::from_value::<Hello>(raw)", "decoded")
+    hello = hello.replace("self.writer.send_json(", "return Ok((").replace("&Welcome", "Welcome")
+    hello = hello.removesuffix("        );\n") + "        ));\n"
+    hello = hello.replace("ghostty_vt::ENGINE", "engine").replace("Err(err)", "Err(())")
+    envelope = part("    fn request(&mut self, payload: &[u8]) -> ControlFlow<()> {\n",
+                    "        if !self.permits(&request) {")
+    envelope = envelope.replace("proto::decode_object(payload)", "typed")
+    envelope = envelope.replace("serde_json::from_slice::<serde_json::Value>(payload)", "raw")
+    envelope = re.sub(r' +let message = format!\("malformed request: [^\n]+\n', '', envelope)
+    envelope = re.sub(
+        r"self\.writer\.reject\((.+?), \((ErrorCode::\w+), message\)\);\n"
+        r" +return ControlFlow::Continue\(\(\)\);",
+        r"return Ok(Err((\1, \2)));", fatal(envelope)).replace("Err(err)", "Err(())")
+    setup = part("    let mut state = Connection {\n", "    };")
+    setup = setup.replace("        writer,\n", "").replace("        pending: control::Pending::default(),\n", "")
+    delay = part("tokio::time::sleep_until(accepted + ", ");")
+    guard = part("() = &mut hello_timeout, if ", " => break,")
+    frame = part("        let (header, payload) = match frame {", "        if state.receive(")
+    frame = frame.replace("e.kind() == io::ErrorKind::InvalidData", "e")
+    frame = re.sub(
+        r"state\.fatal\((ErrorCode::\w+), e.to_string\(\)\);\n                break;",
+        r"return Err(\1);", frame).replace("=> break,", "=> return Ok(None),")
+    timer = """
+    fn deadline(state: &Connection, limits: &Limits) -> (std::time::Duration, bool) {
+        (""" + delay + ", " + guard + """)
+    }
+
+    fn read<'a>(frame: Result<Option<(Header, &'a [u8])>, bool>)
+        -> Result<Option<(Header, &'a [u8])>, ErrorCode> {
+        let (header, payload) = match frame {""" + frame + """        Ok(Some((header, payload)))
+    }
+
+"""
+    return """
+use std::time::Duration;
+use proto::{FrameType, Header, Hello, Welcome, Limits};
+struct Config { version: String, limits: Limits }
+struct Registry { config: Config, incarnation: String }
+enum Action<'a> {
+    Hello(&'a [u8]),
+    Request(&'a [u8]),
+    Open(u32, &'a [u8]),
+    Input(u32, &'a [u8]),
+    Viewport(u32, &'a [u8]),
+    Close(u32),
+    Drop,
+}
+impl Connection {
+""" + timer + """    fn start(access: Access, registry: Registry) -> Self {
+        Self {
+""" + setup + """        }
+    }
+
+    fn route<'a>(&self, header: Header, payload: &'a [u8]) -> Result<Action<'a>, ErrorCode> {
+""" + route + """    }
+
+    fn hello(&mut self, raw: Result<serde_json::Value, ()>, decoded: Result<Hello, ()>,
+             engine: &str) -> Result<(FrameType, u32, Welcome), ErrorCode> {
+""" + hello + """    }
+
+    fn envelope(&self, typed: Result<proto::Request, ()>, raw: Result<serde_json::Value, ()>)
+        -> Result<Result<proto::Request, (i64, ErrorCode)>, ErrorCode> {
+""" + envelope + """        Ok(self.admit(request))
+    }
+
+    fn drop_close(&self, channel: u32) -> Option<u64> {
+""" + close + """                    Some(handle.id)
+                } else {
+                    None
+                }
+    }
+}
+"""
 
 Path("gate.rs").write_text(
     """use std::sync::{Arc, Weak, Mutex, atomic::{AtomicBool, Ordering}};
@@ -70,7 +176,12 @@ use proto::{ErrorCode, Open};
     + "pub struct Session {\n" + one(session, r"^    pub id: String,\n") + "}\n"
     + access + writable + handle.replace(sender, "") + state
     + "impl Handle {\n" + observe + upgrade + "}\n"
-    + one(connection, r"^struct Connection \{\n    access: Access,\n")
+    + """struct Connection {
+    registry: Registry,
+    hello: Option<Hello>,
+    subscribed: bool,
+    access: Access,
+"""
     + one(connection, r"^    channels: HashMap<[^\n]+\n}\n")
     + "impl Connection {\n" + permits + lookup + write
     + """
@@ -88,5 +199,5 @@ use proto::{ErrorCode, Open};
     }
 }
 """
-    + keep
+    + keep + routing(connection)
 )

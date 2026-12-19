@@ -1,6 +1,7 @@
 module
-public import Gate.Types
+public import Init.Data.String.Lemmas.Lossy
 public import Library
+public import Gate.Types
 @[expose] public section
 open Aeneas Aeneas.Std Result gate
 open std.collections.hash.map serde_json.value
@@ -82,3 +83,29 @@ def alloc.string.String.Insts.CoreCmpPartialEqShared0Str.ne (s : String) (t : St
     Result Bool := do
   let same ← alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s t
   ok (!same)
+
+def gate.alloc.string.String.Insts.CoreConvertFromShared0Str.from (s : Str) : Result String :=
+  ok (String.fromUTF8Lossy ⟨((Slice.val s).map (fun b => UInt8.ofNat b.val)).toArray⟩)
+
+def core.result.Result.ok {T E : Type} : core.result.Result T E → Result (Option T)
+  | .Ok t => Aeneas.Std.Result.ok (some t)
+  | .Err _ => Aeneas.Std.Result.ok none
+
+def serde_json.value.Value.get {I : Type} (index : serde_json.value.index.Index I)
+    (v : Value) (key : I) := index.index_into key v
+
+def serde_json.value.Value.is_object (v : Value) : Result Bool :=
+  ok (match v with | .object _ => true | _ => false)
+
+def serde_json.value.Value.as_i64 (v : Value) : Result (Option Std.I64) :=
+  ok (match v with
+    | .integer i => if -(2^63) ≤ i ∧ i < 2^63 then some ⟨BitVec.ofInt 64 i⟩ else none
+    | _ => none)
+
+def serde_json.value.Value.as_u64 (v : Value) : Result (Option Std.U64) :=
+  ok (match v with
+    | .integer i => if 0 ≤ i ∧ i < 2^64 then some ⟨BitVec.ofNat 64 i.toNat⟩ else none
+    | _ => none)
+
+def std.collections.hash.map.HashMapKVRandomStateGlobal.new (K V : Type) :
+    Result (HashMap K V std.hash.random.RandomState alloc.alloc.Global) := ok ⟨[]⟩

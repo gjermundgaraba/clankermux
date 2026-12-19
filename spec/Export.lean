@@ -105,24 +105,7 @@ def headerRule : Json :=
 
 def limitRule : Json :=
   let limits := Limits.defaults
-  let rows : List (String × Nat × Bool) := [
-    ("max_frame", limits.maxFrame, true),
-    ("control_body", limits.controlBody, true),
-    ("ring", limits.ring, true),
-    ("input_queue", limits.inputQueue, true),
-    ("scrollback", limits.scrollback, true),
-    ("continuation", limits.continuation, true),
-    ("label", limits.label, true),
-    ("text", limits.text, true),
-    ("markers", limits.markers, false),
-    ("records", limits.records, false),
-    ("commands", limits.commands, false),
-    ("page", limits.page, false),
-    ("hello_timeout", limits.helloTimeout, false),
-    ("remove_grace", limits.removeGrace, false),
-    ("events", limits.events, false),
-    ("attachments", limits.attachments, false)]
-  let fields := rows.map fun (name, value, bytes) =>
+  let fields := limits.rows.map fun (name, value, bytes) =>
     Json.mkObj [("name", name), ("value", toJson value), ("bytes", toJson bytes)]
   Json.mkObj [("protocol", toJson protocolVersion), ("id", "default-limits"),
     ("source", "spec/V2/Limits.lean"), ("limits", toJson fields)]

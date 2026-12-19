@@ -84,7 +84,7 @@ theorem consecutive {ms : List Marker} {a : Nat} (chain : Chain (a + ms.length) 
         exact fun n hn le => due ((later n hn).trans le)
       simp [record, due, empty, Numbered]
 
-private def frame (tag : proto.frame.FrameType) (ch : Std.U32) : Frame :=
+private def frame (tag : entry.proto.frame.FrameType) (ch : Std.U32) : Frame :=
   ⟨⟨tag, ch, 0#u32⟩, alloc.vec.Vec.new _⟩
 
 private def unusedResize : proto.message.Resized := ⟨0#u64, 0#u64, 0#u16, 0#u16⟩

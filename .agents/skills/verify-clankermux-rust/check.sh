@@ -38,7 +38,7 @@ inputs() (
 inputs > "$out/inputs"
 
 spec/check.sh "$out"
-cp crates/server/src/{stream,attach,control,wait,vt,registry,session,commands,log,registry/runner}.rs "$out/"
+cp crates/server/src/{stream,attach,control,wait,vt,registry,session,commands,log,ws,registry/runner}.rs "$out/"
 cp crates/server/src/connection.rs "$out/server-connection.rs"
 cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/client/src/{attachment,connection}.rs "$out/"
@@ -133,10 +133,6 @@ translate() {
   done
 }
 lean -DwarningAsError=true -o Library.olean Library.lean
-translate Model TypesExternal Types FunsExternal Funs
-
-lean -DwarningAsError=true -o Proof.olean Proof.lean
-lean -DwarningAsError=true -o Frames.olean Frames.lean
 audit() {
   local file=$1 claim axioms
   shift
@@ -146,6 +142,7 @@ audit() {
     if [[ $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
+          $claim == Rendezvous.sameFrame ||
           $claim == Admission.errorName || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
@@ -154,6 +151,8 @@ audit() {
           $claim == V2.ErrorCode.keeps_iff || $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
           $claim == V2.Log.known || $claim == V2.Log.incompleteRecord || $claim == V2.Log.zeroBytes ||
           $claim == V2.Log.unsavedSignal || $claim == V2.Log.fullWindow || $claim == V2.Log.invalidFirst ||
+          $claim == V2.Connection.scopeAdvertised || $claim == V2.Connection.closeDoesNotWrite ||
+          $claim == V2.Connection.overflowStops || $claim == V2.Connection.timeoutFirst || $claim == V2.Connection.timerDisabled ||
           $claim == V2.Log.noResult ||
           $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
@@ -163,7 +162,7 @@ audit() {
           $claim == V2.Journal.once || $claim == V2.Journal.boundaries ]]; then
       axioms="propext"
     elif [[ $claim == V2.exitIsFinal || $claim == V2.run_append ||
-          $claim == V2.Log.noAdvance ||
+          $claim == V2.Log.noAdvance || $claim == Rendezvous.readFrame ||
           $claim == V2.wordRoundTrip || $claim == V2.bytesRoundTrip || $claim == seqPredicate ||
           $claim == V2.History.Genuine.mark || $claim == V2.History.Delivers.write ||
           $claim == V2.History.Delivers.mark || $claim == V2.History.Delivers.agree ||
@@ -182,6 +181,38 @@ audit() {
   lean -DwarningAsError=true -o "$file.olean" "$file.lean" | tee "$file.audit"
   diff -u "$file.expected" "$file.audit"
 }
+for dep in schemars serde serde_json; do
+  externs+=(--extern "$dep=$(metadata "$dep")")
+done
+mkdir OptimizedWire
+cp "$skill"/OptimizedWire/FunsExternal.lean OptimizedWire/
+cp "$skill"/Lookup.lean .
+extract OptimizedWire \
+  --start-from crate::frame::_::from_u8 --mir optimized --rustc-arg=-Zinline-mir=yes \
+  --rustc-arg=-Zinline-mir-hint-threshold=4 --include core::iter::adapters::copied::Copied \
+  --exclude core::slice::iter::_::find --include core::iter::adapters::copied::_::next -- \
+  --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
+translate OptimizedWire Types FunsExternal Funs
+audit Lookup Lookup.discriminant Lookup.allKinds Lookup.lookupByte
+
+mkdir Wire
+cp "$skill"/Wire/{TypesExternal,Tags,FunsExternal}.lean Wire/
+cp "$skill"/{Protocol,Decoder,Constants}.lean .
+extract Wire \
+  --start-from '{impl core::default::Default for crate::limits::Limits}::default' \
+  --start-from crate::VERSION --start-from crate::message::TAIL_MAX_BYTES \
+  --start-from crate::frame::encode_header --start-from crate::frame::FrameType::ALL \
+  --start-from crate::frame::parse_frame --start-from crate::frame::parse_output \
+  --start-from crate::frame::_::push --start-from crate::frame::_::next_frame \
+  --start-from crate::frame::_::is_server --start-from crate::frame::_::allowed_on \
+  --start-from crate::frame::_::is_json --opaque crate::frame::_::from_u8 --include core::option::_::branch -- \
+  --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
+translate Wire TypesExternal Types Tags FunsExternal Funs
+
+translate Model TypesExternal Types FunsExternal Funs
+
+lean -DwarningAsError=true -o Proof.olean Proof.lean
+lean -DwarningAsError=true -o Frames.olean Frames.lean
 lean -DwarningAsError=true -o Batch.olean Batch.lean
 audit Native initGood addMarkers addGood historyGood appendMarkers retained \
   historyBytes byteCursors byteWitness resizeWitness capacityWitness ringSplit readSlices readWitness \
@@ -260,33 +291,6 @@ audit Subscription V2.Journal.longest V2.Journal.emptySuffix V2.Journal.continuo
   Journal.history Journal.refinesCut Journal.replayCalls Journal.selection Journal.dispatch \
   Journal.Example.replayOrStop
 
-for dep in schemars serde serde_json; do
-  externs+=(--extern "$dep=$(metadata "$dep")")
-done
-mkdir OptimizedWire
-cp "$skill"/OptimizedWire/FunsExternal.lean OptimizedWire/
-cp "$skill"/Lookup.lean .
-extract OptimizedWire \
-  --start-from crate::frame::_::from_u8 --mir optimized --rustc-arg=-Zinline-mir=yes \
-  --rustc-arg=-Zinline-mir-hint-threshold=4 --include core::iter::adapters::copied::Copied \
-  --exclude core::slice::iter::_::find --include core::iter::adapters::copied::_::next -- \
-  --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
-translate OptimizedWire Types FunsExternal Funs
-audit Lookup Lookup.discriminant Lookup.allKinds Lookup.lookupByte
-
-mkdir Wire
-cp "$skill"/Wire/{TypesExternal,Tags,FunsExternal}.lean Wire/
-cp "$skill"/{Protocol,Decoder,Constants}.lean .
-extract Wire \
-  --start-from '{impl core::default::Default for crate::limits::Limits}::default' \
-  --start-from crate::VERSION --start-from crate::message::TAIL_MAX_BYTES \
-  --start-from crate::frame::encode_header --start-from crate::frame::FrameType::ALL \
-  --start-from crate::frame::parse_frame --start-from crate::frame::parse_output \
-  --start-from crate::frame::_::push --start-from crate::frame::_::next_frame \
-  --start-from crate::frame::_::is_server --start-from crate::frame::_::allowed_on \
-  --start-from crate::frame::_::is_json --opaque crate::frame::_::from_u8 --include core::option::_::branch -- \
-  --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
-translate Wire TypesExternal Types Tags FunsExternal Funs
 audit Constants V2.Limits.outputRoom V2.Limits.controlFits V2.Limits.frameFits32 \
   Limits.defaults Limits.version Limits.header Limits.offset Limits.tail
 
@@ -319,15 +323,22 @@ lean -DwarningAsError=true --run Chars.lean > chars.bin
 
 mkdir Gate
 cp "$skill"/Gate/{TypesExternal,FunsExternal}.lean Gate/
-cp "$skill/Access.lean" .
+cp "$skill"/{Access,Conn}.lean .
+json=$(metadata serde_json)
 extract Gate \
+  --start-from crate::_::deadline --start-from crate::_::read \
+  --start-from crate::_::start --start-from crate::_::hello --start-from crate::_::route \
+  --start-from crate::_::drop_close --start-from crate::_::envelope \
+  --include proto::VERSION --include proto::limits::cap --include proto::frame::_::eq \
+  --include proto::frame::_::is_server --include proto::frame::_::allowed_on --include proto::frame::_::channel_kind \
+  --include proto::frame::_::is_json --include proto::frame::_::payload \
+  --include core::option::_::and_then --include core::option::_::branch \
   --start-from crate::_::admit --start-from crate::_::open_access --start-from crate::_::writable \
   --start-from crate::keeps_attachment --include proto::message::KEEPS_ATTACHMENT --include proto::message::_::eq \
   --include proto::catalog::method_access --opaque serde_json::value::Value \
   --include core::option::_::filter --include core::option::_::as_deref -- \
-  --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" --extern "tokio=$(metadata tokio tokio)" "${args[@]}" gate.rs
+  --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" --extern "tokio=$(metadata tokio tokio)" --extern "serde_json=$json" "${args[@]}" gate.rs
 translate Gate TypesExternal Types FunsExternal Funs
-json=$(metadata serde_json)
 rustc --edition 2024 -Dwarnings --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" \
   --extern "serde_json=$json" --extern "serde_json=${json%.rmeta}.rlib" \
   "${args[@]}" "$skill/verify-wire.rs" -o verify-wire
@@ -339,7 +350,16 @@ audit Access RustString.toStr_inj V2.Method.listed V2.Method.uniqueNames V2.Meth
   V2.ErrorCode.listed V2.ErrorCode.uniqueNames V2.ErrorCode.keeps_iff \
   Admission.minimum Admission.state Admission.permits Admission.localSend Admission.write Admission.opening \
   Admission.errorName Admission.keep Admission.admit Admission.trace Admission.Example.choices
-printf 'import Access\nimport Reconnect\nimport StreamProof\n' | lean -DwarningAsError=true --stdin
+audit Conn V2.Connection.scopeAdvertised V2.Connection.versionFirst V2.Connection.accepted \
+  V2.Connection.helloOnce V2.Connection.closeDoesNotWrite V2.Connection.timeoutFirst \
+  V2.Connection.overflowStops V2.Connection.failedHelloStops V2.Payload.welcomeLimits \
+  V2.Connection.timerDisabled V2.Connection.requestId V2.Connection.fatalEnvelope V2.Payload.survivingSession \
+  V2.Payload.requestIdRoundTrip V2.Payload.versionSent V2.Payload.handshake Rendezvous.bytesRoundtrip \
+  Rendezvous.initial Rendezvous.unsigned Rendezvous.signed Rendezvous.versionRead Rendezvous.idRead \
+  Rendezvous.outcome Rendezvous.envelope Rendezvous.gateFields Rendezvous.close Rendezvous.receive \
+  Rendezvous.sameFrame Rendezvous.parsedRoute Rendezvous.decodedRoute Rendezvous.handshakeThenRequest \
+  Rendezvous.Example.helloList Rendezvous.requestHead Rendezvous.welcome Rendezvous.deadline Rendezvous.readFrame Rendezvous.startDefaults
+printf 'import Conn\nimport Reconnect\nimport StreamProof\n' | lean -DwarningAsError=true --stdin
 
 mkdir History
 cp "$skill/History/FunsExternal.lean" History/
@@ -380,7 +400,7 @@ audit LogRefinement Follow.sharedExit V2.Log.known V2.Log.interval V2.Log.readab
   V2.Log.noResult V2.Log.invalidFirst V2.Log.zeroBytes V2.Log.unsavedSignal V2.Log.fullWindow
 audit Record Record.completed Record.launch Record.selection Record.Example.crlf \
   Record.Example.overBudget Record.Example.damaged Record.Example.missing
-printf 'import Access\nimport StreamProof\nimport Record\n' | lean -DwarningAsError=true --stdin
+printf 'import Conn\nimport StreamProof\nimport Record\nimport Payload\nimport Search\nimport Subscription\nimport Reconnect\n' | lean -DwarningAsError=true --stdin
 
 mkdir Plain
 cp "$skill/Plain/FunsExternal.lean" Plain/
@@ -398,6 +418,7 @@ cmp attachment.rs "$repo/crates/client/src/attachment.rs"
 cmp connection.rs "$repo/crates/client/src/connection.rs"
 cmp control.rs "$repo/crates/server/src/control.rs"
 cmp server-connection.rs "$repo/crates/server/src/connection.rs"
+cmp ws.rs "$repo/crates/server/src/ws.rs"
 cmp server-read.rs "$repo/crates/server/src/read.rs"
 cmp log.rs "$repo/crates/server/src/log.rs"
 cmp runner.rs "$repo/crates/server/src/registry/runner.rs"

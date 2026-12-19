@@ -27,6 +27,7 @@ rules=(
   Log
   Size
   Json Payload
+  Connection ControlJson
 )
 for rule in "${rules[@]}"; do
   lean -DwarningAsError=true -o "$out/V2/$rule.olean" "V2/$rule.lean"

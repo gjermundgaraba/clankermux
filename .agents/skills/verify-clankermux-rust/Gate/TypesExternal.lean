@@ -1,6 +1,6 @@
 module
 public import Model.Types
-public import Aeneas
+public import Library
 @[expose] public section
 open Aeneas.Std
 
@@ -24,4 +24,6 @@ structure std.collections.hash.map.Values (K V : Type) where
 inductive serde_json.value.Value where
   | object (fields : Str → Option Value)
   | text (s : String)
+  | integer (i : Int)
   | other
+abbrev core.mem.maybe_uninit.MaybeUninit (T : Type) := Option T

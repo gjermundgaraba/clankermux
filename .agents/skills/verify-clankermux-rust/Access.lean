@@ -99,7 +99,7 @@ private theorem target (v : Value) (b : small (sessionField v)) :
       | some t => ∃ h, s.as_str = ok (some (toStr t h))
       | none => s.as_str = ok none) := by
   cases v with
-  | text | other => exact ⟨.other, by simp [Value.Insts.CoreOpsIndexIndexIValue.index, Shared0T.Insts.Serde_jsonValueIndexIndex.index_into, Str.Insts.Serde_jsonValueIndexIndex.index_into], rfl⟩
+  | text | integer | other => exact ⟨.other, by simp [Value.Insts.CoreOpsIndexIndexIValue.index, Shared0T.Insts.Serde_jsonValueIndexIndex.index_into, Str.Insts.Serde_jsonValueIndexIndex.index_into], rfl⟩
   | object f =>
     refine ⟨(f (toStr "session")).getD .other, ?_, ?_⟩
     · simp [Value.Insts.CoreOpsIndexIndexIValue.index, Shared0T.Insts.Serde_jsonValueIndexIndex.index_into, Str.Insts.Serde_jsonValueIndexIndex.index_into]
@@ -194,7 +194,7 @@ theorem localSend (c : Connection) (r : proto.message.Request Value)
     (by rw [arg]; exact fun _ e => (Option.mem_some_iff.mp e).symm ▸ bound), role, cmd, arg]
   simp [authority, V2.Access.sameConnection, observed, handle]
 
-private theorem onChannel (c : Connection) (ch : Std.U32) :
+theorem onChannel (c : Connection) (ch : Std.U32) :
     c.handle ch = ok (((c.channels.entries.find? fun e => e.1.val == ch.val).map Prod.snd).filter
       fun h => !h.task && !h.ended) := by
   simp only [Connection.handle, std.collections.hash.map.HashMap.get, bind_ok]
@@ -316,20 +316,20 @@ theorem trace (xs : List (Connection × Request)) (bounds : ∀ p ∈ xs, bounde
 
 namespace Example
 
-def interact (writable : Bool) : Connection :=
-  ⟨.Interact (some "A"), ⟨[(1#u32, ⟨9#u64, !writable, some ⟨"A"⟩, false, false⟩)]⟩⟩
+def interact (c : Connection) (writable : Bool) : Connection :=
+  ⟨c.registry, c.hello, c.subscribed, .Interact (some "A"), ⟨[(1#u32, ⟨9#u64, !writable, some ⟨"A"⟩, false, false⟩)]⟩⟩
 
 def send : Request :=
   ⟨4#i64, "send", .object fun k => if k = toStr "session" then some (.text "A") else none⟩
 
-theorem choices :
-    (interact true).admit send = ok (.Ok send) ∧
-    (interact false).admit send = ok (.Err (send.id, .ReadOnly)) ∧
-    (interact true).writable 1#u32 = ok (.Ok 9#u64 ⟨"A"⟩) := by
-  have size (w : Bool) : bounded (interact w) send := by
+theorem choices (c : Connection) :
+    (interact c true).admit send = ok (.Ok send) ∧
+    (interact c false).admit send = ok (.Err (send.id, .ReadOnly)) ∧
+    (interact c true).writable 1#u32 = ok (.Ok 9#u64 ⟨"A"⟩) := by
+  have size (w : Bool) : bounded (interact c w) send := by
     simp [bounded, interact, authority, V2.Authority.scope, send, sessionField, small, U32.max_eq]
     decide +kernel
-  have check (w : Bool) := permits (interact w) send (size w).1 (size w).2.1 (size w).2.2
+  have check (w : Bool) := permits (interact c w) send (size w).1 (size w).2.1 (size w).2.2
   simp only [Connection.admit, check, bind_ok]
   refine ⟨?_, ?_, ?_⟩
   all_goals simp [authority, interact, send, sessionField, observed, handle, V2.Access.sameConnection,
