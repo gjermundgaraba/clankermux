@@ -12,22 +12,26 @@ def at(prefix: bytes) -> int:
 
 
 fields = at(b"#[derive(Default)]\nstruct Plain {")
-push = at(b"    fn push(")
+trim = at(b"    fn trim(")
 lookup = at(b"    fn offset_of(")
 find = at(b"    fn find(")
 positions = at(b"        let offset = ")
 cursor = at(b"        let cursor = at(&s, after);")
-if not fields < push < lookup < find < positions < cursor:
+if not fields < trim < lookup < find < positions < cursor:
     raise SystemExit("Review the order of wait.rs fields, methods and match handling")
-context = source[:fields] + source[push:lookup] + source[find:positions] + source[cursor:]
-if sha256(context).hexdigest() != "15961ea3202ddf0824b0eef3caa5938ed500c51f178315208b4f9c63c8bdcd61":
+context = source[:fields] + source[trim:lookup] + source[find:positions] + source[cursor:]
+if sha256(context).hexdigest() != "623875e97ec195a97baf44427892d4191c16c0eed30288f652b5df2a9b42a87e":
     raise SystemExit("Review Plain writers and Waiter::resolve before updating the wait.rs digest")
 
 Path("plain.rs").write_bytes(
-    b"use crate::vt::Vt;\n"
-    + source[fields:push]
+    b"use crate::vt::{Feed, Vt, prefix_len};\n"
+    + source[fields:trim]
     + source[lookup:find]
     + b"""}
+fn empty() -> Plain {
+    Plain::default()
+}
+
 struct Waiter {
     scanned: u64,
     plain: Plain,

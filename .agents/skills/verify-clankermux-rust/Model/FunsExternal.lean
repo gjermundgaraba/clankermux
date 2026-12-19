@@ -100,3 +100,35 @@ def core.slice.Slice.partition_point {T P : Type} (f : core.ops.function.FnMut P
   let n ← alloc.collections.vec_deque.VecDeque.partitionSize
     (fun x => f.call_mut p x >>= fun result => ok result.1) q.val
   UScalar.tryMk .Usize n
+
+def core.slice.Slice.first_chunk {T : Type} (n : Std.Usize) (s : Slice T) :
+    Result (Option (Std.Array T n)) :=
+  if h : n.val ≤ s.val.length then
+    ok (some (Std.Array.from (s.val.take n.val) (List.length_take_of_le h)))
+  else ok none
+
+def foldSlice {T B F : Type} (f : core.ops.function.FnMut F (B × T) B) :
+    List T → B → F → Result B
+  | [], b, _ => ok b
+  | x :: xs, b, c => do
+    let (b', c') ← f.call_mut c (b, x)
+    foldSlice f xs b' c'
+
+def core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.fold
+    {T B F : Type} (f : core.ops.function.FnMut F (B × T) B)
+    (it : core.slice.iter.Iter T) (init : B) (c : F) : Result B :=
+  foldSlice f (it.slice.val.drop it.i) init c
+
+def alloc.vec.Vec.reserve {T : Type} (_ : Type) (v : alloc.vec.Vec T) (n : Std.Usize) :
+    Result (alloc.vec.Vec T) :=
+  if v.val.length + n.val ≤ Std.Usize.max then ok v else fail .panic
+
+def core.option.Option.Insts.CoreCmpPartialEqOption.eq
+    {T : Type _} (cmp : core.cmp.PartialEq T T) :
+    Option T → Option T → Result Bool
+  | none, none => ok true
+  | some x, some y => cmp.eq x y
+  | _, _ => ok false
+
+def alloc.vec.Vec.Insts.CoreDefaultDefault.default (T : Type _) :
+    Result (alloc.vec.Vec T) := ok (alloc.vec.Vec.new T)
