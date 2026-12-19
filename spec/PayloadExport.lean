@@ -28,6 +28,8 @@ def main : IO Unit := do
     let cells : List (String × Json) := [("cols", .int 81), ("rows", .int 24)]
     let full := viewportObject ⟨⟨81, 24⟩, some 9, some 19,
       some ⟨none, some "#102030", none, some .dark⟩⟩
+    let light := viewportObject ⟨⟨81, 24⟩, some 9, some 19,
+      some ⟨some "#182736", some "#fefdfc", some "#7b40a6", some .light⟩⟩
     let withExtra := fun key value => Json.obj (cells ++ [(key, value)])
     let view := exampleOf "VIEWPORT" viewport
     let mark := [("seq", Json.int 1), ("offset", .int 0)] ++ cells
@@ -37,6 +39,7 @@ def main : IO Unit := do
     let tag := fun (name : String) (v : Json) => schemeField (.obj [(name, v)])
     let examples ← [
       view full true (some full),
+      view light true (some light),
       view (.obj cells) true (some (.obj cells)),
       view (.obj [("cols", .int 81)]) false none,
       view (.arr [.int 81, .int 24]) false none,

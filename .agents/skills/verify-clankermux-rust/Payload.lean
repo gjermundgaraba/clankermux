@@ -6,16 +6,34 @@ open Aeneas Aeneas.Std proto.message
 
 namespace Payload
 
-open Sizing (profile report)
+open Sizing (report)
 
 def viewport (v : Viewport) : entry.proto.message.Viewport :=
   ⟨⟨v.size.cols, v.size.rows, v.size.cell_width, v.size.cell_height⟩, v.profile⟩
+
+def profileFields (p : entry.proto.message.Profile) : V2.Json :=
+  .obj (p.fg.toList.map (fun s => ("fg", .str s)) ++
+    p.bg.toList.map (fun s => ("bg", .str s)) ++
+    p.cursor.toList.map (fun s => ("cursor", .str s)) ++
+    p.scheme.toList.map fun s => ("scheme", .str (match s with
+      | .Light => "light"
+      | .Dark => "dark")))
+
+theorem profileProjection (p : entry.proto.message.Profile) :
+    let model := Sizing.profile p
+    model.fg = p.fg ∧ model.bg = p.bg ∧ model.cursor = p.cursor ∧
+    model.scheme = p.scheme.map (fun s => match s with | .Light => .light | .Dark => .dark) :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+theorem profileJson (p : entry.proto.message.Profile) :
+    V2.Payload.profileObject (Sizing.profile p) = profileFields p := by
+  rcases p with ⟨_, _, _, _ | _ | _⟩ <;> rfl
 
 def fields (w : ViewportWire) : V2.Json :=
   .obj ([("cols", .int w.cols.val), ("rows", .int w.rows.val)] ++
     w.cell_width.toList.map (fun n => ("cell_width", .int n.val)) ++
     w.cell_height.toList.map (fun n => ("cell_height", .int n.val)) ++
-    w.profile.toList.map (fun p => ("profile", V2.Payload.profileObject (profile p))))
+    w.profile.toList.map (fun p => ("profile", profileFields p)))
 
 open Viewport.Insts.CoreConvertFromViewportWire renaming «from» → unpack
 open ViewportWire.Insts.CoreConvertFromViewport renaming «from» → flatten
@@ -23,6 +41,7 @@ open ViewportWire.Insts.CoreConvertFromViewport renaming «from» → flatten
 theorem read (w : ViewportWire) :
     ∃ v, unpack w = .ok v ∧ V2.Payload.viewportObject (report (viewport v)) = fields w := by
   rcases w with ⟨_, _, x, y, p⟩
+  simp only [fields, ← profileJson]
   cases x <;> cases y <;> cases p <;> exact ⟨_, rfl, rfl⟩
 
 theorem check (w : ViewportWire) :
@@ -38,6 +57,7 @@ theorem check (w : ViewportWire) :
 theorem write (v : Viewport) :
     ∃ w, flatten v = .ok w ∧ fields w = V2.Payload.viewportObject (report (viewport v)) := by
   rcases v with ⟨⟨_, _, x, y⟩, p⟩
+  simp only [fields, ← profileJson]
   cases x <;> cases y <;> cases p <;> exact ⟨_, rfl, rfl⟩
 
 theorem sends (v : Viewport) :

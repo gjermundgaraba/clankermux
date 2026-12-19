@@ -147,7 +147,7 @@ audit() {
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
           $claim == Admission.errorName || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
-          $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
+          $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
     elif [[ $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
@@ -299,7 +299,8 @@ cp "$skill"/{Payload,Chars}.lean .
 audit Payload V2.Json.signedId V2.Json.unsignedId V2.Json.lastMember V2.Json.collapsedMember V2.Json.appendText \
   V2.Json.stringCost V2.Json.charBounds V2.Json.textBounds V2.Payload.sentAccepted \
   V2.Payload.closed V2.Payload.required V2.Payload.extension V2.Payload.profileShape \
-  V2.Payload.cursorAfter V2.Payload.viewportShape Payload.read Payload.write Payload.sends Payload.roundTrip Payload.witness \
+  V2.Payload.cursorAfter V2.Payload.viewportShape Payload.profileProjection Payload.profileJson \
+  Payload.read Payload.write Payload.sends Payload.roundTrip Payload.witness \
   Payload.check Payload.checkCases
 
 lean -DwarningAsError=true --run Chars.lean > chars.bin
