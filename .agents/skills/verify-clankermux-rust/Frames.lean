@@ -96,11 +96,6 @@ private theorem copyBytes (s : Slice Std.U8) :
   obtain ⟨v, copy, same⟩ := specResult (alloc.slice.Slice.to_vec_spec core.clone.CloneU8 s (by intros; rfl))
   rw [copy, same]
 
-private theorem checkedSum {ty n} (x y : UScalar ty) (fits : UScalar.inBounds ty n)
-    (sum : x.val + y.val = n) : ∃ z, x + y = ok z ∧ z.val = n := by
-  subst n
-  exact ⟨_, (checkedAdd x y).trans (checkedMk fits), UScalar.ofNatCore_val_eq fits⟩
-
 theorem peekOffset (later : List Marker) (stop : Std.U64) :
     ∃ next, core.option.Option.map_or
       (entry.Task.pull.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0Shared1MarkerU64 markerIter)

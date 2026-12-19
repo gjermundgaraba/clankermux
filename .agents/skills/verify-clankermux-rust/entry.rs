@@ -12,6 +12,8 @@ pub fn roots(
 ) -> (Stream, bool, u64) {
     s.append(bytes);
     let _ = s.latest_seq();
+    let _ = s.read(after, after);
+    let _ = s.byte_before(after);
     let _ = t.pull(
         s,
         Vec::new(),
