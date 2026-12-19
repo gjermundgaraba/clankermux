@@ -12,6 +12,11 @@ abbrev core.iter.adapters.peekable.Peekable (I _ : Type) := I
 
 abbrev alloc.vec.drain.Drain (T _A : Type) := List T
 
+set_option linter.dupNamespace false in
+abbrev regex.regex.bytes.Match := Aeneas.Std.Usize × Aeneas.Std.Usize
+set_option linter.dupNamespace false in
+abbrev regex.regex.bytes.Regex := List UInt8 → Nat → Option regex.regex.bytes.Match
+
 abbrev core.str.error.Utf8Error := Unit
 
 def alloc.collections.vec_deque.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.next

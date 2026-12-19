@@ -61,10 +61,11 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/read.py"
 )
 proto_hash=$(cd "$out" && sha256sum proto/*.rs vectors/messages.json | sha256sum | cut -d' ' -f1)
+cargo rustc --lib --locked --ignore-rust-version -p regex --message-format=json >"$out/regex.json"
 cargo rustc --lib --locked --ignore-rust-version -p tokio --message-format=json >"$out/tokio.json"
 cargo rustc --lib --locked --ignore-rust-version -p proto --message-format=json -- \
   -Zalways-encode-mir -Cmetadata="$proto_hash" >"$out/build.json"
-jq -r 'select(.reason == "compiler-message") | .message.rendered' "$out/build.json" "$out/tokio.json" > "$out/compiler.log"
+jq -r 'select(.reason == "compiler-message") | .message.rendered' "$out/build.json" "$out/tokio.json" "$out/regex.json" > "$out/compiler.log"
 if [[ -s $out/compiler.log ]]; then cat "$out/compiler.log" >&2; exit 1; fi
 metadata() {
   local file build=${2:-build}
@@ -80,7 +81,7 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Journal.lean,Viewport.lean,Size.lean,Resize.lean,resize.rs,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean,Finality.lean,StreamProof.lean} .
+cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Search.lean,Journal.lean,Viewport.lean,Size.lean,Resize.lean,resize.rs,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean,Finality.lean,StreamProof.lean} .
 extract() {
   local model=$1
   shift
@@ -95,7 +96,7 @@ mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
 extract Model \
   --start-from crate::roots --start-from crate::plain::_::resolve \
-  --start-from crate::plain::_::literal --opaque memchr::memmem::find \
+  --start-from crate::plain::_::unscanned --include core::option::_::as_ref --opaque memchr::memmem::find \
   --start-from crate::plain::_::scan --start-from crate::plain::_::trim \
   --start-from crate::reconnect::open --start-from crate::reconnect::resume_session \
   --start-from crate::_::gap --include core::option::_::filter \
@@ -113,7 +114,7 @@ extract Model \
   --start-from crate::journal::_::subscribe --include core::bool::_::then_some \
   --include core::option::_::default --include core::option::_::branch --include proto::limits::cap \
   --include proto::frame::OUTPUT_OFFSET_LEN --include proto::message::_::clone -- \
-  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" --extern "memchr=$(metadata memchr)" "${args[@]}" entry.rs
+  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" --extern "memchr=$(metadata memchr)" --extern "regex=$(metadata regex regex)" "${args[@]}" entry.rs
 translate() {
   local model=$1 log=$1.log
   shift
@@ -162,6 +163,7 @@ audit() {
           $claim == V2.StreamExample.due || $claim == StreamProof.bytes_preserved ||
           $claim == StreamProof.genuine || $claim == StreamProof.observe ||
           $claim == V2.Size.noReports || $claim == Sizing.consume ||
+          $claim == V2.Wait.keepsReach || $claim == Wait.byteValue ||
           $claim == Wait.runPredicate || $claim == Wait.retainPredicate ||
           $claim == Journal.nextNumbers ]]; then
       axioms="propext, Quot.sound"
@@ -214,6 +216,13 @@ audit Literal Wait.runPredicate Wait.rawOffset Wait.resolveOffsets Wait.resolveL
   Wait.contiguous Wait.afterGap Wait.Example.gapExample Wait.Example.singleRun \
   Wait.firstSome Wait.findText Wait.firstOverlap Wait.scanLiteral Wait.beginSearch Wait.missTrim \
   Wait.literalStep Wait.Example.splitLiteral
+
+audit Search V2.Wait.noOverlap V2.Wait.splitProjection V2.Wait.restart V2.Wait.earliest \
+  V2.Wait.inReach V2.Wait.keepsReach V2.Wait.splitColor \
+  Wait.byteValue Wait.phaseStep Wait.projects Wait.unscanned Wait.noOutput Wait.noLive \
+  Wait.findRegex Wait.startSearch Wait.extend Wait.compact Wait.regexStep Wait.locate \
+  Wait.firstLiteral Wait.trackInitial Wait.continueLiteral Wait.searchLiteral Wait.readReady \
+  Wait.liveRegex Wait.liveLiteral Wait.Example.regexWitness
 
 audit Tail Tail.fresh Tail.plainPredicate Tail.plain Tail.window Tail.Example.beforeQuote
 

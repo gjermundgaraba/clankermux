@@ -21,11 +21,11 @@ On each change run:
 .agents/skills/verify-clankermux-rust/check.sh
 ```
 
-[The check](check.sh) prints its working directory and source hashes. It copies the selected Rust sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks:
+[The check](check.sh) prints its working directory and source hashes. It copies the selected Rust sources and builds the locked regex, tokio and proto crates, with proto’s Rust intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks:
 
 - [Connection permissions and attachment errors](Access.lean).
 - [Stream retention and reads](Proof.lean), [one replay turn](Frames.lean), [batches](Batch.lean), [native cursors](Native.lean) and [reconnect after writes](Reconnect.lean).
-- [Wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean) and [literal matches](Literal.lean).
+- [Wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [literal matches](Literal.lean) and [wait search](Search.lean).
 - [Plain tail prefixes](Tail.lean), [follow cursors](Follow.lean), [command selection](Commands.lean), [viewport decisions](#viewport-decisions) and [event replay](Journal.lean).
 - [Binary frames](Protocol.lean), [tag lookup](Lookup.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean).
 
@@ -37,7 +37,7 @@ Inspect Model/Types.lean and Model/Funs.lean there, not the unused external temp
 
 Use `passed.txt` in the printed directory. The check writes it only after the Rust probe, all named audits and final input comparisons succeed. Keep it with the `.audit` files for the claim names and axioms. It records the checkout revision and state, input hashes, tool versions, reviewed warnings and audit counts. A dirty or unknown revision is not a sync point. A clean pass records execution, not a review of all writers. Keep [bounded checks](../verify-stream-retention/SKILL.md) separate.
 
-[Diagnostics](diagnostics.py) rejects changes to the expected warnings. Rust reports unused `new` in plain.rs because the regex arm is outside the proof. Aeneas drops seven iterator fields. Check the named calls in the LLBC **before** filtering against the generated Lean and these assumptions:
+[Diagnostics](diagnostics.py) rejects changes to the expected warnings. Require empty Charon logs, including for Model. Aeneas drops seven iterator fields. Check the named calls in the LLBC **before** filtering against the generated Lean and these assumptions:
 
 - `FrameType::from_u8` uses the default `find` on Copied, not the slice override. `Commands::current` uses the default `rfind` on the deque iterator.
 - `Connection::permits` uses the default `any` on HashMap values. [The model](Gate/FunsExternal.lean) threads the predicate through the remaining list and stops at the first match.
@@ -100,7 +100,7 @@ In separate scratch copies allow scoped `describe`, remove the read-only or endi
 
 ### Wait positions
 
-A match in filtered text points back into the raw byte stream. Check [wait.rs](../../../crates/server/src/wait.rs) against [Waited](../../../PROTOCOL.md#control). [The extraction](plain.py) takes MAX_PLAIN, the Plain fields and methods through the Text arm of `find`, the reset through the return in `scan` and the two assignments in `Waiter::resolve` verbatim. Inspect plain.rs and Model/Funs.lean. The resolve adapter receives match indices, supplies the next raw offset (`scanned`) and Plain state and returns the two computed offsets. The digest guards the excluded context, including the regex arm, the match consumer and tests. Review those before updating it.
+A match in filtered text points back into the raw byte stream. Check [wait.rs](../../../crates/server/src/wait.rs) against [Waited](../../../PROTOCOL.md#control). [The extraction](plain.py) takes the constants, Needle, Plain, both arms of `find`, the full `unscanned` and `scan` methods and the two offset assignments in `resolve` verbatim. Check the fields against the originals. In plain.rs, Search is the projection of Waiter with the output condition, scanned offset and Plain. Session keeps the live stream or a parked tag and the original `live` method. The smaller Waiter holds the same offset and Plain for the prefix of `scan` and the offset assignments. Review the omitted context, including the match consumer, when either the wait or session digest changes.
 
 Pair each byte of nonempty plain text with an increasing raw position below `scanned`. Assume ordered runs with a start for the first byte and no starts beyond the last. Within a run starting at plain index i and raw position R, the position of byte j is R + (j − i). Adjacent runs need not have gaps. Empty text has no runs.
 
@@ -145,7 +145,7 @@ Both scans advance the raw offset by the chunk length. Require the same bounds a
 
 ### Literal matches across chunks
 
-After a miss, how far can the next search skip? Read the [text search](../../../crates/server/src/wait.rs) and [proof](Literal.lean). In plain.rs the short scan ends before find. The literal scan includes find, trim on a miss and the return. Check both against the same source and inspect the `memmem` call in Model/Funs.lean. [The model](Model/FunsExternal.lean) assumes the first occurrence in the supplied slice, not a correct choice of slice or match coordinates.
+After a miss, how far can the next search skip? Read the [text search](../../../crates/server/src/wait.rs) and [proof](Literal.lean). In plain.rs the short scan ends before find. The full scan includes the needle check, chunk selection, find, trim on a miss and the return. Check both against the same source and inspect the `memmem` call in Model/Funs.lean. [The model](Model/FunsExternal.lean) assumes the first occurrence in the supplied slice, not a correct choice of slice or match coordinates.
 
 | Audited claim | What it checks |
 | --- | --- |
@@ -153,7 +153,22 @@ After a miss, how far can the next search skip? Read the [text search](../../../
 | `Wait.firstOverlap`, `Wait.beginSearch` | Start empty. After a miss on N plain bytes with a fixed nonempty needle of length m, no new match can start before max(0, N + 1 − m). |
 | `Wait.scanLiteral`, `Wait.missTrim`, `Wait.literalStep` | Each contiguous scan runs the text arm on the pushed bytes. A miss preserves the invariant through trim. A hit is the first match in the full filtered history. Resolve its raw offsets on the returned state using retained indices. |
 
-After dropping D plain bytes, retain the corresponding suffix of both text and raw positions. D plus searched equals the full search start. Keeping 131,072 bytes covers m − 1 bytes of overlap for m up to 131,073. This is a proof bound, not a request limit. Require room for the scanned raw offset in u64 and for retained length plus chunk length plus one in usize. Exclude regex, lost input, wakeups and delivery.
+After dropping D plain bytes, retain the corresponding suffix of both text and raw positions. D plus searched equals the full search start. Keeping 131,072 bytes covers m − 1 bytes of overlap for m up to 131,073. This is a proof bound, not a request limit. Require room for the scanned raw offset in u64 and for retained length plus chunk length plus one in usize. This contiguous case excludes regex and lost input. See below for the complete search step.
+
+### Wait search against v2
+
+Use [the byte and offset rules](../../../spec/V2/Wait.lean) and [their Rust proofs](Search.lean). Inspect the two full methods in Model/Funs.lean and the regex signatures in the generated external templates. `Wait.unscanned` uses the actual stream read on every reachable history and ring split, including a scanned offset beyond the end. With no output condition, neither method does work. With no live stream, the waiter still searches at its scanned offset with an empty chunk.
+
+| Audited claim | What it checks |
+| --- | --- |
+| `Wait.phaseStep`, `Wait.projects`, `Wait.extend` | One byte, the whole filter and the scan prefix agree with the v2 scanner, including raw offsets. A gap resets all prior text and escape state. |
+| `Wait.firstLiteral`, `Wait.searchLiteral`, `Wait.liveLiteral` | The full scan takes the selected retained suffix. It returns the earliest literal in the complete plain history since the last gap, with its raw range and retained state, or preserves the search invariant on a miss. The literal bounds above still apply. |
+| `Wait.findRegex`, `Wait.regexStep`, `Wait.liveRegex` | For every supplied matcher, call it on the entire retained plain buffer, starting 65,536 filtered bytes before the old end or at zero. Transfer both indices unchanged. Keep the full buffer on success and compact it on a miss. |
+| `Wait.locate`, `Wait.Example.regexWitness` | Ordered in-bounds endpoints give the v2 raw offsets. A two-byte witness composes stream creation, append, a split ring read, scan, matcher callback and offset resolution. |
+
+Both live proofs require the prior scanned offset at or before the end, the stream length in u64 and space for retained plain length plus ring capacity in usize (one extra byte for literal). They cover the state immediately after scanning, not later locking or delivery. `V2.Wait.inReach` assumes the matcher finds a leftmost match on the supplied bytes. It does not assert regex syntax, tie breaking, equivalent context outside the retained buffer or invariance under arbitrary chunking.
+
+[The external model](Model/FunsExternal.lean) represents a compiled regex as a pure total function of bytes and start. The adapter rejects starts beyond the buffer; the scan proof establishes that even the old end fits the new buffer. The dotted notation resolves Aeneas’s generated `regex.regex.bytes.Regex.find_at` despite the local Rust binding named `regex`. It must expand to `regexFindAt`. No regex engine is verified. In a disposable checkout, swap `m.start()` and `m.end()` in wait.rs. Expect `Wait.findRegex` to fail on a hit such as `(0, 2)`. Restore the source and rerun.
 
 ### Plain tail prefixes
 

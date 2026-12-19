@@ -20,6 +20,7 @@ mkdir -p "$out/V2"
 export LEAN_PATH=$out
 rules=(
   Finality Limits Wire
+  Wait
   Stream
   Errors Access
   Size

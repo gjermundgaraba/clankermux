@@ -84,15 +84,20 @@ theorem firstOverlap {old needle : List Std.U8} (more : List Std.U8)
   rw [split, List.range_add, List.find?_append, skipped, List.find?_map]
   simp only [Option.none_or, Function.comp_def, List.drop_drop]
 
-theorem scanLiteral (w : Waiter) (chunk : alloc.vec.Vec Std.U8) (needle : Needle) :
-    w.literal w.scanned chunk needle = (do
-      let input ← w.scan w.scanned chunk
+def armed (w : Waiter) (needle : Needle) : Search := ⟨⟨some needle⟩, w.scanned, w.plain⟩
+
+theorem scanLiteral (w : Waiter) (start : Std.U64) (chunk : alloc.vec.Vec Std.U8)
+    (needle : Needle) :
+    (armed w needle).scan (some (start, chunk)) = (do
+      let input ← w.scan start chunk
       let (found, p) ← input.2.plain.find needle input.1
       if found.isNone then
         let q ← p.trim
-        ok (found, {input.2 with plain := q})
-      else ok (found, {input.2 with plain := p})) := by
-  simp [Waiter.literal, Waiter.scan, core.option.Option.is_none]
+        ok (found, armed {input.2 with plain := q} needle)
+      else ok (found, armed {input.2 with plain := p} needle)) := by
+  simp [armed, Search.scan, Waiter.scan, entry.core.option.Option.as_ref,
+    entry.core.option.Option.Insts.CoreOpsTry_traitTry.branch, core.option.Option.unwrap_or,
+    core.option.Option.is_none, lift]
 
 structure Pending (w : Waiter) (needle h : List Std.U8) (pos : List Nat) (d : Nat) : Prop where
   size : h.length = pos.length
@@ -148,12 +153,14 @@ theorem literalStep {w h xs d} (text : alloc.vec.Vec Std.U8)
     let r := filtered w.plain.vt w.scanned.val chunk.val
     let history := h ++ r.2.1
     let positions := xs ++ r.2.2
-    ∃ found q, w.literal w.scanned chunk (.Text text) = ok (found, q) ∧
+    ∃ found q, (armed w (.Text text)).scan (some (w.scanned, chunk)) = ok (found, armed q (.Text text)) ∧
       q.scanned = last ∧ q.plain.vt = r.1 ∧
       match found with
       | none => ∃ k, Pending q text.val history positions k
       | some (i,j) => first history text.val = some (d + i.val) ∧
           j.val = i.val + text.val.length ∧
+          j.val ≤ (positions.drop d).length ∧ q.plain.bytes.val = history.drop d ∧
+          Writer q.plain (positions.drop d) q.scanned ∧
           ∃ offset after, q.resolve i j = ok (offset, after) ∧
             MatchOffsets (positions.drop d) last i j offset after := by
   intro r history positions
@@ -219,7 +226,7 @@ theorem literalStep {w h xs d} (text : alloc.vec.Vec Std.U8)
     have endPos : j.val ≤ (positions.drop d).length := by
       rw [List.length_drop, ← sz]
       omega
-    refine ⟨some (i,j), ⟨last,post⟩, ?_, rfl, vt, hit.1, hit.2, ?_⟩
+    refine ⟨some (i,j), ⟨last,post⟩, ?_, rfl, vt, hit.1, hit.2, endPos, suffix, updated, ?_⟩
     · simp [post]
     · exact resolveOffsets (w := ⟨last,post⟩) updated.toMapped i j (by omega) endPos
 
@@ -232,8 +239,8 @@ private def ping := alloc.vec.Vec.from [112#u8, 105#u8, 110#u8, 103#u8] (by scal
 theorem splitLiteral :
     ∃ p q r i j offset after,
       Plain.Insts.CoreDefaultDefault.default = ok p ∧
-      Waiter.literal ⟨100#u64,p⟩ 100#u64 pin (.Text ping) = ok (none,q) ∧
-      q.literal 103#u64 g (.Text ping) = ok (some (i,j),r) ∧
+      (armed ⟨100#u64,p⟩ (.Text ping)).scan (some (100#u64, pin)) = ok (none, armed q (.Text ping)) ∧
+      (armed q (.Text ping)).scan (some (103#u64, g)) = ok (some (i,j), armed r (.Text ping)) ∧
       r.resolve i j = ok (offset,after) ∧ offset.val = 100 ∧ after.val = 104 := by
   have valid : 0 < ping.val.length := by simp [ping]
   have limit : ping.val.length ≤ 131073 := by simp [ping]
@@ -262,7 +269,7 @@ theorem splitLiteral :
       exact False.elim (pending.missed 0 (by exact List.prefix_refl _))
     | some pair =>
       obtain ⟨i,j⟩ := pair
-      obtain ⟨hit, len, offset, after, resolve, range⟩ := two
+      obtain ⟨hit, len, _, _, _, offset, after, resolve, range⟩ := two
       have answer : first (pin.val ++ g.val) ping.val = some 0 := by decide +kernel
       rw [answer] at hit
       have idx : i.val = 0 := by simpa using hit.symm
