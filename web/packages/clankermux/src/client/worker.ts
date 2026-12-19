@@ -743,8 +743,12 @@ class Hub {
     conn.onEvent = (event) => {
       this.event(event);
     };
+    const sessionScoped = conn.welcome.capabilities.includes("session-scoped");
     try {
-      if (!conn.welcome.capabilities.includes("session-scoped")) {
+      if (sessionScoped) {
+        this.sessions.clear();
+        this.refreshing ??= "initial";
+      } else {
         await this.subscribe(conn);
       }
     } catch (error) {
@@ -759,7 +763,11 @@ class Hub {
     if (gen !== this.generation || this.conn !== conn) {
       return;
     }
-    this.connectionLink = { state: "connected", session: undefined };
+    this.connectionLink = {
+      state: "connected",
+      session: undefined,
+      ...(sessionScoped && { sessionScoped: true }),
+    };
     this.statusText = "connected";
     this.post({ type: "connection", link: this.connectionLink });
     for (const mount of this.mounts.values()) {

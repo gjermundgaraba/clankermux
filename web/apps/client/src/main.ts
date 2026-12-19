@@ -60,9 +60,15 @@ terminal.onScroll((rows) => {
   scrolled.hidden = rows === 0;
   scrolled.textContent = `\u2191 ${rows} rows`;
 });
-let listed: Session[] = [];
+let listed: Session[] | undefined;
+client.onLink((link) => {
+  if (link.state === "connected" && link.sessionScoped) {
+    listed = undefined;
+    showSessions();
+  }
+});
 client.onSessions((sessions) => {
-  const wasListed = listed.some((s) => s.id === current);
+  const wasListed = listed?.some((s) => s.id === current) ?? false;
   listed = sessions;
   if (wasListed && !listed.some((s) => s.id === current)) {
     selectSession(undefined);
@@ -92,31 +98,36 @@ function failed(err: unknown) {
 }
 
 function showSessions(): void {
-  const placeholder = new Option("choose a session", "");
+  const placeholder = new Option(
+    listed ? "choose a session" : "shared session",
+    ""
+  );
   placeholder.disabled = true;
   sessionsSelect.replaceChildren(
     placeholder,
-    ...listed.map((s) => {
+    ...(listed ?? []).map((s) => {
       const text = `${s.id.slice(0, 8)} ${s.label || s.title || s.argv.join(" ")} (${s.status})`;
       return new Option(text, s.id);
     })
   );
-  const attached = listed.find((s) => s.id === current);
+  const attached = listed?.find((s) => s.id === current);
   sessionsSelect.value = attached?.id ?? "";
   where.textContent = attached
     ? [attached.title, attached.pwd, `${attached.cols}\u00D7${attached.rows}`]
         .filter(Boolean)
         .join(" \u2014 ")
     : "";
+  updateControls();
 }
 
 function updateControls(): void {
   const creating = container.inert;
+  const disabled = creating || !listed;
   newButton.textContent = creating ? "Creating session…" : "New session";
-  newButton.disabled = creating;
-  sessionsSelect.disabled = creating;
-  endButton.disabled = creating || !current;
-  removeButton.disabled = creating || !current;
+  newButton.disabled = disabled;
+  sessionsSelect.disabled = disabled;
+  endButton.disabled = disabled || !current;
+  removeButton.disabled = disabled || !current;
 }
 
 function selectSession(session: string | undefined): void {
@@ -133,7 +144,6 @@ function selectSession(session: string | undefined): void {
   }
   history.replaceState(null, "", url);
   showSessions();
-  updateControls();
 }
 
 sessionsSelect.onchange = () => {
@@ -181,5 +191,4 @@ schemeSelect.onchange = () => {
     delete document.documentElement.dataset.scheme;
   }
 };
-updateControls();
 terminal.focus();

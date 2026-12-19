@@ -38,7 +38,12 @@ export class Listeners<T> {
     }
   }
 
+  forgetLatest(): void {
+    this.latest = undefined;
+  }
+
   clear(): void {
+    this.forgetLatest();
     this.all.clear();
   }
 }

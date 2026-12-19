@@ -83,11 +83,18 @@ export class FakeSocket {
     );
   }
 
-  async welcome(incarnation = "i", engine?: string): Promise<void> {
+  async welcome(
+    incarnation = "i",
+    engine?: string,
+    capabilities: string[] = []
+  ): Promise<void> {
     await vi.waitFor(() => {
       expect(this.bodies(FrameType.Hello)).toHaveLength(1);
     });
-    this.push(FrameType.Welcome, 0, welcome(incarnation, engine));
+    this.push(FrameType.Welcome, 0, {
+      ...welcome(incarnation, engine),
+      capabilities,
+    });
   }
 
   async serve(

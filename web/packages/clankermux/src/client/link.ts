@@ -36,7 +36,12 @@ export type Link =
   | { state: "connecting"; attempt: number }
   /** Connected, and showing `session` as `ATTACHED` described it (its
    * `status` may be `restored` or `exited`), or attached to none. */
-  | { state: "connected"; session: Session | undefined }
+  | {
+      state: "connected";
+      session: Session | undefined;
+      /** Only on the client's link: discovery is unavailable on this connection. */
+      sessionScoped?: true;
+    }
   /** The link ended. `code` and `message` are the error's, when there is
    * one, and `message` the reason a `detach` gave; `exit` is the
    * program's, for `exited`; `close` is the WebSocket's `{ code, reason }`,

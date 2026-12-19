@@ -419,13 +419,7 @@ test("a session-scoped terminal opens without discovery and keeps the final scre
   const worker = await start();
   worker.mount(1, "selected");
   const server = await socket(0);
-  await vi.waitFor(() => {
-    expect(server.bodies(FrameType.Hello)).toHaveLength(1);
-  });
-  server.push(FrameType.Welcome, 0, {
-    ...welcome("i", ENGINE),
-    capabilities: ["session-scoped"],
-  });
+  await server.welcome("i", ENGINE, ["session-scoped"]);
   const channel = await server.opened("selected");
   expect(server.bodies(FrameType.Request)).toEqual([]);
   bootstrap(server, channel, session("selected"));
