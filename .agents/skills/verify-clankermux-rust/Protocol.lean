@@ -1,0 +1,165 @@
+import Wire.Funs
+open Aeneas Aeneas.Std Result proto.frame
+
+def tag (t : FrameType) : Std.U8 := read_discriminant t
+
+private theorem lookupTag (t : FrameType) : tagType (tag t) = some t := by
+  cases t <;> rfl
+
+theorem listedTags (t : FrameType) : t ∈ FrameType.ALL.val ∧ FrameType.ALL.val.length = 19 := by
+  cases t <;> simp [FrameType.ALL]
+
+theorem protocolTags (b : Std.U8) (t : FrameType) : tagType b = some t ↔ tag t = b := by
+  constructor
+  · unfold tagType
+    split <;> intro eq <;> cases eq
+    all_goals apply UScalar.eq_of_val_eq; exact (by assumption : b.val = _).symm
+  · rintro rfl; exact lookupTag t
+
+theorem encodeHeader (t : FrameType) (channel length : Std.U32) :
+    encode_header t channel length = ok (.from
+      ([tag t, 0#u8] ++
+        channel.bv.toLEBytes.map (@UScalar.mk UScalarTy.U8) ++
+        length.bv.toLEBytes.map (@UScalar.mk UScalarTy.U8))
+      (by simp [BitVec.toLEBytes_length])) := by
+  simp [encode_header, tag, UScalar.cast, lift, Array.update, Array.repeat, core.array.Array.index_mut,
+    core.ops.index.IndexMutSlice, core.slice.index.SliceIndexRangeUsizeSlice,
+    core.slice.index.SliceIndexRangeUsizeSlice.index_mut, core.slice.index.Slice.index_mut,
+    core.slice.Slice.copy_from_slice, core.num.U32.to_le_bytes,
+    Slice.len, BitVec.toLEBytes, List.setSlice!, Array.from_slice]
+
+def leWord (xs : List Std.U8) : Std.U32 :=
+  ⟨(BitVec.fromLEBytes (xs.map U8.bv)).setWidth 32⟩
+
+def expectedHeader (bytes : Std.Array Std.U8 (10#usize)) (maxFrame : Std.U64) :
+    core.result.Result Header FrameError :=
+  let tag := bytes.val[0]!
+  match tagType tag with
+  | none => .Err (.UnknownType tag)
+  | some t =>
+    let channel := leWord ((bytes.val.drop 2).take 4)
+    let length := leWord (bytes.val.drop 6)
+    if length.val > maxFrame.val then .Err (.TooLong length maxFrame)
+    else .Ok ⟨t, channel, length⟩
+
+theorem parseHeader (bytes : Std.Array Std.U8 (10#usize)) (maxFrame : Std.U64) :
+    parse_header bytes maxFrame = ok (expectedHeader bytes maxFrame) := by
+  obtain ⟨_ | ⟨tag, _⟩⟩ := bytes
+  casesm* Data.ListN.ListN _ _
+  simp only [parse_header, Std.Array.index_usize, Std.Array.getElem?_Usize_eq]
+  cases ht : tagType tag <;>
+    simp [expectedHeader, Std.Array.val, Data.ListN.ListN.toList, frame.FrameType.from_u8, ht,
+      core.option.Option.ok_or, core.result.Result.Insts.CoreOpsTry.branch, lift,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, apply_ite ok]
+  rfl
+
+private theorem leWordBytes (x : Std.U32) :
+    leWord (x.bv.toLEBytes.map (@UScalar.mk UScalarTy.U8)) = x := by
+  unfold leWord
+  rw [List.map_map]
+  have e : (U8.bv ∘ @UScalar.mk UScalarTy.U8) = id := rfl
+  rw [e, List.map_id]
+  rw [BitVec.fromLEBytes_toLEBytes (by decide)]
+  simp
+
+theorem headerRoundTrip (t : FrameType) (channel length : Std.U32) (m : Std.U64) :
+    Std.bind (encode_header t channel length) (fun h => parse_header h m) = ok
+      (if length.val > m.val then .Err (.TooLong length m) else .Ok ⟨t, channel, length⟩) := by
+  rw [encodeHeader, bind_ok, parseHeader]
+  simp [expectedHeader, lookupTag, BitVec.toLEBytes_length]
+  rw [leWordBytes, leWordBytes]
+
+private theorem splitPrefix {n : Std.Usize} {message : Slice Std.U8}
+    {head : Std.Array Std.U8 n} {tail : Slice Std.U8} (h : message.val = head.val ++ tail.val) :
+    core.slice.Slice.split_at_checked message n = ok (some (head.to_slice, tail)) := by
+  have bound : n.val ≤ message.length := by simp [h]
+  simp [core.slice.Slice.split_at_checked, core.slice.Slice.split_at, bound]
+  constructor <;> apply Slice.ext <;> simp [h]
+
+private theorem shortFrame (message : Slice Std.U8) (limit : Std.U64) (h : message.length < 10) :
+    parse_frame message limit = ok (.Err .Short) := by
+  simp [parse_frame, HEADER_LEN, core.slice.Slice.split_at_checked, not_le.mpr h,
+    core.result.Result.Insts.CoreOpsTry.branch,
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual]
+
+def frameResult (r : core.result.Result Header FrameError) (payload : Slice Std.U8) :
+    core.result.Result (Header × Slice Std.U8) FrameError :=
+  match r with
+  | .Err e => .Err e
+  | .Ok hdr =>
+    if hdr.length.val = payload.length then .Ok (hdr, payload)
+    else .Err (.LengthMismatch hdr.length payload.len)
+
+private theorem framePayload (message : Slice Std.U8) (limit : Std.U64) (head : Std.Array Std.U8 10#usize)
+    (payload : Slice Std.U8) (h : message.val = head.val ++ payload.val) :
+    parse_frame message limit = ok (frameResult (expectedHeader head limit) payload) := by
+  have copy : core.array.TryFromSharedArraySlice.try_from 10#usize head.to_slice = ok (.Ok head) := by
+    simp [core.array.TryFromSharedArraySlice.try_from]
+  simp [parse_frame, HEADER_LEN, splitPrefix h, core.option.Option.ok_or,
+    core.result.Result.Insts.CoreOpsTry.branch, copy, core.result.Result.unwrap, parseHeader]
+  cases expectedHeader head limit <;> simp [frameResult, lift, apply_ite Result.ok,
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual]
+
+private theorem shortOutput (payload : Slice Std.U8) (h : payload.length < 8) :
+    parse_output payload = ok none := by
+  simp [parse_output, OUTPUT_OFFSET_LEN, core.slice.Slice.split_at_checked, not_le.mpr h,
+    proto.core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual]
+
+private theorem outputPayload (payload : Slice Std.U8) (offset : Std.Array Std.U8 8#usize)
+    (bytes : Slice Std.U8) (h : payload.val = offset.val ++ bytes.val) :
+    parse_output payload = ok (some
+      (⟨(BitVec.fromLEBytes (offset.val.map Std.U8.bv)).cast (by simp)⟩, bytes)) := by
+  have copy : core.array.TryFromArrayCopySlice.try_from 8#usize core.marker.CopyU8 offset.to_slice =
+      ok (.Ok offset) := by
+    simp [core.array.TryFromArrayCopySlice.try_from]
+  simp [parse_output, OUTPUT_OFFSET_LEN, splitPrefix h,
+    proto.core.option.Option.Insts.CoreOpsTry_traitTry.branch, copy, core.result.Result.unwrap,
+    lift, core.num.U64.from_le_bytes]
+
+theorem parseFrame (message : Slice Std.U8) (limit : Std.U64) :
+    parse_frame message limit = ok (
+      if h : message.length < 10 then .Err .Short
+      else
+        let head := Std.Array.from (n := 10#usize) (message.val.take 10)
+          (by simp [List.length_take, Nat.min_eq_left (Nat.le_of_not_lt h)])
+        frameResult (expectedHeader head limit) (message.drop 10#usize)) := by
+  split
+  · exact shortFrame message limit (by assumption)
+  · apply framePayload
+    simp [Slice.drop]
+
+theorem parseOutput (payload : Slice Std.U8) :
+    parse_output payload = ok (
+      if h : payload.length < 8 then none
+      else
+        let offset := Std.Array.from (n := 8#usize) (payload.val.take 8)
+          (by simp [List.length_take, Nat.min_eq_left (Nat.le_of_not_lt h)])
+        some (⟨(BitVec.fromLEBytes (offset.val.map Std.U8.bv)).cast (by simp)⟩, payload.drop 8#usize)) := by
+  split
+  · exact shortOutput payload (by assumption)
+  · apply outputPayload
+    simp [Slice.drop]
+
+theorem outputExample :
+    let payload := Slice.from [1#u8, 2#u8, 3#u8, 4#u8, 5#u8, 6#u8, 7#u8, 8#u8, 65#u8] (by scalar_tac)
+    let head := Std.Array.from (n := 10#usize)
+      [0x94#u8, 255#u8, 1#u8, 2#u8, 3#u8, 4#u8, 9#u8, 0#u8, 0#u8, 0#u8] (by simp)
+    let message := Slice.from (head.val ++ payload.val) (by simp [payload]; scalar_tac)
+    parse_frame message (9#u64) = ok (.Ok (⟨.Output, 0x04030201#u32, 9#u32⟩, payload)) ∧
+    parse_output payload = ok (some (0x0807060504030201#u64, Slice.from [65#u8] (by scalar_tac))) := by
+  intro payload head message
+  have frame := framePayload message (9#u64) head payload rfl
+  have body := outputPayload payload (.from [1#u8, 2#u8, 3#u8, 4#u8, 5#u8, 6#u8, 7#u8, 8#u8]
+    (by simp)) (Slice.from [65#u8] (by scalar_tac)) rfl
+  exact ⟨frame, body⟩
+
+theorem missingOffset :
+    let payload := Slice.from [65#u8] (by scalar_tac)
+    let head := Std.Array.from (n := 10#usize)
+      [0x94#u8, 0#u8, 1#u8, 0#u8, 0#u8, 0#u8, 1#u8, 0#u8, 0#u8, 0#u8] (by simp)
+    let message := Slice.from (head.val ++ payload.val) (by simp [payload]; scalar_tac)
+    parse_frame message (1#u64) = ok (.Ok (⟨.Output, 1#u32, 1#u32⟩, payload)) ∧
+    parse_output payload = ok none := by
+  intro payload head message
+  exact ⟨framePayload message (1#u64) head payload rfl, shortOutput payload (by simp [payload])⟩

@@ -18,12 +18,20 @@ export LEAN_PATH="$out:$tools/dist/backends/lean/.lake/build/lib/lean:$(cat "$to
 
 cp crates/server/src/{stream,attach}.rs "$out/"
 cp -R crates/proto/src "$out/proto"
+mkdir "$out/vectors"
+cp crates/proto/vectors/messages.json "$out/vectors/"
 (cd "$out" && sha256sum stream.rs attach.rs proto/{limits,frame,message}.rs && python3 "$skill/turn.py")
-proto_hash=$(cd "$out" && sha256sum proto/*.rs | sha256sum | cut -d' ' -f1)
-proto=$(cargo rustc --lib --locked --ignore-rust-version -p proto --message-format=json -- \
-  -Zalways-encode-mir -Cmetadata="$proto_hash" |
-  jq -r 'select(.target.name == "proto") | .filenames[] | select(endswith(".rmeta"))')
-test -f "$proto"
+proto_hash=$(cd "$out" && sha256sum proto/*.rs vectors/messages.json | sha256sum | cut -d' ' -f1)
+cargo rustc --lib --locked --ignore-rust-version -p proto --message-format=json -- \
+  -Zalways-encode-mir -Cmetadata="$proto_hash" >"$out/build.json"
+metadata() {
+  local file
+  file=$(jq -r --arg name "$1" \
+    'select(.target.name == $name) | .filenames[] | select(endswith(".rmeta"))' "$out/build.json")
+  test -f "$file" || { echo "Expected one $1 metadata file" >&2; return 1; }
+  echo "$file"
+}
+proto=$(metadata proto)
 args=()
 for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
   args+=(-L "dependency=$dir")
@@ -37,31 +45,62 @@ charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
   --start-from crate::roots --include core::option::_::branch --include proto::limits::cap \
   --include proto::frame::OUTPUT_OFFSET_LEN -- \
   --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" entry.rs
-aeneas -filter-trait-methods -backend lean -split-files -dest Model Model.llbc > extraction.log 2>&1 || {
-  tail -20 extraction.log
-  exit 1
+translate() {
+  local model=$1 log=$1.log
+  shift
+  aeneas -filter-trait-methods -backend lean -split-files -dest "$model" "$model.llbc" > "$log" 2>&1 || {
+    tail -20 "$log"
+    exit 1
+  }
+  for name in "$@"; do
+    lean -DwarningAsError=true -o "$model/$name.olean" "$model/$name.lean"
+  done
 }
-for name in TypesExternal Types FunsExternal Funs; do
-  lean -DwarningAsError=true -o "Model/$name.olean" "Model/$name.lean"
-done
+translate Model TypesExternal Types FunsExternal Funs
 
 lean -DwarningAsError=true -o Proof.olean Proof.lean
 lean -DwarningAsError=true -o Frames.olean Frames.lean
-for claim in initGood addMarkers addGood historyGood appendMarkers retained \
+audit() {
+  local file=$1 claim axioms
+  shift
+  for claim in "$@"; do
+    echo "#print axioms $claim" >> "$file.lean"
+    axioms="propext, Classical.choice, Quot.sound"
+    if [[ $claim == seqPredicate || $claim == exitCopies ]]; then axioms="propext, Quot.sound"; fi
+    echo "'$claim' depends on axioms: [$axioms]" >> "$file.expected"
+  done
+  lean -DwarningAsError=true "$file.lean" | tee "$file.audit"
+  diff -u "$file.expected" "$file.audit"
+}
+audit Batch initGood addMarkers addGood historyGood appendMarkers retained \
   historyBytes byteCursors byteWitness resizeWitness capacityWitness ringSplit readSlices readWitness \
   markerOrder seqPredicate markerCap seqAt markersAfter cursorWitness \
   historyMarkers latestSequence replayMarkers replayComplete replayWitness missingByteWitness \
   frameLimits iteratorView iteratorTake peekOffset exitCopies drainMarkers pullOutput frameStep \
   FrameExample.linkedSteps FrameExample.exitStep \
   batchUnique replayBatch FrameExample.batchWitness \
-  constructSuccess appendSuccess markerSuccess ownedRead byteBefore copyWitness pageWitness; do
-  echo "#print axioms $claim" >> Batch.lean
-  axioms="propext, Classical.choice, Quot.sound"
-  if [[ $claim == seqPredicate || $claim == exitCopies ]]; then axioms="propext, Quot.sound"; fi
-  echo "'$claim' depends on axioms: [$axioms]" >> expected
+  constructSuccess appendSuccess markerSuccess ownedRead byteBefore copyWitness pageWitness
+
+for dep in schemars serde serde_json; do
+  externs+=(--extern "$dep=$(metadata "$dep")")
 done
-lean -DwarningAsError=true Batch.lean | tee audit.log
-diff -u expected audit.log
+mkdir Wire
+cp "$skill/Wire/FunsExternal.lean" Wire/
+cp "$skill/Protocol.lean" .
+charon rustc --preset aeneas --sysroot default --dest-file Wire.llbc \
+  --start-from crate::frame::encode_header --start-from crate::frame::FrameType::ALL \
+  --start-from crate::frame::parse_frame --start-from crate::frame::parse_output \
+  --opaque crate::frame::_::from_u8 --include core::option::_::branch -- \
+  --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
+translate Wire Types FunsExternal Funs
+
+rustc --edition 2024 --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" \
+  "${args[@]}" "$skill/verify-wire.rs" -o verify-wire
+./verify-wire
+audit Protocol BitVec.toLEBytes_getElem_testBit BitVec.fromLEBytes_getElem listedTags protocolTags \
+  encodeHeader parseHeader headerRoundTrip parseFrame parseOutput \
+  outputExample missingOffset
 cmp stream.rs "$repo/crates/server/src/stream.rs"
 cmp attach.rs "$repo/crates/server/src/attach.rs"
 diff -qr proto "$repo/crates/proto/src"
+cmp vectors/messages.json "$repo/crates/proto/vectors/messages.json"
