@@ -1,8 +1,40 @@
 # Protocol v2 rules
 
+Start with the promise in [PROTOCOL.md](../PROTOCOL.md). The index below
+points to its model, implementation and independent checks. The Rust catalog
+and protocol prose still define the parts not yet specified in Lean.
+
+| Contract | Where to look |
+| --- | --- |
+| [Wire and limits](coverage/wire.md) | Frame tags, headers, binary payloads, decoder and default limits |
+| [JSON and discovery](coverage/json.md) | Conventions, payloads, method signatures, schemas and generated types |
+| [Connection](coverage/connection.md) | Carriers, handshake, access, request lifetimes and errors |
+| [Sessions](coverage/sessions.md) | Creation, commands, logs, process exit, removal, persistence and shutdown |
+| [Events](coverage/events.md) | Session views, subscription, status and acknowledgement |
+| [Attachments](coverage/attachments.md) | History, opening, snapshot cuts, stream finality, gaps and closing |
+| [Clients and input](coverage/client.md) | Bootstrap, terminal effects, PTY writes, size and queries |
+| [Reads and waits](coverage/reads.md) | Screen, command marks, text pages, search and deadlines |
+
+**Open** marks a missing law or Rust proof. **Counterexample** marks
+observed behavior that conflicts with the written contract. Neither is
+evidence of conformance.
+
+The [Rust verification skill](../.agents/skills/verify-clankermux-rust/SKILL.md)
+also checks implementation lemmas against local models. A lemma, a schema
+comparison or a [live test](../.agents/skills/verify-clankermux/features/README.md)
+alone does not establish conformance. Test links name ways to check a path,
+not a receipt for a particular revision.
+
+When changing a promise, update the relevant row. Split it if only part
+has a proof. Link the Lean law, the actual Rust operation and caller,
+the audited theorem and its assumptions. Identify missing steps between
+them. Review changes to the prose and any removals against the previous
+contract: a renderer can check region names, not the meaning of a paragraph.
+
+## Stream finality
+
 [Finality.lean](V2/Finality.lean) defines [stream finality](../PROTOCOL.md#stream-finality).
-Edit `step` there, not the table. The Rust catalog and surrounding prose
-still define the wire format and other behavior.
+Edit `step` there, not the table.
 
 ## Regenerate and check
 
@@ -22,8 +54,9 @@ Before merging changes to the model, exporter, pin or export, run
 `spec/check.sh` and review the diff. It checks the proofs, evaluates the
 examples against independent expectations and compares a fresh export
 byte for byte. Normal builds and CI use the [committed JSON](V2/finality.json).
-`cargo xtask protocol --check` checks each rule's generated region against
-that file, not against Lean. Updating both by hand can pass that check.
+`cargo xtask protocol --check` requires every [declared region](../xtask/src/main.rs)
+exactly once and checks each rule against that file, not against Lean.
+Editing the JSON and the reference together can pass that check.
 
 ## What the checks cover
 

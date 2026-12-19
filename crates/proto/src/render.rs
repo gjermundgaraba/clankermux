@@ -63,7 +63,13 @@ impl Rule {
     }
 }
 
-pub fn splice(doc: &str, catalog: &Catalog, exports: &[&str]) -> Result<String, String> {
+pub fn splice(
+    doc: &str,
+    catalog: &Catalog,
+    exports: &[&str],
+    expected: &[&str],
+) -> Result<String, String> {
+    let mut missing: BTreeSet<_> = expected.iter().copied().collect();
     let mut rules = BTreeMap::new();
     for export in exports {
         let rule: Rule =
@@ -96,6 +102,9 @@ pub fn splice(doc: &str, catalog: &Catalog, exports: &[&str]) -> Result<String, 
         if mark(&rest[line_end..end], BEGIN).is_some() {
             return Err(format!("{what}: a mark inside the region"));
         }
+        if !missing.remove(what) {
+            return Err(format!("unexpected or repeated generated region {what:?}"));
+        }
         out.push_str(&rest[..line_end]);
         if let Some(id) = what.strip_prefix("rule ") {
             let reference = rules
@@ -113,6 +122,9 @@ pub fn splice(doc: &str, catalog: &Catalog, exports: &[&str]) -> Result<String, 
     }
     if let Some(id) = rules.keys().next() {
         return Err(format!("missing generated region for rule {id}"));
+    }
+    if let Some(name) = missing.first() {
+        return Err(format!("missing generated region {name:?}"));
     }
     out.push_str(rest);
     Ok(out)
