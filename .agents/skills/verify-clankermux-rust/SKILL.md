@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -21,7 +21,7 @@ On each change run:
 .agents/skills/verify-clankermux-rust/check.sh
 ```
 
-[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment, wait, VT, registry, protocol and native snapshot sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [event replay](Journal.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
+[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment, wait, VT, registry, reader, protocol and native snapshot sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [plain tail prefixes](Tail.lean), [event replay](Journal.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
 
 Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and Model.log, Wire.log or Plain.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
@@ -110,6 +110,20 @@ Both scans advance the raw offset by the chunk length. Require the same bounds a
 
 [The model](Model/FunsExternal.lean) checks the bounds of an unused prefix drain, applies the retain closure and writes back a mutable slice iterator. The predicate returns the same capture for every run. The pinned library rejects vector insertion at length, unlike Rust. The entry translation uses a local insertion contract allowing equality. Check with `set_option pp.fullNames true in #print entry.plain.Plain.drop_front` in a scratch Lean file importing Model.Funs: the call must use `entry.alloc.vec.Vec.insert`. Inserting at zero into an empty vector matters when trimming a single run.
 
+### Plain tail prefixes
+
+The [tail and record reader](../../../crates/server/src/read.rs) can copy a block of printable ASCII at one JSON byte per character. A quote or backslash would cost two, so the fast path must stop before it. [The proof](Tail.lean) reuses the scanner's two prefix loops with this reader's own predicate.
+
+| Claim | Result |
+| --- | --- |
+| `Tail.fresh` | Start with empty text, no pending bytes, zero charge, Ground and the supplied previous byte and cut flag. |
+| `Tail.plainPredicate`, `Tail.plain` | Take exactly the longest prefix of bytes 32–126 excluding 34 and 92. Append the corresponding ASCII, charge one per byte and remember the last byte, keeping the old one for an empty prefix. Do not change the scanner, pending bytes or cut flag. |
+| `Tail.window` | For consumed < max and json ≤ budget, apply that rule to at most the smaller of the remaining allowances. Both consumed plus the returned count and the new JSON charge fit their budgets. |
+
+For a direct plain call require the starting charge plus the accepted length to fit usize. [Shared library contracts](Library.lean) check both range comparisons and propagate Option failure. [The string model](Model/FunsExternal.lean) accepts only ASCII in the conversion and string append, and the proof rules out those model failures. Assume representable UTF-8 string length after appending and successful allocation. The charge alone cannot guarantee either.
+
+Compare the selected fields, constructor, plain method and two statements in [read.py](read.py) against server-read.rs and the generated read.rs. The plain_window adapter returns the count before the caller advances. The digest guards the rest of the reader. This does not prove when the fast path runs, how the slow path handles UTF-8 and controls, rollback, page reassembly or the serialized reply size. Keep the [JSON oracle](../../../crates/proto/src/tests.rs) and real reader tests.
+
 ### Event replay
 
 A reconnecting subscriber needs every event after its cursor. Getting just the newest events could silently skip a session change. Check [the registry](../../../crates/server/src/registry.rs) against [the protocol](../../../PROTOCOL.md#events) and [the proof](Journal.lean).
@@ -178,7 +192,7 @@ Trace the callers separately. Both `encode_parts` and `encode_json_frame` call t
 
 The audited Aeneas lemmas `BitVec.toLEBytes_getElem_testBit` and `BitVec.fromLEBytes_getElem` specify bit order: bit j of byte i is bit 8i+j of the word. Check `Short` before `UnknownType` before `TooLong` before `LengthMismatch`, including the exact error fields. This precedence comes from Rust, not a requirement on other implementations.
 
-Aeneas cannot translate the lifetime constraints in the iterator search in `FrameType::from_u8`. The parser proofs assume the tag table. [The Rust probe](verify-wire.rs) checks the real lookup against ALL by discriminant for all 256 bytes on each run. Don't accept the Lean results without it. The remaining [external functions](Wire/FunsExternal.lean) model the option residual and a checked split at the supplied index using Aeneas's slice split.
+Aeneas cannot translate the lifetime constraints in the iterator search in `FrameType::from_u8`. The parser proofs assume the tag table. [The Rust probe](verify-wire.rs) checks the real lookup against ALL by discriminant for all 256 bytes on each run. Don't accept the Lean results without it. The [shared contract](Library.lean) handles the option residual. The [wire model](Wire/FunsExternal.lean) checks a split at the supplied index using Aeneas's slice split.
 
 These claims do not check direction, channel policy, JSON or the complete output writer. Aeneas rejects nested borrows in `encode_parts`. Run `cargo test --locked -p proto` for the [vectors](../../../crates/proto/src/tests.rs) and [properties](../../../crates/proto/src/props.rs). The Rust probe checks a concrete example: channel 0x04030201, offset 0x0807060504030201 and data abcd at three different splits must give `94 00 01 02 03 04 0c 00 00 00 01 02 03 04 05 06 07 08 61 62 63 64` in hex.
 
@@ -218,7 +232,7 @@ For buffer B and position P, a complete header needs ten bytes at P. The first t
 | `stepFrontier` | From P, scan to the first complete FINISH (6), image payload (9) or PAGE (3). Return its end for 6 or 9. For 3 continue with the rule below. |
 | `lookFrontier` | After PAGE, skip complete unknown records (0 or above 10). Include placements (10) through the end. For tags 1–9 require only a complete header and return its **start**, which may be P itself. |
 
-Each scan returns None at the first missing required byte. Continuing consumes at least ten bytes. The [library model](Plain/FunsExternal.lean) assumes the widths of u16 and u32, inclusive range membership using the supplied comparisons and Option failure propagation. This does not prove snapshot validity, checksum or version checks, FFI behavior, page application, compaction, capture consistency, rendering or browser behavior. Run `ZIG=$(mise which zig) cargo test --locked -p ghostty-vt` for real snapshots, including Kitty image history in chunks of 1, 7 and 4,096 bytes.
+Each scan returns None at the first missing required byte. Continuing consumes at least ten bytes. The [library model](Plain/FunsExternal.lean) assumes the widths of u16 and u32. [Shared contracts](Library.lean) handle inclusive range membership using the supplied comparisons and propagate Option failure. This does not prove snapshot validity, checksum or version checks, FFI behavior, page application, compaction, capture consistency, rendering or browser behavior. Run `ZIG=$(mise which zig) cargo test --locked -p ghostty-vt` for real snapshots, including Kitty image history in chunks of 1, 7 and 4,096 bytes.
 
 ### Assumptions
 
@@ -291,5 +305,7 @@ Feed two ESC bytes from Ground: expect Escape then Sequence. Return Sequence for
 In `Wait.Example.singleRun`, trim 262,145 copies of x starting at raw offset 100. Expect 131,072 bytes and just one run starting at (0, 131173). Feed nine more bytes without a gap. Expect a prior length of 131,072 and scanned offset 262254. Try retaining starts equal to the cut: a cut exactly on a run must not duplicate its start. For `Wait.Example.gapExample`, scan `ady!ready` from 100 after a gap. Expect new text only, with the match at [4, 9) mapping to raw offsets (104, 109). Skip the reset and try again with old text `re` followed by an unfinished OSC.
 
 For `Journal.Example.replay` use count 3 and max_frame 4. Journal inputs of lengths 2, 2 and 4 fit exactly. Adding 3 leaves just the last two frames, with cursor (3, 4). These are sample byte vectors, not wire frames. After 2 selects replay. After 1 must signal a gap **and** suppress replay. Change `(!gap).then_some(after)` to `(!gap || same).then_some(after)` to break just that second requirement. Also try a duplicate request from another incarnation: it must fail rather than report a gap.
+
+For `Tail.Example.beforeQuote` pass 16 copies of x followed by a quote with budget 17. Expect 16 bytes and no further fast progress on the quote. Also try a quote then aa with budget 3: the slow path spends two on the quote, leaving room for only one a. Replace `budget - self.json` with `budget` to break that bound.
 
 A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and advance the sync revision only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.

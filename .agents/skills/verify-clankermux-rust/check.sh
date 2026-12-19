@@ -17,6 +17,7 @@ echo "Checking in $out"
 export LEAN_PATH="$out:$tools/dist/backends/lean/.lake/build/lib/lean:$(cat "$tools/leanpath")"
 
 cp crates/server/src/{stream,attach,wait,vt,registry}.rs "$out/"
+cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
 (cd "$out" && python3 "$skill/snapshot.py" && sha256sum native.rs snapshot.rs)
 cp -R crates/proto/src "$out/proto"
@@ -24,10 +25,11 @@ mkdir "$out/vectors"
 cp crates/proto/vectors/messages.json "$out/vectors/"
 (
   cd "$out"
-  sha256sum stream.rs attach.rs wait.rs vt.rs registry.rs proto/{limits,frame,message}.rs
+  sha256sum stream.rs attach.rs wait.rs vt.rs registry.rs server-read.rs proto/{limits,frame,message}.rs
   python3 "$skill/turn.py"
   python3 "$skill/plain.py"
   python3 "$skill/event.py"
+  python3 "$skill/read.py"
 )
 proto_hash=$(cd "$out" && sha256sum proto/*.rs vectors/messages.json | sha256sum | cut -d' ' -f1)
 cargo rustc --lib --locked --ignore-rust-version -p proto --message-format=json -- \
@@ -46,12 +48,13 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Journal.lean,Frames.lean,Batch.lean} .
+cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Journal.lean,Tail.lean,Frames.lean,Batch.lean} .
 mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
 charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
   --start-from crate::roots --start-from crate::plain::_::resolve \
   --start-from crate::plain::_::scan --start-from crate::plain::_::trim \
+  --start-from crate::read::_::new --start-from crate::read::_::plain_window \
   --start-from crate::journal::init --start-from crate::journal::_::emit \
   --start-from crate::journal::_::subscribe --include core::bool::_::then_some \
   --include core::option::_::default --include core::option::_::branch --include proto::limits::cap \
@@ -68,6 +71,7 @@ translate() {
     lean -DwarningAsError=true -o "$model/$name.olean" "$model/$name.lean"
   done
 }
+lean -DwarningAsError=true -o Library.olean Library.lean
 translate Model TypesExternal Types FunsExternal Funs
 
 lean -DwarningAsError=true -o Proof.olean Proof.lean
@@ -107,6 +111,8 @@ audit Trim Wait.runPredicate Wait.rawOffset Wait.resolveOffsets Wait.resolveLive
   Wait.retainPredicate Wait.dropFront Wait.trimWriter Wait.limit Wait.belowLimit Wait.trimText \
   Wait.contiguous Wait.afterGap Wait.Example.gapExample Wait.Example.singleRun
 
+audit Tail Tail.fresh Tail.plainPredicate Tail.plain Tail.window Tail.Example.beforeQuote
+
 audit Journal Journal.evict Journal.nextLeast Journal.nextNumbers Journal.initial Journal.emit \
   Journal.retainedSuffix Journal.exactFiltering Journal.cursor Journal.subscribe Journal.Example.replay
 
@@ -144,6 +150,7 @@ audit Snapshot scannerRoom headerLen envelopeLen recordShort recordFull lookFron
   readyFrontier stepFrontier SnapshotExample.lookahead SnapshotExample.firstReady
 
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
+cmp server-read.rs "$repo/crates/server/src/read.rs"
 cmp registry.rs "$repo/crates/server/src/registry.rs"
 cmp wait.rs "$repo/crates/server/src/wait.rs"
 cmp vt.rs "$repo/crates/server/src/vt.rs"
