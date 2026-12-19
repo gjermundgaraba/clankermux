@@ -132,3 +132,31 @@ def core.option.Option.Insts.CoreCmpPartialEqOption.eq
 
 def alloc.vec.Vec.Insts.CoreDefaultDefault.default (T : Type _) :
     Result (alloc.vec.Vec T) := ok (alloc.vec.Vec.new T)
+
+def alloc.vec.Vec.drain {T : Type} (A : Type) {R : Type}
+    (bounds : core.ops.range.RangeBounds R Std.Usize) (v : alloc.vec.Vec T) (r : R) :
+    Result (alloc.vec.drain.Drain T A × alloc.vec.Vec T) := do
+  let first ← bounds.start_bound r
+  let last ← bounds.end_bound r
+  match first, last with
+  | .Unbounded, .Excluded n =>
+    if n.val ≤ v.val.length then ok (v.val.take n.val, ⟨Slice.from (v.val.drop n.val) (by scalar_tac)⟩)
+    else fail .panic
+  | _, _ => fail .panic
+
+def alloc.vec.Vec.retain {T : Type} (_ : Type) {P : Type} (f : core.ops.function.FnMut P T Bool)
+    (v : alloc.vec.Vec T) (p : P) : Result (alloc.vec.Vec T) := do
+  let xs ← v.val.filterM (fun x => f.call_mut p x >>= fun result => ok result.1)
+  if h : xs.length ≤ Std.Usize.max then ok (.from xs h) else fail .panic
+
+def MutAVec.Insts.CoreIterTraitsCollectIntoIteratorMutATIterMut.into_iter {T : Type}
+    (_ : Type) (v : alloc.vec.Vec T) :
+    Result (core.slice.iter.IterMut T × (core.slice.iter.IterMut T → alloc.vec.Vec T)) :=
+  ok (⟨v.slice, 0⟩, fun it => ⟨it.slice⟩)
+
+def entry.alloc.vec.Vec.insert {T : Type} (v : alloc.vec.Vec T) (i : Std.Usize) (x : T) : Result (alloc.vec.Vec T) :=
+  if i.val ≤ v.length then
+    if h : v.length < Std.Usize.max then
+      ok (.from (v.val.insertIdx i x) (List.length_insertIdx_le_succ.trans (Nat.succ_le_of_lt h)))
+    else fail .maximumSizeExceeded
+  else fail .arrayOutOfBounds

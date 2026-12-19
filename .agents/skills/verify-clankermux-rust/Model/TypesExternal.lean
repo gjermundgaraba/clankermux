@@ -9,3 +9,5 @@ structure VecDeque (T A : Type) where
 end alloc.collections.vec_deque
 
 abbrev core.iter.adapters.peekable.Peekable (I _ : Type) := I
+
+abbrev alloc.vec.drain.Drain (T _A : Type) := List T

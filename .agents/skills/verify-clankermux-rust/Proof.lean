@@ -51,7 +51,7 @@ theorem checkedDiff {ty} (x y : UScalar ty) (h : y.val ≤ x.val) :
 theorem castVal (n : Std.Usize) : (UScalar.cast .U64 n).val = n.val :=
   UScalar.cast_val_mod_pow_greater_numBits_eq .U64 n System.Platform.numBits_le
 
-private theorem satVal {ty} (x y : UScalar ty) :
+theorem satVal {ty} (x y : UScalar ty) :
     (UScalar.saturating_sub x y).val = x.val - y.val := by
   have hx := x.hBounds
   simp only [UScalar.saturating_sub, UScalar.val, BitVec.toNat_ofNat, Nat.zero_max]
