@@ -255,7 +255,7 @@ async fn clients_converge_through_delay_and_cuts() {
     let mut sessions = Vec::new();
     for n in 0..SESSIONS {
         let script = format!(
-            "i=0; while [ $i -lt 300 ]; do echo \"line $i of session {n}\"; i=$((i+1)); sleep 0.01; done; echo DONE-{n}; exec cat"
+            "i=0; while [ $i -lt 300 ]; do echo \"line $i of session {n}\"; i=$((i+1)); sleep 0.01; done; printf DONE-{n}; exec cat"
         );
         let session: Session = control
             .call(
@@ -379,7 +379,7 @@ async fn a_small_ring_turns_a_long_cut_into_a_snapshot() {
     }
     assert!(typed, "the typed loop never ran");
     proxy.paused.store(false, Ordering::Relaxed);
-    type_line("printf 'DO%sNE\\n' ''").await.unwrap();
+    type_line("printf 'DO%sNE' ''").await.unwrap();
     let (screen, seen) = tokio::task::spawn_blocking(move || client.join().unwrap())
         .await
         .unwrap();
