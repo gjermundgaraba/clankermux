@@ -1,11 +1,11 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream byte retention, wrapped reads, offsets, marker numbering, eviction, resume decisions, seq_at, markers_after or proto::cap, or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream byte retention, wrapped reads, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after or proto::cap, or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
 
-Replaying the wrong bytes or missing a resize can corrupt a returning viewer’s terminal. Check retained bytes, reads across the ring wrap and markers over arbitrary finite histories of successful calls. Also run [the Rust history oracle](../verify-stream-retention/SKILL.md): it checks reads and marker queries against a complete event log on bounded inputs.
+Replaying the wrong bytes or missing a resize can corrupt a returning viewer’s terminal. Check that a cursor passes both retention checks exactly when the stream can supply every missing byte and marker. The proof compares the two reads with arbitrary finite histories of successful calls. Also run [the Rust history oracle](../verify-stream-retention/SKILL.md): it checks reads and marker queries against a complete event log on bounded inputs.
 
 ## Run from the repository root
 
@@ -23,11 +23,13 @@ On each change run:
 
 [The check](check.sh) copies stream.rs and limits.rs, builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon, runs Charon and Aeneas, then checks [Proof.lean](Proof.lean). It prints the fresh working directory and both source hashes. The limits.rs hash is part of the proto build key so a copy with an old modification time cannot reuse a different conversion.
 
-Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and extraction.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
+Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and extraction.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
 ## Coverage
 
-Last verified source: `bf381557c78150909cdaa99e9038e7fd2ebe597e`. Compare [Stream](../../../crates/server/src/stream.rs), [proto::cap](../../../crates/proto/src/limits.rs) and [the protocol](../../../PROTOCOL.md#stream-offsets-and-markers) with that revision. Check [registry creation](../../../crates/server/src/registry.rs), [session updates](../../../crates/server/src/session.rs), [wait cursors](../../../crates/server/src/wait.rs), [attachment replay](../../../crates/server/src/attach.rs) and [tail reads](../../../crates/server/src/read.rs). Look for new writers, not only edits to the methods below. [entry.rs](entry.rs) selects the methods for translation. Its sample arguments don't constrain the theorems.
+Last verified source: `dd3d5963aa20fcafa62499ca2bccea66beaf44bc`. Compare [Stream](../../../crates/server/src/stream.rs), [proto::cap](../../../crates/proto/src/limits.rs) and [the protocol](../../../PROTOCOL.md#stream-offsets-and-markers) with that revision. Check [registry creation](../../../crates/server/src/registry.rs), [session updates](../../../crates/server/src/session.rs), [wait cursors](../../../crates/server/src/wait.rs), [attachment replay](../../../crates/server/src/attach.rs) and [tail reads](../../../crates/server/src/read.rs). Look for new writers, not only edits to the methods below. [entry.rs](entry.rs) selects the methods for translation. Its sample arguments don't constrain the theorems.
+
+Review `Reachable` in [Proof.lean](Proof.lean). It tracks the original limits, all appended bytes and all marker additions, including evicted entries. The expected sequence is the number of earlier additions plus one. The offset is the number of bytes appended so far. Neither comes from the stored marker. Keep every successful writer in the history, without assuming what it should store.
 
 | Audited claim | What it checks |
 | --- | --- |
@@ -39,6 +41,11 @@ Last verified source: `bf381557c78150909cdaa99e9038e7fd2ebe597e`. Compare [Strea
 | `addMarkers` | On a queue within its limit, each successful add_marker preserves the limit, advances the sequence by one and keeps exactly the newest entries that fit. This includes the new marker with the supplied kind and current Stream offset if the limit is positive. The full ordered marker records are compared, not just their numbers. |
 | `appendMarkers` | Each successful append preserves the marker limit and latest number and removes exactly the leading markers strictly before the resulting ring start. A marker at the start stays. |
 | `retained` | For every reachable state and u64 cursor, markers_retained_after succeeds and returns whether the number missed fits in the retained count. A future cursor misses zero; attach separately rejects future markers for the current incarnation. |
+| `historyMarkers` | The marker limit stays fixed. The queue contains the entire original marker history minus one prefix. The number lost is the larger of the count strictly before the retained byte start and the count over the marker limit. Overlapping losses count once. |
+| `latestSequence` | The getter used by the [live session cursor](../../../crates/server/src/session.rs) returns the total number of marker additions, including evicted ones. |
+| `replayMarkers` | For any marker cursor up to the latest, the retention check passes exactly when the cursor covers every lost marker. The iterator starts after the larger of the cursor and the number lost. On failure the result is strictly shorter than the requested suffix. |
+| `replayComplete` | For any byte position and ring split, if the byte total fits a u64 and the marker cursor is not in the future, the byte bounds and marker check pass together exactly when reading to the end returns the complete byte suffix and the complete ordered marker suffix with payloads. |
+| `replayWitness`, `missingByteWitness` | Append `A`, resize to 80 then 90 columns, append `B`. With both limits one, cursor (1,1) gets `B` and the second resize. Cursor (1,0) lacks a marker. With room for both markers, (0,0) lacks a byte. Both witnesses construct a history and apply the replay theorem. |
 | `markerOrder` | Retained marker offsets never decrease or exceed the number of bytes written. |
 | `seqPredicate` | The partition search tests whether the marker offset is at most the queried byte position and leaves its captured value unchanged. |
 | `seqAt` | For every u64 byte position, `seq_at` returns the last evicted sequence (zero if none) plus the number of retained markers through that byte position, including every tie. |
@@ -49,6 +56,8 @@ Last verified source: `bf381557c78150909cdaa99e9038e7fd2ebe597e`. Compare [Strea
 | `readWitness` | After appending `AB` to a two-byte ring, a split at 1 gives `A` then `B` for the full read. Starting at 3 is invalid. Reading from 1 to 0 succeeds with no bytes. |
 | `resizeWitness` | With both limits one, new, resize and append of one byte succeed. The sole marker is exactly at the resulting ring start and cursor zero passes the marker check. |
 | `capacityWitness` | At limit zero an addition succeeds and retains nothing. At limit one, two resizes at the same offset succeed and leave only sequence 2. |
+
+The replay theorem combines the extracted stream methods at one state. It checks neither the caller’s branching nor whether the client really observed that cursor. It does not cover incarnation checks, snapshot choice or how the server interleaves markers and bytes on the wire.
 
 The protocol promises at least the configured byte tail. The proof checks the stronger rule used by Stream and the Rust oracle. Each operation is one exclusive call. Success means the extracted model returns `ok` with checked arithmetic. This excludes failures and wrapping release executions. Extraction uses Charon 0.1.322, [Aeneas 2e3d448](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.11.23-2e3d448) and Lean 4.36.0. It uses Rust nightly-2026-09-17 with rustc-dev and ignores the workspace minimum Rust version only for this build.
 
@@ -79,5 +88,7 @@ With byte limit 3 and marker limit 2, append one byte, resize to 80 columns, app
 - Use a strict comparison in `seq_at`: position 2 gives 1 instead of 3. Return only the retained count through the position: position 0 gives 0 instead of 1.
 - Skip the first successor in `markers_after`: cursor 2 misses the 100-column resize. Limit the input to `proto::cap` to one inside limits.rs: cursor 1 loses the 90-column resize. Keep the original modification time and check that the generated body in Funs.lean still changes.
 - Treat a future cursor as zero. Query u64::MAX directly: it must yield nothing. The bounded Rust oracle only queries up to the latest sequence.
+
+To challenge replay, use byte limit 8 and marker limit 2. Append `abcde`, resize to 80 then 90 columns, append `fgh`, resize to 100, then append `ijklm`. Cursor (5,1) must get `fghijklm` and resizes 2 and 3. Cursor (5,0) must fail the marker check. Return the retained count from `latest_seq()` instead of the total: it gives 2 instead of 3. After restoring the getter, append `n`. Byte eviction and marker capacity now overlap: two markers are gone, not three. Cursor (6,2) must get `ghijklmn` and resize 3.
 
 A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and advance the sync revision only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.

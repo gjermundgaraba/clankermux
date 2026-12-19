@@ -1,6 +1,6 @@
 ---
 name: verify-stream-retention
-description: Check the Rust stream against a complete output history when changing byte retention, resize markers, ring limits, resume cursors, seq_at, markers_after or proto::cap. Use for bounded verification and property-based testing of Clankermux replay.
+description: Check the Rust stream against a complete output history when changing byte retention, resize markers, ring limits, resume cursors, latest_seq, seq_at, markers_after or proto::cap. Use for bounded verification and property-based testing of Clankermux replay.
 ---
 
 # Verify stream retention
@@ -27,7 +27,7 @@ Read [Stream, offsets and markers](../../../PROTOCOL.md#stream-offsets-and-marke
 - `offset` counts all bytes. `retained_start` identifies the oldest byte that fits. `read` through `read_slices` must deliver each retained suffix exactly, including the empty suffix at the end. The test also queries one position beyond each boundary when possible.
 - `latest_seq` counts every marker. `markers_after` must return the retained sequence numbers and offsets in order for every marker cursor from zero to the latest. Markers at the first retained offset count, even when several resizes share that offset. At each queried byte offset, `seq_at` must count markers through that offset, with the last evicted sequence as its lower bound. `markers_retained_after` must reject any gap missing a marker.
 
-For byte retention, wrapped reads, offsets, marker numbering, eviction, the marker retention decision, `seq_at`, `markers_after` and [proto::cap](../../../crates/proto/src/limits.rs), also run [the Aeneas proofs](../verify-clankermux-rust/SKILL.md). The Rust oracle stops at the latest marker and omits payloads. The proof also checks future cursors and full marker records. Neither covers exit ordering, counter overflow in production, concurrent clients, snapshot choice or delivery over the wire. Run [attach-resume](../verify-clankermux/features/attachments.md) for the viewer's outcome.
+For byte retention, wrapped reads, offsets, marker numbering, eviction, the marker retention decision, `latest_seq`, `seq_at`, `markers_after` and [proto::cap](../../../crates/proto/src/limits.rs), also run [the Aeneas proofs](../verify-clankermux-rust/SKILL.md). The Rust oracle stops at the latest marker and omits payloads. The proofs also check full marker records against the entire history. They check individual queries for future marker cursors but exclude those cursors from replay. Neither covers exit ordering, counter overflow in production, concurrent clients, snapshot choice or delivery over the wire. Run [attach-resume](../verify-clankermux/features/attachments.md) for the viewer's outcome.
 
 ## Investigate and maintain
 
