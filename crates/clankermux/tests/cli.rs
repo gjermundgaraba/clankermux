@@ -246,6 +246,26 @@ async fn attach_types_and_detaches() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn output_that_switches_to_132_columns_triggers_a_clipped_repaint() {
+    let server = start();
+    let conn = connect(&server).await;
+    let session = create(&conn, json!({"argv": ["/bin/cat"], "cols": 80, "rows": 24})).await;
+    let mut term = Term::attach(&server, 80, 24, &["-s", &session.id]);
+    term.read_until(b"\x1b[?25h").await;
+    server
+        .registry
+        .get(&session.id)
+        .unwrap()
+        .lock()
+        .unwrap()
+        .output(b"\x1b[?40h\x1b[?3hwide");
+    let out = term.read_until(b"wide").await;
+    assert_eq!(count(&out, CLEAR), 1);
+    term.detach().await;
+    assert_eq!(term.exit_code().await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn repaint_clips_a_larger_session_to_the_bottom() {
     let server = start();
     let conn = connect(&server).await;

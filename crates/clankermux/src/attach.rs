@@ -211,14 +211,20 @@ impl Shell {
         }
     }
 
+    fn update_passthrough(&self, term: &mut Terminal<Expect>) -> bool {
+        let same = (term.cols(), term.rows()) == (self.outer.cols, self.outer.rows);
+        term.handler_mut().passthrough = same;
+        same
+    }
+
     fn paint(&mut self, term: Option<&mut Terminal<Expect>>) {
         self.repaint_at = None;
         let outer = self.outer;
         let Some(term) = term else {
             return;
         };
+        self.update_passthrough(term);
         let (cols, rows) = (term.cols(), term.rows());
-        term.handler_mut().passthrough = (cols, rows) == (outer.cols, outer.rows);
         let cursor = term.cursor();
         let clip = (outer.cols.min(cols), outer.rows.min(rows));
         let screen_row = clip_window(rows, clip.1, cursor.row);
@@ -276,7 +282,7 @@ impl Shell {
                 }
             }
             Action::Output(bytes) => {
-                if term.is_some_and(|t| t.handler().passthrough) {
+                if term.is_some_and(|t| self.update_passthrough(t)) {
                     write_out(&bytes);
                 } else if self.repaint_at.is_none() {
                     self.repaint_at = Some(Instant::now() + REPAINT);
