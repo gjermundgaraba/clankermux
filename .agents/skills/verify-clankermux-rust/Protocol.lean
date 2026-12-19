@@ -90,13 +90,15 @@ def frameResult (r : core.result.Result Header FrameError) (payload : Slice Std.
     if hdr.length.val = payload.length then .Ok (hdr, payload)
     else .Err (.LengthMismatch hdr.length payload.len)
 
+theorem headerCopy (a : Std.Array Std.U8 10#usize) :
+    core.array.TryFromSharedArraySlice.try_from 10#usize a.to_slice = ok (.Ok a) := by
+  simp [core.array.TryFromSharedArraySlice.try_from]
+
 private theorem framePayload (message : Slice Std.U8) (limit : Std.U64) (head : Std.Array Std.U8 10#usize)
     (payload : Slice Std.U8) (h : message.val = head.val ++ payload.val) :
     parse_frame message limit = ok (frameResult (expectedHeader head limit) payload) := by
-  have copy : core.array.TryFromSharedArraySlice.try_from 10#usize head.to_slice = ok (.Ok head) := by
-    simp [core.array.TryFromSharedArraySlice.try_from]
   simp [parse_frame, HEADER_LEN, splitPrefix h, core.option.Option.ok_or,
-    core.result.Result.Insts.CoreOpsTry.branch, copy, core.result.Result.unwrap, parseHeader]
+    core.result.Result.Insts.CoreOpsTry.branch, headerCopy, core.result.Result.unwrap, parseHeader]
   cases expectedHeader head limit <;> simp [frameResult, lift, apply_ite Result.ok,
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual]
 
