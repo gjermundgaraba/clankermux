@@ -85,19 +85,8 @@ def Conforms (frame : Std.U64) (r : Reply read.proto.Recorded)
   | .ok expected => ∃ actual, r = ok (.Ok actual) ∧ Selected expected frame actual
 
 private theorem frameLimit (i : Std.U64) :
-    ∃ j, proto.limits.cap i = ok j ∧ j.val = min i.val Std.Usize.max := by
-  simp only [proto.limits.cap, Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from,
-    core.num.tryFromUScalar]
-  split
-  · rename_i fits
-    have value := UScalar.cast_inBounds_spec .Usize i fits
-    simp only [lift, WP.spec_ok] at value
-    rw [UScalar.max_USize_eq] at fits
-    simp [core.result.Result.unwrap_or, value, min_eq_left fits]
-  · rename_i big
-    rw [UScalar.max_USize_eq] at big
-    simp [core.result.Result.unwrap_or, core.num.Usize.MAX, UScalar.ofNatCore_val_eq,
-      min_eq_right (Nat.le_of_not_ge big)]
+    ∃ j, proto.limits.cap i = ok j ∧ j.val = min i.val Std.Usize.max :=
+  markerCap i
 
 private theorem context (start stop : Std.U64) (s : Slice Std.U8)
     (ordered : start.val ≤ stop.val) (size : s.val.length = stop.val - (start.val - 1)) :
