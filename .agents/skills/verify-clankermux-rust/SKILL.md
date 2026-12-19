@@ -185,6 +185,12 @@ Both live proofs require the prior scanned offset at or before the end, the stre
 
 [The external model](Model/FunsExternal.lean) represents a compiled regex as a pure total function of bytes and start. The adapter rejects starts beyond the buffer; the scan proof establishes that even the old end fits the new buffer. The dotted notation resolves Aeneas’s generated `regex.regex.bytes.Regex.find_at` despite the local Rust binding named `regex`. It must expand to `regexFindAt`. No regex engine is verified. In a disposable checkout, swap `m.start()` and `m.end()` in wait.rs. Expect `Wait.findRegex` to fail on a hit such as `(0, 2)`. Restore the source and rerun.
 
+### Read scope and format
+
+[Read.select and Read.formatOf](Rows.lean) check [the selection rules](../../../spec/V2/Read.lean) for every typed ReadParams. `V2.Read.defaults` gives plain text and the screen with no extra lines. `V2.Read.scrollbackOnly` forbids explicit scrollback, including zero, on every other scope.
+
+[read.py](read.py) extracts [Rows::of and the format binding in read](../../../crates/server/src/read.rs). The adapter returns that binding. Check both uses of unwrap_or_default, the two generated Default implementations and the u32 to usize cast in Model/Funs.lean. Check the invalid_request code, not the diagnostic text: the string conversion model discards it. The digest guards the caller outside those selections. The proof does not select terminal contents, establish availability or cover the cache.
+
 ### Plain tail prefixes
 
 The [tail and record reader](../../../crates/server/src/read.rs) can copy a block of printable ASCII at one JSON byte per character. A quote or backslash would cost two, so the fast path must stop before it. [The proof](Tail.lean) reuses the scanner's two prefix loops with this reader's own predicate.

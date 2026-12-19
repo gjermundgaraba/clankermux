@@ -27,6 +27,7 @@ rules=(
   Log
   Size
   Json Payload
+  Read
   Connection ControlJson
 )
 for rule in "${rules[@]}"; do
