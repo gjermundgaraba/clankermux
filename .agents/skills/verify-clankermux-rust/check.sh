@@ -54,11 +54,12 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Journal.lean,Viewport.lean,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean} .
+cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Journal.lean,Viewport.lean,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean} .
 mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
 charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
   --start-from crate::roots --start-from crate::plain::_::resolve \
+  --start-from crate::plain::_::literal --opaque memchr::memmem::find \
   --start-from crate::plain::_::scan --start-from crate::plain::_::trim \
   --start-from crate::reconnect::open --start-from crate::reconnect::resume_session \
   --start-from crate::_::gap --include core::option::_::filter \
@@ -70,7 +71,7 @@ charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
   --start-from crate::journal::_::subscribe --include core::bool::_::then_some \
   --include core::option::_::default --include core::option::_::branch --include proto::limits::cap \
   --include proto::frame::OUTPUT_OFFSET_LEN -- \
-  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" entry.rs
+  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" --extern "memchr=$(metadata memchr)" "${args[@]}" entry.rs
 translate() {
   local model=$1 log=$1.log
   shift
@@ -122,12 +123,15 @@ audit Reconnect Reconnect.liveCursor Reconnect.openGate Reconnect.openWitness Re
 lean -DwarningAsError=true -o Wait.olean Wait.lean
 lean -DwarningAsError=true -o Filter.olean Filter.lean
 lean -DwarningAsError=true -o Push.olean Push.lean
-audit Trim Wait.runPredicate Wait.rawOffset Wait.resolveOffsets Wait.resolveLive \
+lean -DwarningAsError=true -o Trim.olean Trim.lean
+audit Literal Wait.runPredicate Wait.rawOffset Wait.resolveOffsets Wait.resolveLive \
   Wait.Example.beforeEscape Wait.Example.afterLast \
   Wait.vtFeed Wait.prefixLength Wait.waitPredicate Wait.filteredAppend Wait.extendWriter \
   Wait.pushTurn Wait.pushText Wait.emptyWriter Wait.combinePush Wait.Example.splitColor \
   Wait.retainPredicate Wait.dropFront Wait.trimWriter Wait.limit Wait.belowLimit Wait.trimText \
-  Wait.contiguous Wait.afterGap Wait.Example.gapExample Wait.Example.singleRun
+  Wait.contiguous Wait.afterGap Wait.Example.gapExample Wait.Example.singleRun \
+  Wait.firstSome Wait.findText Wait.firstOverlap Wait.scanLiteral Wait.beginSearch Wait.missTrim \
+  Wait.literalStep Wait.Example.splitLiteral
 
 audit Tail Tail.fresh Tail.plainPredicate Tail.plain Tail.window Tail.Example.beforeQuote
 

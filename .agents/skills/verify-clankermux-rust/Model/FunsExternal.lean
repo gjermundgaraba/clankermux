@@ -213,3 +213,11 @@ def fold {T B F A G : Type} (_ : Iterator (Iter T) T) (p : FnMut F T (Option B))
       ok (acc', f', c')) (init, it.f, c)
   ok acc
 end entry.core.iter.adapters.filter_map.FilterMap.Insts.CoreIterTraitsIteratorIterator
+
+def Wait.first (hay needle : List Std.U8) : Option Nat :=
+  (List.range (hay.length + 1)).find? (fun i => needle.isPrefixOf (hay.drop i))
+
+def memchr_1.memmem.find (hay needle : Slice Std.U8) : Result (Option Std.Usize) := do
+  match Wait.first hay.val needle.val with
+  | none => ok none
+  | some i => UScalar.tryMk .Usize i >>= fun n => ok (some n)
