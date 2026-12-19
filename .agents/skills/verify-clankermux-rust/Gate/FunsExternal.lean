@@ -1,0 +1,90 @@
+module
+public import Gate.Types
+public import Library
+@[expose] public section
+open Aeneas Aeneas.Std Result gate
+open std.collections.hash.map serde_json.value
+noncomputable section
+
+def core.sync.atomic.AtomicBoolAlign1U8.load (b : Bool) (_ : core.sync.atomic.Ordering) := ok b
+def tokio.runtime.task.join.JoinHandle.is_finished (b : Bool) := ok b
+def alloc.sync.Arc.Insts.CoreOpsDerefDeref.deref {T : Type} (_ : Type) (s : T) := ok s
+def alloc.sync.Weak.upgrade {T A : Type} (_ : core.alloc.AllocatorClone A) (s : Option T) := ok s
+def std.sync.poison.mutex.Mutex.lock {T : Type} (x : T) : Result (core.result.Result T Unit) :=
+  ok (.Ok x)
+def std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDeref.deref {T : Type} (x : T) := ok x
+def std.sync.poison.PoisonError.Insts.CoreFmtDebug.fmt := core.fmt.DebugUnit.fmt
+
+def alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq (s : String) (t : Str) :=
+  ok (if h : s.toByteArray.size ≤ Std.U32.max then decide (toStr s h = t) else false)
+def core.option.Option.Insts.CoreCmpPartialEqOption.eq {T : Type _}
+    (cmp : core.cmp.PartialEq T T) : Option T → Option T → Result Bool
+  | some a, some b => cmp.eq a b
+  | none, none => ok true
+  | _, _ => ok false
+
+def U32.Insts.CoreHashHash.hash {H : Type} (_ : core.hash.Hasher H) (_ : Std.U32) (_ : H) :
+    Result H := fail .undef
+def std.hash.random.DefaultHasher.Insts.CoreHashHasher.finish (_ : Unit) : Result Std.U64 :=
+  fail .undef
+def std.hash.random.DefaultHasher.Insts.CoreHashHasher.write (_ : Unit) (_ : Slice Std.U8) :
+    Result Unit := fail .undef
+def std.hash.random.RandomState.Insts.CoreHashBuildHasherDefaultHasher.build_hasher (_ : Unit) :
+    Result Unit := fail .undef
+
+def std.collections.hash.map.HashMap.get {V S A H : Type}
+    (_ : core.cmp.Eq Std.U32) (_ : core.hash.Hash Std.U32) (_ : core.hash.BuildHasher S H)
+    (_ : core.borrow.Borrow Std.U32 Std.U32) (_ : core.hash.Hash Std.U32) (_ : core.cmp.Eq Std.U32)
+    (m : HashMap Std.U32 V S A) (k : Std.U32) :=
+  ok ((m.entries.find? fun e => e.1.val == k.val).map Prod.snd)
+
+def std.collections.hash.map.HashMap.values {K V S A : Type} (m : HashMap K V S A) :
+    Result (Values K V) := ok ⟨m.entries.map Prod.snd⟩
+
+def std.collections.hash.map.Values.Insts.CoreIterTraitsIteratorIteratorSharedAV.next
+    {K V : Type} (i : Values K V) : Result (Option V × Values K V) :=
+  ok (i.remaining.head?, ⟨i.remaining.tail⟩)
+
+def seekValue {T F : Type} (p : core.ops.function.FnMut F T Bool) :
+    List T → F → Result (Bool × List T)
+  | [], _ => ok (false, [])
+  | x :: xs, f => do
+    let (b, next) ← p.call_mut f x
+    if b then ok (true, xs) else seekValue p xs next
+
+@[trait_default]
+def core.iter.traits.iterator.Iterator.any.default {K T F : Type}
+    (_ : core.iter.traits.iterator.Iterator (Values K T) T)
+    (p : core.ops.function.FnMut F T Bool) (i : Values K T) (f : F) :
+    Result (Bool × Values K T) := do
+  let (found, rest) ← seekValue p i.remaining f
+  ok (found, ⟨rest⟩)
+
+def Str.Insts.Serde_jsonValueIndexIndex.index_into (key : Str) (v : Value) :=
+  ok (match v with | .object fields => fields key | _ => none)
+def Str.Insts.Serde_jsonValueIndexIndex.index_into_mut (_ : Str) (_ : Value) :
+    Result (Option Value × (Option Value → Value)) := fail .undef
+def Str.Insts.Serde_jsonValueIndexIndex.index_or_insert (_ : Str) (_ : Value) :
+    Result (Value × (Value → Value)) := fail .undef
+
+def Shared0T.Insts.Serde_jsonValueIndexIndex.index_into {T : Type}
+    (i : serde_json.value.index.Index T) := i.index_into
+def Shared0T.Insts.Serde_jsonValueIndexIndex.index_into_mut {T : Type}
+    (i : serde_json.value.index.Index T) := i.index_into_mut
+def Shared0T.Insts.Serde_jsonValueIndexIndex.index_or_insert {T : Type}
+    (i : serde_json.value.index.Index T) := i.index_or_insert
+
+def serde_json.value.Value.Insts.CoreOpsIndexIndexIValue.index {T : Type}
+    (i : serde_json.value.index.Index T) (v : Value) (key : T) : Result Value := do
+  let field ← i.index_into key v
+  ok (field.getD .other)
+
+def serde_json.value.Value.as_str (v : Value) : Result (Option Str) := do
+  match v with
+  | .text s => do let t ← alloc.string.String.as_str s; ok (some t)
+  | _ => ok none
+
+def alloc.string.String.Insts.CoreCmpPartialEqShared0Str.ne (s : String) (t : Str) :
+    Result Bool := do
+  let same ← alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s t
+  ok (!same)

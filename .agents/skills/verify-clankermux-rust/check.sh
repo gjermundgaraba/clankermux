@@ -30,7 +30,7 @@ inputs() (
   printf "Charon "
   charon version
   lean --version
-  sha256sum Cargo.{toml,lock} crates/proto/Cargo.toml .cargo/config.toml
+  sha256sum Cargo.{toml,lock} crates/{proto,client,server}/Cargo.toml .cargo/config.toml
   local roots=(.agents/skills/verify-clankermux-rust)
   if [[ -d spec ]]; then roots+=(spec); fi
   find "${roots[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
@@ -38,7 +38,8 @@ inputs() (
 inputs > "$out/inputs"
 
 spec/check.sh "$out"
-cp crates/server/src/{stream,attach,wait,vt,registry,session,commands,log,registry/runner}.rs "$out/"
+cp crates/server/src/{stream,attach,control,wait,vt,registry,session,commands,log,registry/runner}.rs "$out/"
+cp crates/server/src/connection.rs "$out/server-connection.rs"
 cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/client/src/{attachment,connection}.rs "$out/"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
@@ -49,6 +50,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   cd "$out"
   python3 "$skill/snapshot.py"
   sha256sum *.rs proto/*.rs vectors/messages.json | tee sources
+  python3 "$skill/gate.py"
   python3 "$skill/accept.py"
   python3 "$skill/session.py"
   python3 "$skill/turn.py"
@@ -59,14 +61,15 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/read.py"
 )
 proto_hash=$(cd "$out" && sha256sum proto/*.rs vectors/messages.json | sha256sum | cut -d' ' -f1)
+cargo rustc --lib --locked --ignore-rust-version -p tokio --message-format=json >"$out/tokio.json"
 cargo rustc --lib --locked --ignore-rust-version -p proto --message-format=json -- \
   -Zalways-encode-mir -Cmetadata="$proto_hash" >"$out/build.json"
-jq -r 'select(.reason == "compiler-message") | .message.rendered' "$out/build.json" > "$out/compiler.log"
+jq -r 'select(.reason == "compiler-message") | .message.rendered' "$out/build.json" "$out/tokio.json" > "$out/compiler.log"
 if [[ -s $out/compiler.log ]]; then cat "$out/compiler.log" >&2; exit 1; fi
 metadata() {
-  local file
+  local file build=${2:-build}
   file=$(jq -r --arg name "$1" \
-    'select(.target.name == $name) | .filenames[] | select(endswith(".rmeta"))' "$out/build.json")
+    'select(.target.name == $name) | .filenames[] | select(endswith(".rmeta"))' "$out/$build.json")
   test -f "$file" || { echo "Expected one $1 metadata file" >&2; return 1; }
   echo "$file"
 }
@@ -131,11 +134,13 @@ audit() {
   for claim in "$@"; do
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
-    if [[ $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
+    if [[ $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
+          $claim == Admission.errorName || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
           $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
-    elif [[ $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
+    elif [[ $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
+          $claim == V2.ErrorCode.keeps_iff || $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
           $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
           $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
@@ -233,9 +238,6 @@ extract Wire \
   --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
 translate Wire TypesExternal Types Tags FunsExternal Funs
 
-rustc --edition 2024 -Dwarnings --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" \
-  "${args[@]}" "$skill/verify-wire.rs" -o verify-wire
-./verify-wire
 lean -DwarningAsError=true -o Protocol.olean Protocol.lean
 audit Decoder V2.FrameKind.listed V2.FrameKind.uniqueNames V2.FrameKind.serverBit V2.decodeTag_iff \
   V2.headerLength V2.shortHeader V2.flagsIgnored V2.wordRoundTrip V2.bytesRoundTrip V2.headerRoundTrip V2.frameRoundTrip \
@@ -244,6 +246,29 @@ audit Decoder V2.FrameKind.listed V2.FrameKind.uniqueNames V2.FrameKind.serverBi
   BitVec.toLEBytes_getElem_testBit BitVec.fromLEBytes_getElem listedTags protocolTags \
   frameDirection frameChannel frameEncoding encodeHeader parseHeader headerRoundTrip parseFrame parseOutput \
   outputExample missingOffset pushBytes needHeader headerError nextBody splitFrame decoderExample
+
+mkdir Gate
+cp "$skill"/Gate/{TypesExternal,FunsExternal}.lean Gate/
+cp "$skill/Access.lean" .
+extract Gate \
+  --start-from crate::_::admit --start-from crate::_::open_access --start-from crate::_::writable \
+  --start-from crate::keeps_attachment --include proto::message::KEEPS_ATTACHMENT --include proto::message::_::eq \
+  --include proto::catalog::method_access --opaque serde_json::value::Value \
+  --include core::option::_::filter --include core::option::_::as_deref -- \
+  --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" --extern "tokio=$(metadata tokio tokio)" "${args[@]}" gate.rs
+translate Gate TypesExternal Types FunsExternal Funs
+json=$(metadata serde_json)
+rustc --edition 2024 -Dwarnings --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" \
+  --extern "serde_json=$json" --extern "serde_json=${json%.rmeta}.rlib" \
+  "${args[@]}" "$skill/verify-wire.rs" -o verify-wire
+./verify-wire > Gate/Names.lean
+lean -DwarningAsError=true -o Gate/Names.olean Gate/Names.lean
+audit Access RustString.toStr_inj V2.Method.listed V2.Method.uniqueNames V2.Method.parse_iff \
+  V2.Access.writeRequiresLive V2.Access.sameConnection V2.Access.restrictedUnknown V2.Access.scopedTarget \
+  V2.Access.interactCannotCancel V2.Access.beforeParse V2.Access.openScope V2.Access.watchReadOnly V2.Access.localOnly \
+  V2.ErrorCode.listed V2.ErrorCode.uniqueNames V2.ErrorCode.keeps_iff \
+  Admission.minimum Admission.state Admission.permits Admission.localSend Admission.write Admission.opening \
+  Admission.errorName Admission.keep Admission.admit Admission.trace Admission.Example.choices
 
 mkdir History
 cp "$skill/History/FunsExternal.lean" History/
@@ -289,6 +314,8 @@ audit Snapshot scannerRoom headerLen envelopeLen recordShort recordFull lookFron
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp attachment.rs "$repo/crates/client/src/attachment.rs"
 cmp connection.rs "$repo/crates/client/src/connection.rs"
+cmp control.rs "$repo/crates/server/src/control.rs"
+cmp server-connection.rs "$repo/crates/server/src/connection.rs"
 cmp server-read.rs "$repo/crates/server/src/read.rs"
 cmp log.rs "$repo/crates/server/src/log.rs"
 cmp runner.rs "$repo/crates/server/src/registry/runner.rs"

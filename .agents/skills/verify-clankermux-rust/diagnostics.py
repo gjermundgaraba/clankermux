@@ -8,6 +8,9 @@ double_ended = "core::iter::traits::double_ended::DoubleEndedIterator"
 deque = "alloc::collections::vec_deque::iter::Iter"
 slice_iter = "core::slice::iter::Iter"
 reviewed = {
+    "Gate": [
+        ("gate::Connection::permits", "any", "std::collections::hash::map::Values", "TraitDefault"),
+    ],
     "History": [
         ("entry::history::Commands::current", "rfind", deque, "TraitDefault"),
     ],

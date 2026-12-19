@@ -18,11 +18,16 @@ case ${1-} in
 esac
 mkdir -p "$out/V2"
 export LEAN_PATH=$out
-for rule in Finality Wire Stream; do
+rules=(
+  Finality Wire
+  Stream
+  Errors Access
+)
+for rule in "${rules[@]}"; do
   lean -DwarningAsError=true -o "$out/V2/$rule.olean" "V2/$rule.lean"
 done
 lean -DwarningAsError=true --run Export.lean "$work"
-for export in finality frames; do
+for export in finality frames access; do
   if [[ ${1-} == --write ]]; then
     cp "$work/$export.json" "V2/$export.json"
   else

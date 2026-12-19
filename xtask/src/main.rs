@@ -1,3 +1,4 @@
+mod access;
 mod wire;
 
 use std::path::{Path, PathBuf};
@@ -112,6 +113,7 @@ const RULES: &[&str] = &[include_str!("../../spec/V2/finality.json")];
 fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let catalog = proto::catalog::catalog(None);
     wire::check(&catalog)?;
+    access::check(&catalog)?;
     let doc_path = root.join("PROTOCOL.md");
     let doc = std::fs::read_to_string(&doc_path).expect("read PROTOCOL.md");
     let doc = proto::render::splice(&doc, &catalog, RULES, REGIONS)

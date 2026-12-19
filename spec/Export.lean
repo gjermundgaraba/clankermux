@@ -1,4 +1,5 @@
 import V2.Wire
+import V2.Access
 import V2.Finality
 import Lean.Data.Json
 
@@ -71,10 +72,31 @@ def frameRow (k : FrameKind) : Json :=
   Json.mkObj [("name", k.name), ("type", toJson k.tag.toNat), ("direction", direction),
     ("channel", channel), ("payload", payload)]
 
+instance : ToJson MethodClass where
+  toJson
+    | .read => "read"
+    | .mutation => "mutation"
+    | .stream => "stream"
+
+instance : ToJson MethodAccess where
+  toJson
+    | .watch => "watch"
+    | .interact => "interact"
+    | .control => "control"
+
+def access : Json :=
+  let methods := Method.all.map fun m => Json.mkObj [
+    ("name", m.name), ("class", toJson m.kind), ("access", toJson m.minAccess)]
+  let keeps := ErrorCode.all.filter ErrorCode.keepsAttachment
+  Json.mkObj [
+    ("methods", toJson methods), ("errors", toJson (ErrorCode.all.map ErrorCode.name)),
+    ("keepsAttachment", toJson (keeps.map ErrorCode.name))]
+
 def main (args : List String) : IO Unit := do
   let [out] := args | throw <| IO.userError "expected an output directory"
   let path := System.FilePath.mk out
   IO.FS.writeFile (path / "frames.json") ((toJson (FrameKind.all.map frameRow)).pretty 110 ++ "\n")
+  IO.FS.writeFile (path / "access.json") (access.pretty 110 ++ "\n")
   let start := event (.opened .fresh)
   let hello := event (.output "hello")
   let resize := event (.resized 20 5)
