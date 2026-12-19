@@ -245,14 +245,16 @@ pub(crate) async fn serve_with_access(
     let mut flush = true;
     loop {
         let frame = tokio::select! {
-            frame = reader.read_frame(limits.max_frame) => frame,
-            () = &mut hello_timeout, if state.hello.is_none() => break,
+            biased;
+            () = state.writer.tx.closed() => break,
             () = overflow.notified() => {
                 tracing::warn!("client stopped reading; closing");
                 flush = false;
                 break;
             }
             () = shutdown.cancelled() => break,
+            () = &mut hello_timeout, if state.hello.is_none() => break,
+            frame = reader.read_frame(limits.max_frame) => frame,
         };
         let (header, payload) = match frame {
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
@@ -299,7 +301,10 @@ async fn write_queued(
             }
         };
         let len = frame.len();
-        if socket.send_frame(frame).await.is_err() || last {
+        if socket.send_frame(frame).await.is_err() {
+            return;
+        }
+        if last {
             break;
         }
         if queued.fetch_sub(len, Ordering::AcqRel) - len <= HIGH_WATER {
@@ -654,5 +659,74 @@ impl Connection {
             return;
         }
         session::report_coalesced(&self.registry, &session, id, viewport);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Shutdown;
+    use std::os::fd::AsFd;
+    use std::os::unix::net::UnixStream;
+
+    use proto::{Event, Status};
+    use serde_json::json;
+    use testkit::{Client, event_where};
+    use tokio::time::Instant;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_failed_reply_disconnects_an_idle_viewer() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = crate::AbsolutePath::new(&dir.path().join("sock")).unwrap();
+        let registry = Registry::new(crate::Config {
+            state_dir: dir.path().to_owned(),
+            ..crate::default_config(socket)
+        })
+        .unwrap();
+        let connect = || {
+            let (server, peer) = tokio::net::UnixStream::pair().unwrap();
+            let socket = UnixStream::from(server.as_fd().try_clone_to_owned().unwrap());
+            registry
+                .connections
+                .spawn(serve_connection(server, registry.clone(), Instant::now()));
+            (Client::over(peer), socket)
+        };
+        let (mut observer, _) = connect();
+        observer.hello().await;
+        let id = observer.create(json!({"argv": ["/bin/cat"]})).await.id;
+        let (mut viewer, server) = connect();
+        viewer.hello().await;
+        viewer
+            .open(
+                1,
+                json!({"session": id, "viewport": {"cols": 40, "rows": 8}}),
+            )
+            .await;
+        let opened = viewer.bootstrap(1).await.attached.session;
+        let owner = opened.size.owner.unwrap();
+        observer.ok("subscribe", json!({})).await;
+
+        server.shutdown(Shutdown::Write).unwrap();
+        viewer
+            .send_json(
+                FrameType::Request,
+                0,
+                &json!({"id": 1, "method": "list", "params": {}}),
+            )
+            .await;
+        let closed = event_where(&mut observer, |event| match event {
+            Event::AttachmentClosed {
+                channel, reason, ..
+            } => Some((*channel, reason.clone())),
+            _ => None,
+        })
+        .await;
+        assert_eq!(closed, (owner, "disconnected".into()));
+        let session = observer.inspect(&id).await;
+        assert_eq!(session.attachments, []);
+        assert_eq!(session.size.owner, None);
+        assert_eq!(session.status, Status::Running);
+        registry.stop().await;
     }
 }
