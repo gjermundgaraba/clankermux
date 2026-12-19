@@ -1,3 +1,4 @@
+mod journal;
 mod plain;
 pub mod stream;
 mod vt;

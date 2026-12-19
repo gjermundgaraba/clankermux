@@ -160,3 +160,14 @@ def entry.alloc.vec.Vec.insert {T : Type} (v : alloc.vec.Vec T) (i : Std.Usize) 
       ok (.from (v.val.insertIdx i x) (List.length_insertIdx_le_succ.trans (Nat.succ_le_of_lt h)))
     else fail .maximumSizeExceeded
   else fail .arrayOutOfBounds
+
+def alloc.collections.vec_deque.VecDequeTGlobal.Insts.CoreDefaultDefault.default
+    (T : Type) := alloc.collections.vec_deque.VecDequeTGlobal.new T
+
+def core.hint.must_use {T : Type} (x : T) := ok x
+
+def alloc.fmt.format (_ : core.fmt.Arguments) := ok ""
+
+def alloc.string.String.Insts.CoreCmpPartialEqString.eq (x y : String) := ok (x == y)
+
+def alloc.string.String.Insts.CoreConvertFromShared0Str.from (_ : Str) := ok ""

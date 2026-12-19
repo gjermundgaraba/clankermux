@@ -16,13 +16,19 @@ out=$(mktemp -d "$tools/check.XXXXXX")
 echo "Checking in $out"
 export LEAN_PATH="$out:$tools/dist/backends/lean/.lake/build/lib/lean:$(cat "$tools/leanpath")"
 
-cp crates/server/src/{stream,attach,wait,vt}.rs "$out/"
+cp crates/server/src/{stream,attach,wait,vt,registry}.rs "$out/"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
 (cd "$out" && python3 "$skill/snapshot.py" && sha256sum native.rs snapshot.rs)
 cp -R crates/proto/src "$out/proto"
 mkdir "$out/vectors"
 cp crates/proto/vectors/messages.json "$out/vectors/"
-(cd "$out" && sha256sum stream.rs attach.rs wait.rs vt.rs proto/{limits,frame,message}.rs && python3 "$skill/turn.py" && python3 "$skill/plain.py")
+(
+  cd "$out"
+  sha256sum stream.rs attach.rs wait.rs vt.rs registry.rs proto/{limits,frame,message}.rs
+  python3 "$skill/turn.py"
+  python3 "$skill/plain.py"
+  python3 "$skill/event.py"
+)
 proto_hash=$(cd "$out" && sha256sum proto/*.rs vectors/messages.json | sha256sum | cut -d' ' -f1)
 cargo rustc --lib --locked --ignore-rust-version -p proto --message-format=json -- \
   -Zalways-encode-mir -Cmetadata="$proto_hash" >"$out/build.json"
@@ -40,12 +46,14 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Frames.lean,Batch.lean} .
+cp "$skill"/{entry.rs,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Journal.lean,Frames.lean,Batch.lean} .
 mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
 charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
   --start-from crate::roots --start-from crate::plain::_::resolve \
   --start-from crate::plain::_::scan --start-from crate::plain::_::trim \
+  --start-from crate::journal::init --start-from crate::journal::_::emit \
+  --start-from crate::journal::_::subscribe --include core::bool::_::then_some \
   --include core::option::_::default --include core::option::_::branch --include proto::limits::cap \
   --include proto::frame::OUTPUT_OFFSET_LEN -- \
   --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" entry.rs
@@ -71,7 +79,8 @@ audit() {
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
     if [[ $claim == seqPredicate || $claim == exitCopies ||
-          $claim == Wait.runPredicate || $claim == Wait.retainPredicate ]]; then
+          $claim == Wait.runPredicate || $claim == Wait.retainPredicate ||
+          $claim == Journal.nextNumbers ]]; then
       axioms="propext, Quot.sound"
     fi
     echo "'$claim' depends on axioms: [$axioms]" >> "$file.expected"
@@ -97,6 +106,9 @@ audit Trim Wait.runPredicate Wait.rawOffset Wait.resolveOffsets Wait.resolveLive
   Wait.pushTurn Wait.pushText Wait.emptyWriter Wait.combinePush Wait.Example.splitColor \
   Wait.retainPredicate Wait.dropFront Wait.trimWriter Wait.limit Wait.belowLimit Wait.trimText \
   Wait.contiguous Wait.afterGap Wait.Example.gapExample Wait.Example.singleRun
+
+audit Journal Journal.evict Journal.nextLeast Journal.nextNumbers Journal.initial Journal.emit \
+  Journal.retainedSuffix Journal.exactFiltering Journal.cursor Journal.subscribe Journal.Example.replay
 
 for dep in schemars serde serde_json; do
   externs+=(--extern "$dep=$(metadata "$dep")")
@@ -132,6 +144,7 @@ audit Snapshot scannerRoom headerLen envelopeLen recordShort recordFull lookFron
   readyFrontier stepFrontier SnapshotExample.lookahead SnapshotExample.firstReady
 
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
+cmp registry.rs "$repo/crates/server/src/registry.rs"
 cmp wait.rs "$repo/crates/server/src/wait.rs"
 cmp vt.rs "$repo/crates/server/src/vt.rs"
 cmp stream.rs "$repo/crates/server/src/stream.rs"

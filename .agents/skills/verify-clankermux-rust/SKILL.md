@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -21,7 +21,7 @@ On each change run:
 .agents/skills/verify-clankermux-rust/check.sh
 ```
 
-[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment, wait, VT, protocol and native snapshot sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
+[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment, wait, VT, registry, protocol and native snapshot sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [event replay](Journal.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
 
 Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and Model.log, Wire.log or Plain.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
@@ -109,6 +109,23 @@ A trim drops old plain text but keeps the scanner state. An input gap resets bot
 Both scans advance the raw offset by the chunk length. Require the same bounds as push after choosing the initial state. This proves what happens given the offset, not that the caller detected every gap, ran a search or trimmed at the right time.
 
 [The model](Model/FunsExternal.lean) checks the bounds of an unused prefix drain, applies the retain closure and writes back a mutable slice iterator. The predicate returns the same capture for every run. The pinned library rejects vector insertion at length, unlike Rust. The entry translation uses a local insertion contract allowing equality. Check with `set_option pp.fullNames true in #print entry.plain.Plain.drop_front` in a scratch Lean file importing Model.Funs: the call must use `entry.alloc.vec.Vec.insert`. Inserting at zero into an empty vector matters when trimming a single run.
+
+### Event replay
+
+A reconnecting subscriber needs every event after its cursor. Getting just the newest events could silently skip a session change. Check [the registry](../../../crates/server/src/registry.rs) against [the protocol](../../../PROTOCOL.md#events) and [the proof](Journal.lean).
+
+Fix the limits and list every accepted frame in one server incarnation. Number them from one. A suffix fits if its count is at most limits.events and the sum of its encoded frame lengths is at most twice limits.max_frame. Let d be the fewest frames we must drop to fit and N the number emitted.
+
+| Claim | Result |
+| --- | --- |
+| `Journal.initial`, `Journal.emit`, `Journal.evict`, `Journal.nextLeast`, `Journal.nextNumbers` | Starting empty, each update keeps the longest fitting suffix with exact numbers, payloads and byte count. Even the newest frame can be dropped. |
+| `Journal.cursor` | Oldest and latest are (d + 1, N), including when nothing remains. |
+| `Journal.subscribe` | With both parameters present, reject a duplicate subscription or a future cursor in this incarnation. Otherwise select replay from after with gap false only for this incarnation when the requested suffix fits. In every other accepted case report a gap and select no replay. |
+| `Journal.retainedSuffix`, `Journal.exactFiltering` | Selecting numbers above after leaves exactly the events after max(d, after). For after ≤ N this is the whole requested suffix if and only if that suffix fits. This checks a property of the queue, not the writer loop. |
+
+For an update require the next sequence and twice max_frame to fit u64. The count and byte sum including the new frame must fit usize **before eviction**. Cursor and subscription require N below u64::MAX. The cursor evaluates N + 1 even when the queue is not empty.
+
+[The adapter](event.py) takes a frame after the event gate and encoding. It extracts the counter update, queue writes, eviction loop, cursor and decision inside the paired subscription arm. Compare journal.rs with the original fields and scopes. Review any change to the guarded context, especially other writers. Check that Model/Funs.lean contains the replay selector `then_some`. The [model](Model/FunsExternal.lean) trusts an empty default deque and string equality and discards diagnostic text. This does not check the gate, numbering inside the encoded bytes, lock order, session pages, missing parameters or delivery. Run [the event tests](../../../crates/server/tests/events.rs) for the connection behavior.
 
 ### Frame ordering
 
@@ -272,5 +289,7 @@ In `Wait.Example.splitColor`, split the example above after ESC and the opening 
 Feed two ESC bytes from Ground: expect Escape then Sequence. Return Sequence for the first ESC and check the classification directly. The wait text stays empty either way, but the [tail reader](../../../crates/server/src/read.rs) uses Escape to interrupt pending UTF-8. The bytes C3 1B 5B 6D A9 must not join into é.
 
 In `Wait.Example.singleRun`, trim 262,145 copies of x starting at raw offset 100. Expect 131,072 bytes and just one run starting at (0, 131173). Feed nine more bytes without a gap. Expect a prior length of 131,072 and scanned offset 262254. Try retaining starts equal to the cut: a cut exactly on a run must not duplicate its start. For `Wait.Example.gapExample`, scan `ady!ready` from 100 after a gap. Expect new text only, with the match at [4, 9) mapping to raw offsets (104, 109). Skip the reset and try again with old text `re` followed by an unfinished OSC.
+
+For `Journal.Example.replay` use count 3 and max_frame 4. Journal inputs of lengths 2, 2 and 4 fit exactly. Adding 3 leaves just the last two frames, with cursor (3, 4). These are sample byte vectors, not wire frames. After 2 selects replay. After 1 must signal a gap **and** suppress replay. Change `(!gap).then_some(after)` to `(!gap || same).then_some(after)` to break just that second requirement. Also try a duplicate request from another incarnation: it must fail rather than report a gap.
 
 A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and advance the sync revision only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.
