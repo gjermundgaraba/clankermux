@@ -13,6 +13,6 @@ if sha256(context.encode()).hexdigest() != "631bb07c4e6f975cd192bff29a0bc9d7522e
 
 Path("budget.rs").write_text(budget + "\n")
 Path("turn.rs").write_text(
-    "{\n" + setup + "loop {\n" + body
-    + "return (true, frames, budget, markers);\n}\n(false, frames, budget, markers)\n}\n"
+    "{\n" + setup + "loop {\n{\n" + body
+    + "}\nreturn (true, frames, budget, markers);\n}\n(false, frames, budget, markers)\n}\n"
 )
