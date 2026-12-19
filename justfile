@@ -19,6 +19,7 @@ browsers: _web-deps
     pnpm -C web/apps/client browsers
 
 check-web: wasm fixtures _web-deps
+    cargo build -p clankermux
     cd web && pnpm check && pnpm -r typecheck && pnpm -r test && pnpm -r build
 
 # Build ghostty-vt.wasm from the vendored tree.
