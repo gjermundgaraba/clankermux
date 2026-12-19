@@ -36,6 +36,17 @@ enum State<H: Handler> {
     Ended(Option<Terminal<H>>),
 }
 
+impl<H: Handler> State<H> {
+    fn term(&mut self) -> Option<&mut Terminal<H>> {
+        match self {
+            State::Bootstrapping { decoder, .. } => decoder.terminal(),
+            State::Streaming(term) => Some(term),
+            State::Ended(term) => term.as_mut(),
+            State::Opening => None,
+        }
+    }
+}
+
 pub struct Attachment<H: Handler + Default = ()> {
     incarnation: String,
     continuation: usize,
@@ -85,12 +96,7 @@ impl<H: Handler + Default> Attachment<H> {
     }
 
     pub fn term(&mut self) -> Option<&mut Terminal<H>> {
-        match &mut self.state {
-            State::Bootstrapping { decoder, .. } => decoder.terminal(),
-            State::Streaming(term) => Some(term),
-            State::Ended(term) => term.as_mut(),
-            State::Opening => None,
-        }
+        self.state.term()
     }
 
     fn end(&mut self) {
@@ -102,13 +108,13 @@ impl<H: Handler + Default> Attachment<H> {
         self.state = State::Ended(term);
     }
 
-    pub fn handle(&mut self, frame: Frame) -> Result<Vec<Action>, Error> {
-        let mut actions = Vec::new();
-        self.step(frame, &mut actions)?;
-        Ok(actions)
-    }
-
-    fn step(&mut self, frame: Frame, actions: &mut Vec<Action>) -> Result<(), Error> {
+    /// Delivers each action after its frame takes effect, before applying the
+    /// next held frame. An error does not retract earlier actions.
+    pub fn handle(
+        &mut self,
+        frame: Frame,
+        emit: &mut impl FnMut(Action, Option<&mut Terminal<H>>, Option<&Session>),
+    ) -> Result<(), Error> {
         let kind = frame.header.frame_type;
         match kind {
             FrameType::Attached => self.attached(frame.json()?)?,
@@ -120,7 +126,7 @@ impl<H: Handler + Default> Attachment<H> {
                 if decoder.terminal().is_none() {
                     if decoder.ready_available() {
                         decoder.ready().map_err(engine)?;
-                        actions.push(Action::Screen);
+                        self.deliver(Action::Screen, emit);
                     }
                 } else {
                     decoder.drain_pages().map_err(engine)?;
@@ -134,7 +140,11 @@ impl<H: Handler + Default> Attachment<H> {
                     return Err(Error::Protocol("SNAPSHOT_READY before READY".into()));
                 }
             }
-            FrameType::SnapshotEnd => self.snapshot_end(actions)?,
+            FrameType::SnapshotEnd => {
+                for held in self.snapshot_end()? {
+                    self.handle(held, emit)?;
+                }
+            }
             FrameType::Output | FrameType::Resized | FrameType::Exited => {
                 if let State::Bootstrapping {
                     held, held_bytes, ..
@@ -158,30 +168,38 @@ impl<H: Handler + Default> Attachment<H> {
                 ) {
                     return Err(Error::Protocol(format!("{kind:?} outside the stream")));
                 }
-                self.stream(&frame, actions)?;
+                self.stream(&frame, emit)?;
             }
             FrameType::Gap => {
                 let gap: Gap = frame.json()?;
                 self.state = State::Opening;
-                actions.push(Action::Gap(gap));
+                self.deliver(Action::Gap(gap), emit);
             }
             FrameType::Closed => {
                 let closed: Closed = frame.json()?;
                 self.end();
-                actions.push(Action::Closed(closed));
+                self.deliver(Action::Closed(closed), emit);
             }
             FrameType::Error => {
                 let error: ErrorMessage = frame.json()?;
                 if keeps_attachment(error.code) {
-                    actions.push(Action::Refused(error));
+                    self.deliver(Action::Refused(error), emit);
                 } else {
                     self.end();
-                    actions.push(Action::Ended(error));
+                    self.deliver(Action::Ended(error), emit);
                 }
             }
             other => return Err(Error::Protocol(format!("{other:?} on an attachment"))),
         }
         Ok(())
+    }
+
+    fn deliver(
+        &mut self,
+        action: Action,
+        emit: &mut impl FnMut(Action, Option<&mut Terminal<H>>, Option<&Session>),
+    ) {
+        emit(action, self.state.term(), self.session.as_ref());
     }
 
     fn attached(&mut self, attached: Attached) -> Result<(), Error> {
@@ -212,7 +230,7 @@ impl<H: Handler + Default> Attachment<H> {
         Ok(())
     }
 
-    fn snapshot_end(&mut self, actions: &mut Vec<Action>) -> Result<(), Error> {
+    fn snapshot_end(&mut self) -> Result<Vec<Frame>, Error> {
         if !matches!(self.state, State::Bootstrapping { .. }) {
             return Err(Error::Protocol("SNAPSHOT_END outside a bootstrap".into()));
         }
@@ -236,13 +254,14 @@ impl<H: Handler + Default> Attachment<H> {
             Some(proto::Status::Exited) => State::Ended(Some(term)),
             _ => State::Streaming(term),
         };
-        for frame in held {
-            self.step(frame, actions)?;
-        }
-        Ok(())
+        Ok(held)
     }
 
-    fn stream(&mut self, frame: &Frame, actions: &mut Vec<Action>) -> Result<(), Error> {
+    fn stream(
+        &mut self,
+        frame: &Frame,
+        emit: &mut impl FnMut(Action, Option<&mut Terminal<H>>, Option<&Session>),
+    ) -> Result<(), Error> {
         match frame.header.frame_type {
             FrameType::Output => {
                 let (offset, bytes) = parse_output(&frame.payload)
@@ -258,7 +277,7 @@ impl<H: Handler + Default> Attachment<H> {
                     .ok_or_else(|| Error::Protocol("OUTPUT before the terminal exists".into()))?;
                 term.vt_write(bytes);
                 self.cursor.offset += bytes.len() as u64;
-                actions.push(Action::Output(bytes.to_vec()));
+                self.deliver(Action::Output(bytes.to_vec()), emit);
             }
             FrameType::Resized => {
                 let resized: Resized = frame.json()?;
@@ -267,16 +286,19 @@ impl<H: Handler + Default> Attachment<H> {
                     term.resize(resized.cols, resized.rows, 0, 0)
                         .map_err(engine)?;
                 }
-                actions.push(Action::Resized {
-                    cols: resized.cols,
-                    rows: resized.rows,
-                });
+                self.deliver(
+                    Action::Resized {
+                        cols: resized.cols,
+                        rows: resized.rows,
+                    },
+                    emit,
+                );
             }
             FrameType::Exited => {
                 let exited: Exited = frame.json()?;
                 self.check_marker(exited.seq, exited.offset)?;
                 self.end();
-                actions.push(Action::Exited(exited.exit));
+                self.deliver(Action::Exited(exited.exit), emit);
             }
             _ => unreachable!("only stream frames reach here"),
         }
@@ -305,6 +327,14 @@ mod tests {
     use super::*;
     use ghostty_vt::snapshot;
     use proto::{Limits, Status};
+
+    impl Attachment {
+        fn collect(&mut self, frame: Frame) -> Result<Vec<Action>, Error> {
+            let mut actions = Vec::new();
+            self.handle(frame, &mut |action, _, _| actions.push(action))?;
+            Ok(actions)
+        }
+    }
 
     fn frame(frame_type: FrameType, payload: Vec<u8>) -> Frame {
         Frame::new(frame_type, 1, payload)
@@ -392,10 +422,10 @@ mod tests {
         let ready = snapshot::ready_end(&bytes).unwrap();
         let mut a: Attachment = Attachment::new();
         a.open(&welcome("inc"));
-        a.handle(attached(100, 0, &bytes)).unwrap();
-        a.handle(frame(FrameType::Snapshot, bytes[..ready].to_vec()))
+        a.collect(attached(100, 0, &bytes)).unwrap();
+        a.collect(frame(FrameType::Snapshot, bytes[..ready].to_vec()))
             .unwrap();
-        a.handle(json(
+        a.collect(json(
             FrameType::Resized,
             &Resized {
                 seq: 1,
@@ -407,7 +437,7 @@ mod tests {
         .unwrap();
         let chunk = vec![b'x'; 64 * 1024];
         for i in 0..64 {
-            let result = a.handle(frame(
+            let result = a.collect(frame(
                 FrameType::Output,
                 proto::encode_output(100 + i * chunk.len() as u64, &chunk),
             ));
@@ -422,38 +452,45 @@ mod tests {
         assert_eq!(a.term().unwrap().cols(), 10);
         assert_eq!(text(a.term().unwrap()), "before");
         a.open(&welcome("inc"));
-        a.handle(attached(200, 1, &bytes)).unwrap();
-        a.handle(frame(FrameType::Snapshot, bytes)).unwrap();
-        a.handle(frame(FrameType::SnapshotEnd, vec![])).unwrap();
+        a.collect(attached(200, 1, &bytes)).unwrap();
+        a.collect(frame(FrameType::Snapshot, bytes)).unwrap();
+        a.collect(frame(FrameType::SnapshotEnd, vec![])).unwrap();
         assert_eq!(a.resume().unwrap().offset, 200);
     }
 
     #[test]
     fn bootstraps_holds_after_resize_and_resumes() {
-        let bytes = snapshot_of(b"one\r\ntwo\r\n");
+        let mut source = Terminal::new(10, 3).unwrap();
+        source.set_scrollback_max_bytes(10 * 1024 * 1024).unwrap();
+        source.vt_write(b"oldest\r\n");
+        source.vt_write(&b"history\r\n".repeat(10_000));
+        source.vt_write(b"one\r\ntwo\r\n");
+        let bytes = snapshot::encode(&source).unwrap();
         let ready = snapshot::ready_end(&bytes).unwrap();
 
         let mut a: Attachment = Attachment::new();
         a.open(&welcome("inc"));
-        assert_eq!(a.handle(attached(100, 2, &bytes)).unwrap(), vec![]);
+        assert_eq!(a.collect(attached(100, 2, &bytes)).unwrap(), vec![]);
         assert_eq!(
-            a.handle(frame(FrameType::Snapshot, bytes[..ready - 1].to_vec()))
+            a.collect(frame(FrameType::Snapshot, bytes[..ready - 1].to_vec()))
                 .unwrap(),
             vec![]
         );
         assert_eq!(
-            a.handle(frame(FrameType::Snapshot, bytes[ready - 1..ready].to_vec()))
+            a.collect(frame(FrameType::Snapshot, bytes[ready - 1..ready].to_vec()))
                 .unwrap(),
             vec![Action::Screen]
         );
         assert_eq!(
-            a.handle(frame(FrameType::SnapshotReady, vec![])).unwrap(),
+            a.collect(frame(FrameType::SnapshotReady, vec![])).unwrap(),
             vec![]
         );
-        assert_eq!(text(a.term().unwrap()), "one\ntwo");
+        let initial = text(a.term().unwrap());
+        assert!(!initial.contains("oldest"));
+        assert!(initial.ends_with("one\ntwo"));
         let out = proto::encode_output(100, b"x");
         assert_eq!(
-            a.handle(frame(FrameType::Output, out)).unwrap(),
+            a.collect(frame(FrameType::Output, out)).unwrap(),
             vec![Action::Output(b"x".to_vec())]
         );
         let resized = Resized {
@@ -463,27 +500,29 @@ mod tests {
             rows: 5,
         };
         assert_eq!(
-            a.handle(json(FrameType::Resized, &resized)).unwrap(),
+            a.collect(json(FrameType::Resized, &resized)).unwrap(),
             vec![]
         );
         assert_eq!(
-            a.handle(frame(FrameType::Output, proto::encode_output(101, b"y")))
+            a.collect(frame(FrameType::Output, proto::encode_output(101, b"y")))
                 .unwrap(),
             vec![]
         );
         assert_eq!(
-            a.handle(frame(FrameType::Snapshot, bytes[ready..].to_vec()))
+            a.collect(frame(FrameType::Snapshot, bytes[ready..].to_vec()))
                 .unwrap(),
             vec![]
         );
         assert_eq!(
-            a.handle(frame(FrameType::SnapshotEnd, vec![])).unwrap(),
+            a.collect(frame(FrameType::SnapshotEnd, vec![])).unwrap(),
             vec![
                 Action::Resized { cols: 20, rows: 5 },
                 Action::Output(b"y".to_vec())
             ]
         );
-        assert_eq!(text(a.term().unwrap()), "one\ntwo\nxy");
+        let restored = text(a.term().unwrap());
+        assert!(restored.starts_with("oldest\n"));
+        assert!(restored.ends_with("one\ntwo\nxy"));
         assert_eq!(a.term().unwrap().cols(), 20);
         assert_eq!(
             a.resume(),
@@ -495,7 +534,7 @@ mod tests {
         );
 
         assert!(matches!(
-            a.handle(frame(FrameType::Output, proto::encode_output(5, b"z"))),
+            a.collect(frame(FrameType::Output, proto::encode_output(5, b"z"))),
             Err(Error::Desync(_))
         ));
         let stale = Resized {
@@ -505,7 +544,7 @@ mod tests {
             rows: 1,
         };
         assert!(matches!(
-            a.handle(json(FrameType::Resized, &stale)),
+            a.collect(json(FrameType::Resized, &stale)),
             Err(Error::Desync(_))
         ));
 
@@ -515,11 +554,56 @@ mod tests {
             exit: Exit::Code { code: 0 },
         };
         assert_eq!(
-            a.handle(json(FrameType::Exited, &exited)).unwrap(),
+            a.collect(json(FrameType::Exited, &exited)).unwrap(),
             vec![Action::Exited(Exit::Code { code: 0 })]
         );
         assert!(a.ended());
         assert_eq!(a.resume(), None);
+    }
+
+    #[test]
+    fn held_stream_stops_at_the_first_bad_offset() {
+        let bytes = snapshot_of(b"");
+        let ready = snapshot::ready_end(&bytes).unwrap();
+        let mut a = Attachment::new();
+        a.open(&welcome("inc"));
+        a.collect(attached(0, 0, &bytes)).unwrap();
+        a.collect(frame(FrameType::Snapshot, bytes[..ready].to_vec()))
+            .unwrap();
+        a.collect(frame(FrameType::SnapshotReady, vec![])).unwrap();
+        a.collect(json(
+            FrameType::Resized,
+            &Resized {
+                seq: 1,
+                offset: 0,
+                cols: 20,
+                rows: 5,
+            },
+        ))
+        .unwrap();
+        for (offset, byte) in [(0, b'a'), (2, b'b'), (1, b'c')] {
+            a.collect(frame(
+                FrameType::Output,
+                proto::encode_output(offset, &[byte]),
+            ))
+            .unwrap();
+        }
+        a.collect(frame(FrameType::Snapshot, bytes[ready..].to_vec()))
+            .unwrap();
+        let mut seen = Vec::new();
+        let result = a.handle(
+            frame(FrameType::SnapshotEnd, vec![]),
+            &mut |action, _, _| seen.push(action),
+        );
+        assert!(matches!(result, Err(Error::Desync(_))));
+        assert_eq!(
+            seen,
+            [
+                Action::Resized { cols: 20, rows: 5 },
+                Action::Output(vec![b'a'])
+            ]
+        );
+        assert_eq!(text(a.term().unwrap()), "a");
     }
 
     #[test]
@@ -528,28 +612,28 @@ mod tests {
         let ready = snapshot::ready_end(&bytes).unwrap();
         let mut a: Attachment = Attachment::new();
         a.open(&welcome("inc"));
-        a.handle(attached(100, 0, &bytes)).unwrap();
+        a.collect(attached(100, 0, &bytes)).unwrap();
         assert_eq!(
-            a.handle(frame(FrameType::Snapshot, bytes[..ready].to_vec()))
+            a.collect(frame(FrameType::Snapshot, bytes[..ready].to_vec()))
                 .unwrap(),
             vec![Action::Screen]
         );
-        a.handle(frame(FrameType::SnapshotReady, vec![])).unwrap();
+        a.collect(frame(FrameType::SnapshotReady, vec![])).unwrap();
         let exited = Exited {
             seq: 1,
             offset: 100,
             exit: Exit::Code { code: 3 },
         };
-        assert_eq!(a.handle(json(FrameType::Exited, &exited)).unwrap(), vec![]);
+        assert_eq!(a.collect(json(FrameType::Exited, &exited)).unwrap(), vec![]);
         assert!(!a.ended(), "held until the history has arrived");
-        a.handle(frame(FrameType::Snapshot, bytes[ready..].to_vec()))
+        a.collect(frame(FrameType::Snapshot, bytes[ready..].to_vec()))
             .unwrap();
         assert_eq!(
-            a.handle(frame(FrameType::SnapshotEnd, vec![])).unwrap(),
+            a.collect(frame(FrameType::SnapshotEnd, vec![])).unwrap(),
             vec![Action::Exited(Exit::Code { code: 3 })]
         );
         assert!(a.ended());
-        assert!(a.handle(frame(FrameType::SnapshotEnd, vec![])).is_err());
+        assert!(a.collect(frame(FrameType::SnapshotEnd, vec![])).is_err());
         assert!(a.ended());
     }
 
@@ -559,17 +643,17 @@ mod tests {
         let ready = snapshot::ready_end(&bytes).unwrap();
         let mut a: Attachment = Attachment::new();
         a.open(&welcome("inc"));
-        a.handle(attached(0, 0, &bytes)).unwrap();
-        a.handle(frame(FrameType::Snapshot, bytes[..ready].to_vec()))
+        a.collect(attached(0, 0, &bytes)).unwrap();
+        a.collect(frame(FrameType::Snapshot, bytes[..ready].to_vec()))
             .unwrap();
-        a.handle(frame(FrameType::SnapshotReady, vec![])).unwrap();
-        a.handle(frame(
+        a.collect(frame(FrameType::SnapshotReady, vec![])).unwrap();
+        a.collect(frame(
             FrameType::Snapshot,
             bytes[ready..bytes.len() - 1].to_vec(),
         ))
         .unwrap();
         assert!(matches!(
-            a.handle(frame(FrameType::SnapshotEnd, vec![])),
+            a.collect(frame(FrameType::SnapshotEnd, vec![])),
             Err(Error::Protocol(m)) if m.contains("FINISH")
         ));
     }
@@ -578,7 +662,7 @@ mod tests {
     fn an_empty_snapshot_still_bootstraps_and_a_resume_needs_a_terminal() {
         let mut a: Attachment = Attachment::new();
         a.open(&welcome("inc"));
-        a.handle(attached(0, 0, b"")).unwrap();
+        a.collect(attached(0, 0, b"")).unwrap();
         assert!(matches!(a.state, State::Bootstrapping { .. }));
         let mut fresh: Attachment = Attachment::new();
         fresh.open(&welcome("inc"));
@@ -587,7 +671,7 @@ mod tests {
             ..attached(0, 0, b"").json().unwrap()
         };
         assert!(matches!(
-            fresh.handle(json(FrameType::Attached, &resumed)),
+            fresh.collect(json(FrameType::Attached, &resumed)),
             Err(Error::Protocol(m)) if m.contains("resume without a terminal")
         ));
     }
@@ -597,16 +681,18 @@ mod tests {
         let bytes = snapshot_of(b"");
         let mut a: Attachment = Attachment::new();
         a.open(&welcome("first"));
-        a.handle(attached(7, 0, &bytes)).unwrap();
-        a.handle(frame(FrameType::Snapshot, bytes.clone())).unwrap();
-        a.handle(frame(FrameType::SnapshotReady, vec![])).unwrap();
-        a.handle(frame(FrameType::SnapshotEnd, vec![])).unwrap();
+        a.collect(attached(7, 0, &bytes)).unwrap();
+        a.collect(frame(FrameType::Snapshot, bytes.clone()))
+            .unwrap();
+        a.collect(frame(FrameType::SnapshotReady, vec![])).unwrap();
+        a.collect(frame(FrameType::SnapshotEnd, vec![])).unwrap();
         assert_eq!(a.resume().unwrap().incarnation, "first");
         assert_eq!(a.open(&welcome("second")).unwrap().incarnation, "first");
-        a.handle(attached(0, 0, &bytes)).unwrap();
-        a.handle(frame(FrameType::Snapshot, bytes.clone())).unwrap();
-        a.handle(frame(FrameType::SnapshotReady, vec![])).unwrap();
-        a.handle(frame(FrameType::SnapshotEnd, vec![])).unwrap();
+        a.collect(attached(0, 0, &bytes)).unwrap();
+        a.collect(frame(FrameType::Snapshot, bytes.clone()))
+            .unwrap();
+        a.collect(frame(FrameType::SnapshotReady, vec![])).unwrap();
+        a.collect(frame(FrameType::SnapshotEnd, vec![])).unwrap();
         assert_eq!(a.resume().unwrap().incarnation, "second");
     }
 
@@ -615,7 +701,7 @@ mod tests {
         let mut a: Attachment = Attachment::new();
         let gap = Gap { from: 1, to: 9 };
         assert_eq!(
-            a.handle(json(FrameType::Gap, &gap)).unwrap(),
+            a.collect(json(FrameType::Gap, &gap)).unwrap(),
             vec![Action::Gap(gap)]
         );
         assert!(!a.ended());
@@ -625,7 +711,7 @@ mod tests {
             message: String::new(),
         };
         assert_eq!(
-            a.handle(json(FrameType::Error, &soft)).unwrap(),
+            a.collect(json(FrameType::Error, &soft)).unwrap(),
             vec![Action::Refused(soft.clone())]
         );
         assert!(!a.ended());
@@ -635,7 +721,7 @@ mod tests {
             message: String::new(),
         };
         assert_eq!(
-            a.handle(json(FrameType::Error, &hard)).unwrap(),
+            a.collect(json(FrameType::Error, &hard)).unwrap(),
             vec![Action::Ended(hard.clone())]
         );
         assert!(a.ended());

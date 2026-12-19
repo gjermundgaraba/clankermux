@@ -58,8 +58,8 @@ async fn drive(
             .await
             .expect("a frame within 5 s")
             .expect("channel open");
-        let actions = a.handle(frame).unwrap();
-        all.extend(actions);
+        a.handle(frame, &mut |action, _, _| all.push(action))
+            .unwrap();
         if done(a, &all) {
             return all;
         }
@@ -273,16 +273,15 @@ async fn an_unpolled_attachment_is_bounded_and_recovers_while_another_keeps_up()
     let mut held = 0;
     let mut lost = false;
     while let Some(frame) = tokio::time::timeout(DEADLINE, slow.recv()).await.unwrap() {
-        for action in a.handle(frame).unwrap() {
-            match action {
-                Action::Output(bytes) => held += bytes.len(),
-                Action::Ended(error) => {
-                    assert_eq!(error.code, ErrorCode::TooSlow);
-                    lost = true;
-                }
-                other => panic!("unexpected action: {other:?}"),
+        a.handle(frame, &mut |action, _, _| match action {
+            Action::Output(bytes) => held += bytes.len(),
+            Action::Ended(error) => {
+                assert_eq!(error.code, ErrorCode::TooSlow);
+                lost = true;
             }
-        }
+            other => panic!("unexpected action: {other:?}"),
+        })
+        .unwrap();
     }
     assert!(lost);
     assert!(held <= 4 * 1024 * 1024, "queued {held} bytes");

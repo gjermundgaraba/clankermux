@@ -6,8 +6,9 @@ use std::time::Duration;
 use client::expect::Expect;
 use client::vt::{self, Scan};
 use client::{Action, Attachment, Connection, Endpoint, Error, Frame};
+use ghostty_vt::Terminal;
 use ghostty_vt::formatter::{self, Format, Region, VtExtras};
-use proto::{Closed, ClosedReason, Exit, FrameType, Open, Size, Viewport};
+use proto::{Closed, ClosedReason, Exit, FrameType, Open, Session, Size, Viewport};
 use rustix::termios::{self, OptionalActions, Termios};
 use tokio::io::AsyncReadExt;
 use tokio::signal::unix::{SignalKind, signal};
@@ -141,7 +142,6 @@ fn write_out(bytes: &[u8]) {
 
 struct Shell {
     opts: Options,
-    attachment: Attachment<Expect>,
     outer: Size,
     repaint_at: Option<Instant>,
     pending: Vec<u8>,
@@ -202,7 +202,6 @@ impl Shell {
     fn new(opts: Options, outer: Size) -> Self {
         Shell {
             opts,
-            attachment: Attachment::new(),
             outer,
             repaint_at: None,
             pending: Vec::new(),
@@ -212,24 +211,19 @@ impl Shell {
         }
     }
 
-    fn passthrough(&mut self) -> bool {
-        let outer = self.outer;
-        match self.attachment.term() {
-            Some(term) => {
-                let same = (term.cols(), term.rows()) == (outer.cols, outer.rows);
-                term.handler_mut().passthrough = same;
-                same
-            }
-            None => false,
-        }
+    fn update_passthrough(&self, term: &mut Terminal<Expect>) -> bool {
+        let same = (term.cols(), term.rows()) == (self.outer.cols, self.outer.rows);
+        term.handler_mut().passthrough = same;
+        same
     }
 
-    fn paint(&mut self) {
+    fn paint(&mut self, term: Option<&mut Terminal<Expect>>) {
         self.repaint_at = None;
         let outer = self.outer;
-        let Some(term) = self.attachment.term() else {
+        let Some(term) = term else {
             return;
         };
+        self.update_passthrough(term);
         let (cols, rows) = (term.cols(), term.rows());
         let cursor = term.cursor();
         let clip = (outer.cols.min(cols), outer.rows.min(rows));
@@ -266,12 +260,16 @@ impl Shell {
         write_out(&out);
     }
 
-    fn apply(&mut self, action: Action) -> Option<Outcome> {
+    fn apply(
+        &mut self,
+        action: Action,
+        term: Option<&mut Terminal<Expect>>,
+        session: Option<&Session>,
+    ) -> Option<Outcome> {
         match action {
             Action::Screen => {
-                self.passthrough();
-                self.paint();
-                match self.attachment.session.as_ref() {
+                self.paint(term);
+                match session {
                     Some(s) if s.status == proto::Status::Restored => {
                         return Some(Outcome::Restored);
                     }
@@ -284,20 +282,17 @@ impl Shell {
                 }
             }
             Action::Output(bytes) => {
-                if self.passthrough() {
+                if term.is_some_and(|t| t.handler().passthrough && self.update_passthrough(t)) {
                     write_out(&bytes);
                 } else if self.repaint_at.is_none() {
                     self.repaint_at = Some(Instant::now() + REPAINT);
                 }
             }
-            Action::Resized { .. } => {
-                self.passthrough();
-                self.paint();
-            }
+            Action::Resized { .. } => self.paint(term),
             Action::Gap(_) => {}
             Action::Exited(exit) => {
                 if self.repaint_at.is_some() {
-                    self.paint();
+                    self.paint(term);
                 }
                 return Some(Outcome::Exited(exit));
             }
@@ -318,10 +313,9 @@ impl Shell {
                 })
     }
 
-    fn keys(&mut self, flush: bool) -> Keys {
-        let strings = self
-            .attachment
-            .term()
+    fn keys(&mut self, flush: bool, mut term: Option<&mut Terminal<Expect>>) -> Keys {
+        let strings = term
+            .as_deref_mut()
             .is_some_and(|t| t.handler_mut().expects_string());
         let complete = if flush {
             self.pending.len()
@@ -334,7 +328,7 @@ impl Shell {
         } else {
             self.keys_at.or_else(|| Some(Instant::now() + KEY_TIMEOUT))
         };
-        let bytes = match self.attachment.term() {
+        let bytes = match term {
             Some(term) => term.handler_mut().filter(&bytes),
             None => bytes,
         };
@@ -424,8 +418,12 @@ impl Link {
     }
 }
 
-fn open(shell: &mut Shell, conn: &Connection) -> Result<client::Receiver<Frame>, Error> {
-    let resume = shell.attachment.open(&conn.welcome);
+fn open(
+    shell: &Shell,
+    attachment: &mut Attachment<Expect>,
+    conn: &Connection,
+) -> Result<client::Receiver<Frame>, Error> {
+    let resume = attachment.open(&conn.welcome);
     conn.open(
         CHANNEL,
         &Open {
@@ -441,7 +439,8 @@ fn open(shell: &mut Shell, conn: &Connection) -> Result<client::Receiver<Frame>,
 pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
     let raw = Raw::enter()?;
     let mut shell = Shell::new(opts, outer_size());
-    let frames = open(&mut shell, &conn)?;
+    let mut attachment = Attachment::new();
+    let frames = open(&shell, &mut attachment, &conn)?;
     let mut link = Link::Up {
         conn: Box::new(conn),
         frames,
@@ -461,9 +460,12 @@ pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
         let keys = tokio::select! {
             event = link.next() => match event {
                 LinkEvent::Frame(frame) => {
-                    match shell.attachment.handle(frame) {
-                        Ok(actions) => {
-                            if let Some(outcome) = actions.into_iter().find_map(|a| shell.apply(a)) {
+                    let mut outcome = None;
+                    match attachment.handle(frame, &mut |action, term, session| {
+                        outcome = shell.apply(action, term, session);
+                    }) {
+                        Ok(()) => {
+                            if let Some(outcome) = outcome {
                                 break outcome;
                             }
                         }
@@ -472,7 +474,7 @@ pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
                     }
                     if shell.reopen {
                         shell.reopen = false;
-                        shell.attachment = Attachment::new();
+                        attachment = Attachment::new();
                         link = Link::Down(reconnect(shell.opts.endpoint.clone()));
                     }
                     continue;
@@ -486,7 +488,7 @@ pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
                 }
                 LinkEvent::Refused(err) => break Outcome::Failed(err.to_string()),
                 LinkEvent::Connected(conn) => {
-                    link = match open(&mut shell, &conn) {
+                    link = match open(&shell, &mut attachment, &conn) {
                         Ok(frames) => Link::Up { conn, frames },
                         Err(_) => Link::Down(reconnect(shell.opts.endpoint.clone())),
                     };
@@ -497,12 +499,12 @@ pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
                 Ok(0) | Err(_) => break Outcome::Detached,
                 Ok(n) => {
                     shell.pending.extend_from_slice(&buf[..n]);
-                    shell.keys(false)
+                    shell.keys(false, attachment.term())
                 }
             },
-            () = tokio::time::sleep_until(keys_at) => shell.keys(true),
+            () = tokio::time::sleep_until(keys_at) => shell.keys(true, attachment.term()),
             () = tokio::time::sleep_until(repaint_at) => {
-                shell.paint();
+                shell.paint(attachment.term());
                 continue;
             },
             _ = winch.recv() => {
@@ -510,8 +512,7 @@ pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
                 if let (false, Link::Up { conn, .. }) = (shell.opts.read_only, &link) {
                     let _ = conn.send_json(FrameType::Viewport, CHANNEL, &Viewport { size: shell.outer, profile: None });
                 }
-                shell.passthrough();
-                shell.paint();
+                shell.paint(attachment.term());
                 continue;
             },
             _ = term_signal.recv() => break Outcome::Detached,
@@ -560,7 +561,7 @@ mod tests {
 
     fn feed(shell: &mut Shell, bytes: &[u8]) -> Option<Vec<u8>> {
         shell.pending.extend_from_slice(bytes);
-        match shell.keys(false) {
+        match shell.keys(false, None) {
             Keys::Send(out) => Some(out),
             Keys::Detach => None,
         }

@@ -161,6 +161,70 @@ fn count(haystack: &[u8], needle: &[u8]) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn resize_during_bootstrap_passes_output_once_and_filters_the_outer_reply() {
+    let mut server = start();
+    let conn = connect(&server).await;
+    let session = create(
+        &conn,
+        json!({"argv": ["/bin/sleep", "60"], "cols": 80, "rows": 24, "size_policy": "fixed"}),
+    )
+    .await;
+    let mut upstream = testkit::Client::connect(&server).await;
+    server.socket = server.dir.path().join("relay");
+    let listener = tokio::net::UnixListener::bind(&server.socket).unwrap();
+    let mut term = Term::attach(&server, 90, 24, &["-s", &session.id]);
+    let (stream, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut viewer = testkit::Client::over(stream);
+    let channel = loop {
+        let (header, payload) = viewer.recv().await.unwrap();
+        upstream
+            .send(header.frame_type, header.channel, &payload)
+            .await;
+        if header.frame_type == FrameType::Open {
+            break header.channel;
+        }
+        let (reply, body) = upstream.recv_on(0).await;
+        viewer.send(reply.frame_type, 0, &body).await;
+    };
+    let boot = upstream.bootstrap(channel).await;
+    viewer
+        .send_json(FrameType::Attached, channel, &json!(boot.attached))
+        .await;
+    viewer.send(FrameType::Snapshot, channel, &boot.ready).await;
+    viewer.send(FrameType::SnapshotReady, channel, &[]).await;
+    conn.request("resize", json!({"session": session.id, "cols": 90}))
+        .await
+        .unwrap();
+    server
+        .registry
+        .get(&session.id)
+        .unwrap()
+        .lock()
+        .unwrap()
+        .output(b"once\x1b[6n");
+    for kind in [FrameType::Resized, FrameType::Output] {
+        let (header, bytes) = upstream.recv_on(channel).await;
+        assert_eq!(header.frame_type, kind);
+        viewer.send(kind, channel, &bytes).await;
+    }
+    viewer.send(FrameType::Snapshot, channel, &boot.rest).await;
+    viewer.send(FrameType::SnapshotEnd, channel, &[]).await;
+
+    let mut out = term.read_until(b"\x1b[6n").await;
+    term.write(b"\x1b[1;5Rx");
+    let (header, input) = viewer.recv_on(channel).await;
+    assert_eq!(header.frame_type, FrameType::Input);
+    out.extend(term.detach().await);
+    assert_eq!(count(&out, b"once"), 1);
+    assert_eq!(count(&out, b"\x1b[6n"), 1);
+    assert_eq!(input, b"x");
+    assert_eq!(term.exit_code().await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn attach_types_and_detaches() {
     let server = start();
     let conn = connect(&server).await;
@@ -179,6 +243,28 @@ async fn attach_types_and_detaches() {
     assert_eq!(term.exit_code().await, 0);
     let inspected = wait_session(&conn, &session.id, |s| s.attachments.is_empty()).await;
     assert_eq!((inspected.cols, inspected.rows), (80, 24));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn column_mode_changes_repaint_before_resuming_passthrough() {
+    let server = start();
+    let conn = connect(&server).await;
+    let session = create(&conn, json!({"argv": ["/bin/cat"], "cols": 80, "rows": 24})).await;
+    let mut term = Term::attach(&server, 80, 24, &["-s", &session.id]);
+    term.read_until(b"\x1b[?25h").await;
+    let session = server.registry.get(&session.id).unwrap();
+    session.lock().unwrap().output(b"\x1b[?40h\x1b[?3hwide");
+    let out = term.read_until(b"wide").await;
+    assert_eq!(count(&out, CLEAR), 1);
+
+    session.lock().unwrap().output(b"\x1b[?3lback\x1b[6n");
+    let mut out = term.read_until(b"back").await;
+    session.lock().unwrap().output(b"again\x07");
+    out.extend(term.read_until(b"again\x07").await);
+    assert_eq!(count(&out, CLEAR), 1);
+    assert_eq!(count(&out, b"\x1b[6n"), 0);
+    term.detach().await;
+    assert_eq!(term.exit_code().await, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
