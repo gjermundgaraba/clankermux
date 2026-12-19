@@ -75,8 +75,6 @@ def core.option.Option.map_or {T U F : Type} (g : core.ops.function.FnOnce F T U
   match x with
   | some t => g.call_once f t
   | none => ok u
-def proto.message.Exit.Insts.CoreCloneClone.clone (e : proto.message.Exit) := ok e
-def proto.message.Exited.Insts.CoreCloneClone.clone (e : proto.message.Exited) := ok e
 
 def Shared0T.Insts.CoreBorrowBorrow.borrow {T : Type} (x : T) := ok x
 def core.option.OptionShared0T.copied {T : Type} (_ : core.marker.Copy T) (x : Option T) := ok x

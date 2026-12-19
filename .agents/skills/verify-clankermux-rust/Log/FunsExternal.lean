@@ -55,7 +55,6 @@ def alloc.fmt.format (_ : core.fmt.Arguments) := ok "<formatted>"
 def payload (xs : List Std.U8) := String.ofList (xs.map fun x => Char.ofNat x.val)
 def alloc.string.String.Insts.CoreConvertFromShared0Str.from (s : Str) := ok (payload (Slice.val s))
 
-def proto.message.Exit.Insts.CoreCloneClone.clone (x : proto.message.Exit) := ok x
 def «open» (p : std.path.Path) := ok p
 def internal (err : core.io.error.Error) := ok (proto.message.ErrorCode.Internal, err)
 def base64.engine.general_purpose.Engine.encode (_ : base64.engine.general_purpose.Engine)

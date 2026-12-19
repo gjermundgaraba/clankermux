@@ -29,9 +29,14 @@ theorem iteratorTake (b : Std.U64) (xs : List Marker) :
     entry.Task.pull.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0MarkerBool.call_once]
   split <;> rfl
 
-theorem exitCopies (status : entry.proto.message.Exit) (body : entry.proto.message.Exited) :
-    proto.message.Exit.Insts.CoreCloneClone.clone status = ok status ∧
-    proto.message.Exited.Insts.CoreCloneClone.clone body = ok body := ⟨rfl, rfl⟩
+theorem exitCopies (status : entry.proto.message.Exit) :
+    entry.proto.message.Exit.Insts.CoreCloneClone.clone status = ok status := by
+  cases status <;> simp [entry.proto.message.Exit.Insts.CoreCloneClone.clone,
+    alloc.string.String.Insts.CoreCloneClone.clone]
+
+theorem exitRecordCopies (body : entry.proto.message.Exited) :
+    entry.proto.message.Exited.Insts.CoreCloneClone.clone body = ok body := by
+  simp [entry.proto.message.Exited.Insts.CoreCloneClone.clone, exitCopies]
 
 def descriptor (ch : Std.U32) (m : Marker) : entry.Trace :=
   match m.kind with
@@ -72,9 +77,7 @@ theorem drainMarkers (b a : Std.U64) (ch : Std.U32) (frames : alloc.vec.Vec entr
       refine success.mpr ⟨descriptor ch m, ?_, success.mpr ⟨more, push, rfl⟩⟩
       cases kind : m.kind <;> simp [descriptor, kind, entry.encode_json_frame,
         entry.proto.message.Resized.Insts.EntryReport.observe,
-        entry.proto.message.Exited.Insts.EntryReport.observe,
-        proto.message.Exit.Insts.CoreCloneClone.clone,
-        proto.message.Exited.Insts.CoreCloneClone.clone]
+        entry.proto.message.Exited.Insts.EntryReport.observe, exitCopies, exitRecordCopies]
     rw [loop.eq_1]
     simp [step]
     exact rest
