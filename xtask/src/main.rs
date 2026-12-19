@@ -82,13 +82,36 @@ impl bindgen::callbacks::ParseCallbacks for GhosttyBindings {
     }
 }
 
+const REGIONS: &[&str] = &[
+    "frames",
+    "type Hello",
+    "type Welcome",
+    "methods",
+    "type Sent",
+    "type Waited",
+    "type Read",
+    "type Recorded",
+    "type Tail",
+    "type Catalog",
+    "type Description",
+    "type MethodInfo",
+    "type Session",
+    "type AttachmentInfo",
+    "events",
+    "type StatusRecord",
+    "type Open",
+    "type Attached",
+    "rule stream-finality",
+    "errors",
+];
+
 const RULES: &[&str] = &[include_str!("../../spec/V2/finality.json")];
 
 fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let catalog = proto::catalog::catalog(None);
     let doc_path = root.join("PROTOCOL.md");
     let doc = std::fs::read_to_string(&doc_path).expect("read PROTOCOL.md");
-    let doc = proto::render::splice(&doc, &catalog, RULES)
+    let doc = proto::render::splice(&doc, &catalog, RULES, REGIONS)
         .map_err(|err| format!("{}: {err}", doc_path.display()))?;
     let package = root.join("web/packages/clankermux");
     Ok(vec![
@@ -105,19 +128,22 @@ fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
 }
 
 #[test]
-fn each_rule_needs_exactly_one_region() {
+fn each_region_must_appear_once() {
     let catalog = proto::catalog::catalog(None);
-    let section = "<!-- generated: rule stream-finality -->\n<!-- end generated -->\n";
-    let render = |doc: &str| proto::render::splice(doc, &catalog, RULES);
-    let rendered = render(section).unwrap();
+    let section = |name: &str| format!("<!-- generated: {name} -->\n<!-- end generated -->\n");
+    let doc: String = REGIONS.iter().map(|name| section(name)).collect();
+    let render = |doc: &str| proto::render::splice(doc, &catalog, RULES, REGIONS);
+    let rendered = render(&doc).unwrap();
     assert_eq!(render(&rendered).unwrap(), rendered);
-    assert!(render("").is_err());
-    assert!(render(&section.repeat(2)).is_err());
-    assert!(
-        render(&format!(
-            "{section}{}",
-            section.replace("stream-finality", "unknown")
-        ))
-        .is_err()
-    );
+    for name in REGIONS {
+        let region = section(name);
+        assert!(render(&doc.replace(&region, "")).is_err(), "{name}");
+        assert!(render(&format!("{doc}{region}")).is_err(), "{name}");
+    }
+    for extra in ["type Cancelled", "rule unknown"] {
+        assert!(render(&format!("{doc}{}", section(extra))).is_err());
+    }
+    assert!(proto::render::splice("", &catalog, RULES, &[]).is_err());
+    let no_rule = doc.replace(&section("rule stream-finality"), "");
+    assert!(proto::render::splice(&no_rule, &catalog, &[], REGIONS).is_err());
 }
