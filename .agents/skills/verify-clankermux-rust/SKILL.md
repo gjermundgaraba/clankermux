@@ -281,6 +281,21 @@ Check one successful OPEN on one connection and channel. `Replay` chains success
 
 Recheck the writers under the session lock. [Create](../../../crates/server/src/registry.rs) and [interactive run](../../../crates/server/src/registry/runner.rs) call `ended` only after `Output::wait` joins the reader and child wait, including termination and the supervised drain cutoff. The reader alone calls [Session::output](../../../crates/server/src/session.rs). `Session::end` adds the exit. Check `running()` on [open](../../../crates/server/src/attach.rs), [policy and resize](../../../crates/server/src/control.rs) and attachment removal, and the exit check in `apply_report` for delayed reports. Storage alone does not enforce the seal.
 
+### Exact replay from a genuine cursor
+
+[Stream.lean](../../../spec/V2/Stream.lean) keeps the full byte and marker history. A genuine cursor can split markers tied at its byte offset, but it cannot skip a marker ahead of it or owe one behind it. This is a property of the cursor, not a new check on OPEN. The history containing `hello` and exit 7 illustrates why: (0,0) replays both, (5,1) owes nothing, and a fabricated (0,1) can pass retention without being genuine.
+
+Check these claims in [StreamProof.lean](StreamProof.lean):
+
+| Claim | What to check |
+| --- | --- |
+| `storage`, `cut`, `select` | The ring and markers are suffixes of the history. The live cursor is genuine. With a nonfuture marker, the resume predicate also checks the upper byte bound; the later GAP check only tests for loss. The cut here belongs to that observation, not to the later snapshot attempt after rejection. |
+| `enabled`, `batch` | A retained genuine start admits a bounded run. Every completed batch consumes the smaller of the remaining bytes and the budget and drains all ties at the new offset. Only fresh descriptors count. |
+| `replay`, `extend` | The actual returned task feeds the next pull. Between pulls the source may grow. From the same start to the same finish in the same history, bytes and full marker records agree even if frame boundaries differ. |
+| `Example.reconnect`, `Example.growing` | The five bytes and exit 7 come from a translated run. The second example pulls a zero byte and resize, then byte 255 and signal TERM. |
+
+The [batch bounds](#a-batch-of-turns) and [source assumptions](#exit-across-batches) still apply. `Segment` ends at a discontinuity: take the new cut before proving the next segment. `V2.History.Delivers.interrupt` splits at a complete descriptor, not inside a frame. Neither a completed batch nor a prefix proves enqueue, delivery or client application.
+
 ### Native cursor checks
 
 Does a batch advance the native client to the same position as the server? Compare the [attachment](../../../crates/client/src/attachment.rs) and [connection](../../../crates/client/src/connection.rs) with [accept.py](accept.py), the generated accept.rs and [the proof](Native.lean). Check the stream dispatch, output guard and increment, both marker calls including error propagation, and the entire check_marker. The digest also covers discarded operations and client tests. Parsing has already succeeded. Assume the omitted terminal operations succeed without changing the cursor.
@@ -416,6 +431,8 @@ For frame ordering use byte capacity 8 and marker capacity 4. Append `abcde`, re
 - Separately make the model’s peek consume the head. `iteratorView` must fail. Change the initial marker query outside the extracted loop: the context check must stop extraction.
 
 In `Reconnect.openWitness`, offer a foreign maximum marker, a future marker and a future byte. On an empty live stream, (1,0) passes the marker check. Remove the upper byte bound and require `Reconnect.decisions` to fail: resume would accept a future byte. In `Reconnect.tiedGap`, keep only one marker. From (0,0) one resize at byte zero permits resume. A second at zero loses marker one. Invert the gap predicate or make a boundary strict. Require the corresponding proof and isolated Rust result to fail.
+
+For exact replay, swap the resize dimensions or replace exit 7 with exit 0 in the production pull loop. Check the fresh descriptor, not just its tag. Expect the marker drain proof to fail. Separately, reset the returned marker cursor between the two pulls in the growing example. A repeated resize violates the next sequence check even though the finality rule still accepts the tags.
 
 For finality, repeat the A/B witness with a fresh iterator on the third pull. Reset `self.cursor.marker` to zero in the drain: the next pull repeats the resize and exit. Expect `drainMarkers` to fail. Separately return `none` for an exit in `Finality.project`: `projectMarker` must fail. Try a late append of C to the storage layer: the next pull emits C at offset two. That breaks the source premise, not the replay theorem. Repeat after a gap: with two bytes of capacity, write ABC, detect the gap at (0,0), resize and take the live cursor (3,1). The next exit is at (3,2). A late D then appears at offset three.
 

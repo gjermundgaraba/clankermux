@@ -77,7 +77,7 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Journal.lean,Viewport.lean,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean,Finality.lean} .
+cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Journal.lean,Viewport.lean,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean,Finality.lean,StreamProof.lean} .
 extract() {
   local model=$1
   shift
@@ -136,10 +136,18 @@ audit() {
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
     elif [[ $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
-          $claim == V2.FrameKind.serverBit ]]; then
+          $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
+          $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
+          $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
+          $claim == V2.StreamExample.skipped ]]; then
       axioms="propext"
     elif [[ $claim == V2.exitIsFinal || $claim == V2.run_append ||
           $claim == V2.wordRoundTrip || $claim == V2.bytesRoundTrip || $claim == seqPredicate ||
+          $claim == V2.History.Genuine.mark || $claim == V2.History.Delivers.write ||
+          $claim == V2.History.Delivers.mark || $claim == V2.History.Delivers.agree ||
+          $claim == V2.StreamExample.reconnect ||
+          $claim == V2.StreamExample.due || $claim == StreamProof.bytes_preserved ||
+          $claim == StreamProof.genuine || $claim == StreamProof.observe ||
           $claim == Wait.runPredicate || $claim == Wait.retainPredicate ||
           $claim == Journal.nextNumbers ]]; then
       axioms="propext, Quot.sound"
@@ -169,6 +177,16 @@ audit Finality V2.run_append V2.exitIsFinal V2.validStream_of_exitIsFinal \
   retainedTurn Finality.turnFinality Finality.stoppedAtExit Finality.batchFinality \
   Finality.admitted Finality.noGap Finality.replayFinality Finality.exitIsFinal \
   Finality.Example.replayWitness Finality.Example.afterGap Finality.Example.overdue
+
+audit StreamProof V2.History.Genuine.write V2.History.Genuine.mark V2.track_append \
+  V2.History.Delivers.append V2.History.Delivers.complete V2.History.Delivers.agree \
+  V2.History.Delivers.interrupt V2.History.Delivers.write V2.History.Delivers.mark \
+  V2.History.Serves.all V2.StreamExample.reconnect V2.StreamExample.due V2.StreamExample.skipped \
+  StreamProof.bytes_preserved StreamProof.markers_preserved StreamProof.tag \
+  StreamProof.genuine StreamProof.storage StreamProof.cut StreamProof.select \
+  StreamProof.observe StreamProof.batch StreamProof.enabled StreamProof.Segment.prepend \
+  StreamProof.segment StreamProof.replay StreamProof.extend \
+  StreamProof.Example.reconnect StreamProof.Example.growing
 
 lean -DwarningAsError=true -o Wait.olean Wait.lean
 lean -DwarningAsError=true -o Filter.olean Filter.lean
