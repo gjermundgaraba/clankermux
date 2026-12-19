@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -21,7 +21,7 @@ On each change run:
 .agents/skills/verify-clankermux-rust/check.sh
 ```
 
-[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment, wait, VT, registry, reader, protocol and native snapshot sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [plain tail prefixes](Tail.lean), [event replay](Journal.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
+[The check](check.sh) prints its working directory and source hashes. It copies the stream, server and client attachment, connection, wait, VT, registry, reader, protocol and native snapshot sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [plain tail prefixes](Tail.lean), [event replay](Journal.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [native cursor checks](Native.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
 
 Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and Model.log, Wire.log or Plain.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
@@ -175,6 +175,18 @@ Let D be the smaller of the remaining bytes and the remaining budget. Start with
 
 Read `Consumes` independently of the sender. Each output must start at the expected byte and consume a nonempty prefix within the payload limit. Each marker must match the next full record at the current byte. No frames, bytes or expected markers can be left over. This checks descriptors before serialization. It does not check client code or prohibit writes after exit.
 
+### Native cursor checks
+
+Does a batch advance the native client to the same position as the server? Compare the [attachment](../../../crates/client/src/attachment.rs) and [connection](../../../crates/client/src/connection.rs) with [accept.py](accept.py), the generated accept.rs and [the proof](Native.lean). Check the stream dispatch, output guard and increment, both marker calls including error propagation, and the entire check_marker. The digest also covers discarded operations and client tests. Parsing has already succeeded. Assume the omitted terminal operations succeed without changing the cursor.
+
+| Claim | Result |
+| --- | --- |
+| `Native.output`, `Native.outputDesync` | At the expected offset, advance by the full byte length if the sum fits u64. At any other offset return Desync with the cursor unchanged. |
+| `Native.checkMarker`, `Native.resized`, `Native.exited`, `Native.resizedDesync`, `Native.exitedDesync` | Require the next marker and the current byte offset. Advance only the marker. Otherwise return Desync unchanged, provided the old marker is below u64::MAX. |
+| `Native.consecutive`, `Native.consume`, `Native.acceptsBatch` | Under the batch bounds, starting from the actual pending iterator and a matching cursor, every appended description passes. The final byte offset and marker equal the server's. The incarnation stays unchanged. |
+
+The single-frame claims allow arbitrary unused payloads and header metadata. For the batch, Accepted threads successful translated calls. It requires matching tags and bodies, joins both output pieces in order and supplies placeholders for unused fields, including the raw payload and length. Desync text is discarded. This does not check wire parsing, channel routing, terminal effects, delivery or lifecycle. In particular, it does not promise rollback if resize fails or that a client can resume after exit.
+
 ### Binary frames
 
 Compare [frame.rs](../../../crates/proto/src/frame.rs) with [framing](../../../PROTOCOL.md#framing) and [stream frames](../../../PROTOCOL.md#stream-frames). Inspect Wire/Types.lean and Wire/Funs.lean. Charon reads the copied proto crate directly for these checks. This reaches the private header writer and avoids translating the parser through dependency metadata. The proofs use the same pinned tools but do not connect the two translations.
@@ -307,5 +319,7 @@ In `Wait.Example.singleRun`, trim 262,145 copies of x starting at raw offset 100
 For `Journal.Example.replay` use count 3 and max_frame 4. Journal inputs of lengths 2, 2 and 4 fit exactly. Adding 3 leaves just the last two frames, with cursor (3, 4). These are sample byte vectors, not wire frames. After 2 selects replay. After 1 must signal a gap **and** suppress replay. Change `(!gap).then_some(after)` to `(!gap || same).then_some(after)` to break just that second requirement. Also try a duplicate request from another incarnation: it must fail rather than report a gap.
 
 For `Tail.Example.beforeQuote` pass 16 copies of x followed by a quote with budget 17. Expect 16 bytes and no further fast progress on the quote. Also try a quote then aa with budget 3: the slow path spends two on the quote, leaving room for only one a. Replace `budget - self.json` with `budget` to break that bound.
+
+In `Native.Example.replay` start at (5, 0) with budget 8. Expect (13, 4) after the wrapped output and exit. With zero budget at (5, 1) still accept the tied resize and reach (5, 2). Remove the question mark on either marker call and try a duplicate: the error must propagate. In `Native.Example.overflow` the old marker is u64::MAX. Even the wrong-offset diagnostic evaluates marker + 1, so expect checked overflow, not Desync. This says nothing about release overflow behavior.
 
 A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and advance the sync revision only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.

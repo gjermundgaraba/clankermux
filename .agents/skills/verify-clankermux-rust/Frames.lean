@@ -175,7 +175,7 @@ structure Ready (c l : Std.Usize) (xs : List Std.U8) (ms : List Recorded) (b a :
   seen : ∀ m ∈ ms.take a, m.offset ≤ b
   unseen : ∀ m ∈ ms.drop a, b ≤ m.offset
 
-private theorem pendingMarkers {s c l xs ms} (r : Reachable c l xs ms s) (cut : Nat)
+theorem pendingMarkers {s c l xs ms} (r : Reachable c l xs ms s) (cut : Nat)
     (b a : Std.U64) (ready : Ready c l xs ms b.val a.val) :
     ∃ pending : List Marker, (withSplit s cut).markers_retained_after a = ok true ∧
       (withSplit s cut).markers_after a = ok pending ∧ pending.map record = ms.drop a.val ∧

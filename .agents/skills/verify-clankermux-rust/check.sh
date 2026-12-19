@@ -18,6 +18,7 @@ export LEAN_PATH="$out:$tools/dist/backends/lean/.lake/build/lib/lean:$(cat "$to
 
 cp crates/server/src/{stream,attach,wait,vt,registry}.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
+cp crates/client/src/{attachment,connection}.rs "$out/"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
 (cd "$out" && python3 "$skill/snapshot.py" && sha256sum native.rs snapshot.rs)
 cp -R crates/proto/src "$out/proto"
@@ -26,6 +27,8 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
 (
   cd "$out"
   sha256sum stream.rs attach.rs wait.rs vt.rs registry.rs server-read.rs proto/{limits,frame,message}.rs
+  sha256sum attachment.rs connection.rs
+  python3 "$skill/accept.py"
   python3 "$skill/turn.py"
   python3 "$skill/plain.py"
   python3 "$skill/event.py"
@@ -48,13 +51,14 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Journal.lean,Tail.lean,Frames.lean,Batch.lean} .
+cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Journal.lean,Tail.lean,Frames.lean,Batch.lean,Native.lean} .
 mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
 charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
   --start-from crate::roots --start-from crate::plain::_::resolve \
   --start-from crate::plain::_::scan --start-from crate::plain::_::trim \
   --start-from crate::read::_::new --start-from crate::read::_::plain_window \
+  --start-from crate::accept::_::parsed --include core::hint::must_use \
   --start-from crate::journal::init --start-from crate::journal::_::emit \
   --start-from crate::journal::_::subscribe --include core::bool::_::then_some \
   --include core::option::_::default --include core::option::_::branch --include proto::limits::cap \
@@ -92,14 +96,18 @@ audit() {
   lean -DwarningAsError=true "$file.lean" | tee "$file.audit"
   diff -u "$file.expected" "$file.audit"
 }
-audit Batch initGood addMarkers addGood historyGood appendMarkers retained \
+lean -DwarningAsError=true -o Batch.olean Batch.lean
+audit Native initGood addMarkers addGood historyGood appendMarkers retained \
   historyBytes byteCursors byteWitness resizeWitness capacityWitness ringSplit readSlices readWitness \
   markerOrder seqPredicate markerCap seqAt markersAfter cursorWitness \
   historyMarkers latestSequence replayMarkers replayComplete replayWitness missingByteWitness \
   frameLimits iteratorView iteratorTake peekOffset exitCopies drainMarkers pullOutput frameStep \
   FrameExample.linkedSteps FrameExample.exitStep \
   batchUnique replayBatch FrameExample.batchWitness \
-  constructSuccess appendSuccess markerSuccess ownedRead byteBefore copyWitness pageWitness
+  constructSuccess appendSuccess markerSuccess ownedRead byteBefore copyWitness pageWitness \
+  Native.checkMarker Native.output Native.outputDesync Native.resized Native.resizedDesync \
+  Native.exited Native.exitedDesync Native.consecutive Native.consume Native.acceptsBatch \
+  Native.Example.replay Native.Example.overflow
 
 lean -DwarningAsError=true -o Wait.olean Wait.lean
 lean -DwarningAsError=true -o Filter.olean Filter.lean
@@ -150,6 +158,8 @@ audit Snapshot scannerRoom headerLen envelopeLen recordShort recordFull lookFron
   readyFrontier stepFrontier SnapshotExample.lookahead SnapshotExample.firstReady
 
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
+cmp attachment.rs "$repo/crates/client/src/attachment.rs"
+cmp connection.rs "$repo/crates/client/src/connection.rs"
 cmp server-read.rs "$repo/crates/server/src/read.rs"
 cmp registry.rs "$repo/crates/server/src/registry.rs"
 cmp wait.rs "$repo/crates/server/src/wait.rs"
