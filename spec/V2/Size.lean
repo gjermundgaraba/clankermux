@@ -201,6 +201,15 @@ def Window.wake (w : Window) (running : Bool) : Window × List Dimensions :=
   | some p, true => ({w with armed := false} : Window).apply (.viewer p.id) p.report
   | _, _ => (⟨w.state, none, false⟩, [])
 
+def Window.notify (w : Window) (running resized : Bool) : Bool :=
+  w.pending.any fun p => p.recorded ||
+    (running && (resized || decide (w.state.owner ≠ (w.wake running).1.state.owner)))
+
+theorem late (s : State) (p : Pending) :
+    let queued := Window.mk s (some p) true
+    queued.notify false false = p.recorded ∧ queued.wake false = (⟨s, none, false⟩, []) := by
+  simp [Window.notify, Window.wake]
+
 theorem reuseTimer (s : State) (id : Nat) (a b c : Report) :
     let idle : Window := ⟨s, none, false⟩
     let (queued, first) := idle.submit id a

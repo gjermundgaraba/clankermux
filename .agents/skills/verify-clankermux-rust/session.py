@@ -63,16 +63,20 @@ queue = at(b"    live.pending = Some(match live.pending.take()")
 queued = after(b"    live.timer_running = true;")
 wake = at(b"                live.timer_running = false;")
 take = after(b"                live.pending.take()")
+decision = at(b"            let changed = pending")
+notify = at(b"                .then(|| s.to_proto(false));")
 guard(source, [
     (check, unparked), (attachment, client), (viewport, since), (origin, pty),
     (pending, prompts), (body, managed), (exited, after(b"    pub exited_at: Option<String>,")),
     (attached, records), (field, after(b"    pub body: Body,")), (running, gone), cursor.span(1),
     (cells, find), (found, smallest), (smallest, apply), (apply, resize), (resize, policy),
-    (policy, profile), (queue, queued), (wake, take),
-], "c82263a5fad7a969961b5d13daa37ad352e7f4830baf75c13f3c36f7902b06de", "the live cursor, size policy and recorded viewports in session.rs")
+    (policy, profile), (queue, queued), (wake, take), (decision, notify),
+], "0dc9194af4f91845784e7ea514ed3baa956998e4f6494984c85cba5902ebd3df", "the live cursor, size policy and recorded viewports in session.rs")
 
 validation = control.index(b"\n") + 1
 lookup = at(b"    let session = registry.get(", control)
+route = at(b"    let mut changed = p.policy.", control)
+events = at(b"    let changed = changed.then(", control)
 axes = at(b"    if p.cols.is_some()", control)
 current = at(b"        let current = s.size();", control)
 report = at(b"        let report = Viewport {", control)
@@ -152,4 +156,56 @@ fn explicit(p: &proto::ResizeParams, current: Size) -> Option<Viewport> {
     } else { None }
 }
 """
+)
+
+Path("resize_order.rs").write_bytes(
+    b"use proto::{ResizeParams, SizePolicy, Size, Viewport};\n"
+    + source[origin:pty]
+    + b"""struct Calls {
+    policy: Option<SizePolicy>,
+    read: bool,
+    report: Option<(Viewport, Source)>,
+    current: Size,
+    policy_change: bool,
+    report_change: bool,
+}
+impl Calls {
+    fn set_policy(&mut self, p: SizePolicy) -> bool {
+        assert!(self.policy.is_none());
+        assert!(!self.read);
+        self.policy = Some(p);
+        self.policy_change
+    }
+    fn size(&mut self) -> Size {
+        assert!(!self.read);
+        self.read = true;
+        self.current
+    }
+    fn apply_report(&mut self, v: Viewport, from: Source) -> bool {
+        assert!(self.report.is_none());
+        assert!(self.read);
+        self.report = Some((v, from));
+        self.report_change
+    }
+}
+fn route(s: &mut Calls, p: &ResizeParams) -> bool {
+"""
+    + control[route:events]
+    + b"""    changed
+}
+struct Notification {
+    call: Option<(Viewport, Source)>,
+    changed: bool,
+}
+impl Notification {
+    fn apply_report(&mut self, v: Viewport, from: Source) -> bool {
+        assert!(self.call.is_none());
+        self.call = Some((v, from));
+        self.changed
+    }
+}
+fn tick(s: &mut Notification, pending: Option<Pending>) -> bool {
+"""
+    + source[decision:notify].rstrip()
+    + b";\n    changed\n}\n"
 )

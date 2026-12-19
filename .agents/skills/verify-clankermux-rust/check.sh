@@ -241,6 +241,18 @@ audit Size V2.Size.smallest_iff V2.Size.noReports V2.Size.ownerAfterReport V2.Si
   Sizing.checkSize Sizing.checkResize Sizing.explicitSize Sizing.recordViewport Sizing.coalesced \
   Sizing.consume Sizing.submitted Sizing.delayed Sizing.selection Sizing.setPolicy Sizing.close Sizing.applyReport Sizing.parked Sizing.exited
 audit Resize Resize.cellValue Resize.resizeTo Resize.noProcess Resize.marker Resize.reportMarker Resize.closeWake Resize.Example.afterClose
+
+mkdir ResizeOrder
+cp "$skill"/ResizeOrder/TypesExternal.lean ResizeOrder/
+cp "$skill"/ResizeControl.lean .
+extract ResizeOrder \
+  --start-from crate::route --start-from crate::tick --opaque proto::message::SizePolicy --opaque proto::message::Profile \
+  --mir optimized --rustc-arg=-Zinline-mir=yes --rustc-arg=-Zinline-mir-hint-threshold=60 -- \
+  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" resize_order.rs
+translate ResizeOrder TypesExternal Types Funs
+audit ResizeControl ResizeControl.order ResizeControl.policyThenAxes ResizeControl.Example.twoRequests \
+  V2.Size.late ResizeControl.tick ResizeControl.idle
+
 audit Journal Journal.evict Journal.nextLeast Journal.nextNumbers Journal.initial Journal.emit \
   Journal.retainedSuffix Journal.exactFiltering Journal.cursor Journal.subscribe Journal.Example.replay
 audit Subscription V2.Journal.longest V2.Journal.emptySuffix V2.Journal.continuous \
