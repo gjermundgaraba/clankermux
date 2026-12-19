@@ -14,7 +14,6 @@ def Str.Insts.CoreFmtDisplay.fmt (_ : Str) (f : core.fmt.Formatter) :
 
 def core.hint.must_use {T : Type} (x : T) := ok x
 
-def core.option.Option.as_ref {T : Type} (x : Option T) := ok x
 def std.fs.File.metadata (f : std.fs.File) := ok f.stat
 def std.fs.Metadata.len (n : std.fs.Metadata) := ok n
 

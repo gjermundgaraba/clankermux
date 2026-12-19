@@ -24,6 +24,7 @@ rules=(
   Stream
   Journal
   Errors Access
+  SnapshotTransfer
   Log
   Size
   Json Payload
