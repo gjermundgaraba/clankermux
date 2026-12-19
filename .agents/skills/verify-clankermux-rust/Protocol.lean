@@ -217,7 +217,7 @@ theorem parseFrameV2 (bytes : Slice Std.U8) (m : Std.U64) :
     have size : (a.val.map U8.bv).length = 10 := by simp
     have drop := List.drop_left (l₁ := a.val.map U8.bv) (l₂ := payload.val.map U8.bv)
     rw [size] at drop
-    rw [parts, ← headerMeaning, drop]
+    rw [parts, ← headerMeaning, V2.headerLen, drop]
     change view frameView (frameResult (expectedHeader a m) payload) = _
     cases expectedHeader a m with
     | Err e => rfl

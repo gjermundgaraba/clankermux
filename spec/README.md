@@ -44,7 +44,8 @@ checks the implementation against the Lean rules, not the export.
 header size, output prefix and tail byte limit. [Wire.lean](V2/Wire.lean)
 gives the header fields in order. The renderer computes their offsets from
 the exported widths and checks the total against Rust. It also compares
-the exported limits with the serialized Rust defaults.
+the exported limits with the serialized Rust defaults. The Meaning column
+uses the same field descriptions as the Rust catalog.
 
 ## Stream finality
 

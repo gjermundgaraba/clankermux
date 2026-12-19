@@ -105,25 +105,25 @@ def headerRule : Json :=
 
 def limitRule : Json :=
   let limits := Limits.defaults
-  let rows : List (String × Nat × Bool × String) := [
-    ("max_frame", limits.maxFrame, true, "Payload bytes per frame"),
-    ("control_body", limits.controlBody, true, "Client JSON payload bytes"),
-    ("ring", limits.ring, true, "Retained stream bytes per session"),
-    ("input_queue", limits.inputQueue, true, "Pending input bytes per session"),
-    ("scrollback", limits.scrollback, true, "Scrollback per session"),
-    ("continuation", limits.continuation, true, "Continuation tracking per session"),
-    ("label", limits.label, true, "Label bytes"),
-    ("text", limits.text, true, "Bytes per `cwd`, `title`, and `pwd`"),
-    ("markers", limits.markers, false, "Retained markers per session"),
-    ("records", limits.records, false, "Program status records per session"),
-    ("commands", limits.commands, false, "Commands kept per session"),
-    ("page", limits.page, false, "Sessions per `list` or `subscribe` reply"),
-    ("hello_timeout", limits.helloTimeout, false, "Milliseconds allowed for `HELLO`"),
-    ("remove_grace", limits.removeGrace, false, "Milliseconds before `on_exit: remove` removes"),
-    ("events", limits.events, false, "Events retained for `subscribe {after}`"),
-    ("attachments", limits.attachments, false, "Open attachments per session")]
-  let fields := rows.map fun (name, value, bytes, meaning) =>
-    Json.mkObj [("name", name), ("value", toJson value), ("bytes", toJson bytes), ("meaning", meaning)]
+  let rows : List (String × Nat × Bool) := [
+    ("max_frame", limits.maxFrame, true),
+    ("control_body", limits.controlBody, true),
+    ("ring", limits.ring, true),
+    ("input_queue", limits.inputQueue, true),
+    ("scrollback", limits.scrollback, true),
+    ("continuation", limits.continuation, true),
+    ("label", limits.label, true),
+    ("text", limits.text, true),
+    ("markers", limits.markers, false),
+    ("records", limits.records, false),
+    ("commands", limits.commands, false),
+    ("page", limits.page, false),
+    ("hello_timeout", limits.helloTimeout, false),
+    ("remove_grace", limits.removeGrace, false),
+    ("events", limits.events, false),
+    ("attachments", limits.attachments, false)]
+  let fields := rows.map fun (name, value, bytes) =>
+    Json.mkObj [("name", name), ("value", toJson value), ("bytes", toJson bytes)]
   Json.mkObj [("protocol", toJson protocolVersion), ("id", "default-limits"),
     ("source", "spec/V2/Limits.lean"), ("limits", toJson fields)]
 

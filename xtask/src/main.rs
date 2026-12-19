@@ -155,6 +155,5 @@ fn each_region_must_appear_once() {
         assert!(render(&format!("{doc}{}", section(extra))).is_err());
     }
     assert!(proto::render::splice("", &catalog, RULES, &[]).is_err());
-    let no_rule = doc.replace(&section("rule stream-finality"), "");
-    assert!(proto::render::splice(&no_rule, &catalog, &[], REGIONS).is_err());
+    assert!(proto::render::splice("", &catalog, &[], &["rule omitted"]).is_err());
 }

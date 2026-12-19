@@ -72,7 +72,6 @@ struct Limit {
     name: String,
     value: u64,
     bytes: bool,
-    meaning: String,
 }
 
 impl Limit {
@@ -91,7 +90,7 @@ impl Limit {
 }
 
 impl RuleData {
-    fn reference(self, source: &str) -> Result<String, String> {
+    fn reference(self, source: &str, catalog: &Catalog) -> Result<String, String> {
         let link = format!("[Lean rule]({source})");
         match self {
             RuleData::Machine {
@@ -137,15 +136,16 @@ impl RuleData {
                     return Err("expected an object for the Rust default limits".into());
                 };
                 let mut rows = Vec::new();
+                let schema = catalog.defs.get("Limits").ok_or("missing Limits schema")?;
                 for limit in limits {
                     if fields.remove(&limit.name) != Some(limit.value.into()) {
                         return Err(format!("{} differs from default-limits.json", limit.name));
                     }
-                    rows.push(vec![
-                        format!("`{}`", limit.name),
-                        limit.display(),
-                        limit.meaning,
-                    ]);
+                    let meaning = one_line(description(&schema["properties"][&limit.name]));
+                    if meaning.is_empty() {
+                        return Err(format!("missing description for Limits.{}", limit.name));
+                    }
+                    rows.push(vec![format!("`{}`", limit.name), limit.display(), meaning]);
                 }
                 if let Some(name) = fields.keys().next() {
                     return Err(format!("missing {name} in default-limits.json"));
@@ -175,7 +175,7 @@ pub fn splice(
         }
         let id = rule.id;
         if rules
-            .insert(id.clone(), rule.data.reference(&rule.source)?)
+            .insert(id.clone(), rule.data.reference(&rule.source, catalog)?)
             .is_some()
         {
             return Err(format!("duplicate rule {id}"));

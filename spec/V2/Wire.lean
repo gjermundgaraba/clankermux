@@ -149,7 +149,7 @@ def parseHeader (bytes : WireBytes) (maxFrame : Nat) : Except FrameError Header 
 
 def parseFrame (bytes : WireBytes) (maxFrame : Nat) : Except FrameError (Header × WireBytes) := do
   let h ← parseHeader bytes maxFrame
-  let payload := bytes.drop 10
+  let payload := bytes.drop headerLen
   if h.length.toNat = payload.length then return (h, payload)
   else throw (.lengthMismatch h.length payload.length)
 
@@ -159,9 +159,10 @@ theorem headerWidths (h : Header) :
 
 theorem headerLength (h : Header) : (encodeHeader h).length = headerLen := rfl
 
-theorem shortHeader (bytes : WireBytes) (maxFrame : Nat) (h : bytes.length < 10) :
+theorem shortHeader (bytes : WireBytes) (maxFrame : Nat) (h : bytes.length < headerLen) :
     parseHeader bytes maxFrame = .error .short := by
   unfold parseHeader
+  unfold headerLen at h
   split
   · split
     · simp at h; omega
