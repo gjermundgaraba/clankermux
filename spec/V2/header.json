@@ -1,0 +1,9 @@
+{"source": "spec/V2/Wire.lean",
+ "protocol": 2,
+ "parts":
+ [{"size": 1, "name": "type", "meaning": "Frame type, see below"},
+  {"size": 1, "name": "flags", "meaning": "Reserved, send 0, ignore on receipt"},
+  {"size": 4, "name": "channel", "meaning": "0 for control; an attachment otherwise"},
+  {"size": 4, "name": "length", "meaning": "Payload length, at most `limits.max_frame`"}],
+ "length": 10,
+ "id": "header"}

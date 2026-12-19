@@ -32,9 +32,25 @@ struct Rule {
     protocol: u32,
     id: String,
     source: String,
-    scope: String,
-    initial: String,
-    transitions: Vec<Transition>,
+    #[serde(flatten)]
+    data: RuleData,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum RuleData {
+    Machine {
+        scope: String,
+        initial: String,
+        transitions: Vec<Transition>,
+    },
+    Header {
+        length: usize,
+        parts: [HeaderPart; 4],
+    },
+    Defaults {
+        limits: Vec<Limit>,
+    },
 }
 
 #[derive(serde::Deserialize)]
@@ -44,22 +60,102 @@ struct Transition {
     next: Option<String>,
 }
 
-impl Rule {
-    fn reference(&self) -> String {
-        let rows = self.transitions.iter().map(|t| {
-            vec![
-                t.phase.clone(),
-                format!("`{}`", t.frame.to_ascii_uppercase()),
-                t.next.clone().unwrap_or_else(|| "forbidden".into()),
-            ]
-        });
-        format!(
-            "{}\nStart in `{}`. [Lean rule]({})\n\n{}",
-            self.scope,
-            self.initial,
-            self.source,
-            table(&["Phase", "Frame", "Next phase"], rows)
-        )
+#[derive(serde::Deserialize)]
+struct HeaderPart {
+    name: String,
+    size: u8,
+    meaning: String,
+}
+
+#[derive(serde::Deserialize)]
+struct Limit {
+    name: String,
+    value: u64,
+    bytes: bool,
+}
+
+impl Limit {
+    fn display(&self) -> String {
+        let n = self.value;
+        if self.bytes && n > 0 {
+            if n.is_multiple_of(1 << 20) {
+                return format!("{} MiB", n >> 20);
+            }
+            if n.is_multiple_of(1024) {
+                return format!("{} KiB", n / 1024);
+            }
+        }
+        n.to_string()
+    }
+}
+
+impl RuleData {
+    fn reference(self, source: &str, catalog: &Catalog) -> Result<String, String> {
+        let link = format!("[Lean rule]({source})");
+        match self {
+            RuleData::Machine {
+                scope,
+                initial,
+                transitions,
+            } => {
+                let rows = transitions.into_iter().map(|t| {
+                    vec![
+                        t.phase,
+                        format!("`{}`", t.frame.to_ascii_uppercase()),
+                        t.next.unwrap_or_else(|| "forbidden".into()),
+                    ]
+                });
+                Ok(format!(
+                    "{scope}\nStart in `{initial}`. {link}\n\n{}",
+                    table(&["Phase", "Frame", "Next phase"], rows)
+                ))
+            }
+            RuleData::Header { length, parts } => {
+                let mut offset = 0usize;
+                let mut rows = Vec::new();
+                for part in parts {
+                    rows.push(vec![
+                        offset.to_string(),
+                        part.size.to_string(),
+                        format!("`{}`", part.name),
+                        part.meaning,
+                    ]);
+                    offset += usize::from(part.size);
+                }
+                if offset != length || length != crate::HEADER_LEN {
+                    return Err("header fields, exported length and HEADER_LEN disagree".into());
+                }
+                Ok(format!(
+                    "Every frame is a {length}-byte header followed by `length` payload bytes. {link}\n\n{}",
+                    table(&["Offset", "Size", "Field", "Meaning"], rows.into_iter())
+                ))
+            }
+            RuleData::Defaults { limits } => {
+                let Ok(Value::Object(mut fields)) = serde_json::to_value(crate::Limits::default())
+                else {
+                    return Err("expected an object for the Rust default limits".into());
+                };
+                let mut rows = Vec::new();
+                let schema = catalog.defs.get("Limits").ok_or("missing Limits schema")?;
+                for limit in limits {
+                    if fields.remove(&limit.name) != Some(limit.value.into()) {
+                        return Err(format!("{} differs from default-limits.json", limit.name));
+                    }
+                    let meaning = one_line(description(&schema["properties"][&limit.name]));
+                    if meaning.is_empty() {
+                        return Err(format!("missing description for Limits.{}", limit.name));
+                    }
+                    rows.push(vec![format!("`{}`", limit.name), limit.display(), meaning]);
+                }
+                if let Some(name) = fields.keys().next() {
+                    return Err(format!("missing {name} in default-limits.json"));
+                }
+                Ok(format!(
+                    "{link}\n\n{}",
+                    table(&["Field", "Default", "Meaning"], rows.into_iter())
+                ))
+            }
+        }
     }
 }
 
@@ -77,8 +173,12 @@ pub fn splice(
         if rule.protocol != catalog.protocol {
             return Err(format!("{} is for protocol {}", rule.id, rule.protocol));
         }
-        if rules.insert(rule.id.clone(), rule.reference()).is_some() {
-            return Err(format!("duplicate rule {}", rule.id));
+        let id = rule.id;
+        if rules
+            .insert(id.clone(), rule.data.reference(&rule.source, catalog)?)
+            .is_some()
+        {
+            return Err(format!("duplicate rule {id}"));
         }
     }
     let mut out = String::new();

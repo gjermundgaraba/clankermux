@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing method classes or permissions, ErrorCode, KEEPS_ATTACHMENT, Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/server/src/connection.rs, crates/server/src/control.rs, crates/server/src/attach.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing method classes or permissions, ErrorCode, KEEPS_ATTACHMENT, Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, default limits, protocol constants, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/server/src/connection.rs, crates/server/src/control.rs, crates/server/src/attach.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -333,6 +333,14 @@ Does a batch advance the native client to the same position as the server? Compa
 | `Native.consecutive`, `Native.consume`, `Native.acceptsBatch` | Under the batch bounds, starting from the actual pending iterator and a matching cursor, every appended description passes. The final byte offset and marker equal the server's. The incarnation stays unchanged. |
 
 The single-frame claims allow arbitrary unused payloads and header metadata. For the batch, Accepted threads successful translated calls. It requires matching tags and bodies, joins both output pieces in order and supplies placeholders for unused fields, including the raw payload and length. Desync text is discarded. This does not check wire parsing, channel routing, terminal effects, delivery or lifecycle. In particular, it does not promise rollback if resize fails or that a client can resume after exit.
+
+### Defaults and constants
+
+Compare [Limits.lean](../../../spec/V2/Limits.lean) with the [default limits](../../../PROTOCOL.md#limits). Inspect Wire/Funs.lean for the translated `Limits::default`, including its checked multiplications. [Constants.lean](Constants.lean) proves `Limits.defaults` for all 16 fields and `version`, `header`, `offset` and `tail` for the wire version, header length, output prefix and tail byte limit. [capV2](Proof.lean) reuses `markerCap` in the stream translation for every u64 and the target usize bound.
+
+The default frame budget fits the length field and allows both the client control budget and an output offset with data. This does not bound encoded replies, CLI overrides or arbitrary library settings. Check [server configuration](../../../crates/server/src/lib.rs) and [the welcome message](../../../crates/server/src/connection.rs) separately. Keep the [independent default vector](../../../crates/proto/vectors/limits.json).
+
+In a scratch copy increase one field of [the Rust default](../../../crates/proto/src/limits.rs) by one. Require `Limits.defaults` to fail and restore. Change `TAIL_MAX_BYTES` alone and check `Limits.tail`. Alter the header or default table in PROTOCOL.md alone: `cargo xtask protocol --check` must reject both. Restore and rerun.
 
 ### Binary frames
 

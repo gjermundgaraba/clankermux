@@ -123,8 +123,7 @@ translate() {
     tail -20 "$log"
     exit 1
   }
-  local path=$PWD/$model
-  (cd "$out" && python3 "$skill/diagnostics.py" "${path#"$out"/}") | tee -a "$out/diagnostics"
+  python3 "$skill/diagnostics.py" "$model" | tee -a diagnostics
   for name in "$@"; do
     lean -DwarningAsError=true -o "$model/$name.olean" "$model/$name.lean"
   done
@@ -140,7 +139,9 @@ audit() {
   for claim in "$@"; do
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
-    if [[ $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
+    if [[ $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
+          $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths ||
+          $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
           $claim == Admission.errorName || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
           $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
@@ -173,7 +174,7 @@ audit() {
 lean -DwarningAsError=true -o Batch.olean Batch.lean
 audit Native initGood addMarkers addGood historyGood appendMarkers retained \
   historyBytes byteCursors byteWitness resizeWitness capacityWitness ringSplit readSlices readWitness \
-  markerOrder seqPredicate markerCap seqAt markersAfter cursorWitness \
+  markerOrder seqPredicate markerCap capV2 seqAt markersAfter cursorWitness \
   historyMarkers latestSequence replayMarkers replayComplete replayWitness missingByteWitness \
   frameLimits iteratorView iteratorTake peekOffset exitCopies exitRecordCopies drainMarkers pullOutput frameStep \
   FrameExample.linkedSteps FrameExample.exitStep \
@@ -241,8 +242,10 @@ audit Lookup Lookup.discriminant Lookup.allKinds Lookup.lookupByte
 
 mkdir Wire
 cp "$skill"/Wire/{TypesExternal,Tags,FunsExternal}.lean Wire/
-cp "$skill"/{Protocol,Decoder}.lean .
+cp "$skill"/{Protocol,Decoder,Constants}.lean .
 extract Wire \
+  --start-from '{impl core::default::Default for crate::limits::Limits}::default' \
+  --start-from crate::VERSION --start-from crate::message::TAIL_MAX_BYTES \
   --start-from crate::frame::encode_header --start-from crate::frame::FrameType::ALL \
   --start-from crate::frame::parse_frame --start-from crate::frame::parse_output \
   --start-from crate::frame::_::push --start-from crate::frame::_::next_frame \
@@ -250,10 +253,12 @@ extract Wire \
   --start-from crate::frame::_::is_json --opaque crate::frame::_::from_u8 --include core::option::_::branch -- \
   --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
 translate Wire TypesExternal Types Tags FunsExternal Funs
+audit Constants V2.Limits.outputRoom V2.Limits.controlFits V2.Limits.frameFits32 \
+  Limits.defaults Limits.version Limits.header Limits.offset Limits.tail
 
 lean -DwarningAsError=true -o Protocol.olean Protocol.lean
 audit Decoder V2.FrameKind.listed V2.FrameKind.uniqueNames V2.FrameKind.serverBit V2.decodeTag_iff \
-  V2.headerLength V2.shortHeader V2.flagsIgnored V2.wordRoundTrip V2.bytesRoundTrip V2.headerRoundTrip V2.frameRoundTrip \
+  V2.headerWidths V2.headerLength V2.shortHeader V2.flagsIgnored V2.wordRoundTrip V2.bytesRoundTrip V2.headerRoundTrip V2.frameRoundTrip \
   kindFrameType frameTypeKind discriminant lookupTag joinedLookup listedKinds \
   writeWord readWord headerMeaning encodeHeaderV2 parseHeaderV2 parseFrameV2 \
   BitVec.toLEBytes_getElem_testBit BitVec.fromLEBytes_getElem listedTags protocolTags \

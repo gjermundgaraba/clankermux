@@ -1,4 +1,5 @@
 import Model.Funs
+import V2.Limits
 open Aeneas Aeneas.Std Result entry.stream
 open alloc.collections.vec_deque
 set_option maxHeartbeats 2000000
@@ -531,6 +532,10 @@ theorem markerCap (i : Std.U64) :
     rw [UScalar.max_USize_eq] at big
     simp [core.result.Result.unwrap_or, core.num.Usize.MAX, UScalar.ofNatCore_val_eq,
       min_eq_right (Nat.le_of_not_ge big)]
+
+theorem capV2 (i : Std.U64) :
+    ∃ n, entry.proto.limits.cap i = ok n ∧ n.val = V2.cap i.val Std.Usize.max :=
+  markerCap i
 
 theorem chainFilter {n : Nat} {ms : List Marker} (g : Chain n ms) (a : Nat) :
     ms.drop (ms.length - (n - a)) = ms.filter (fun m => decide (a < m.seq.val)) := by

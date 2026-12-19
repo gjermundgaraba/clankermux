@@ -19,7 +19,7 @@ esac
 mkdir -p "$out/V2"
 export LEAN_PATH=$out
 rules=(
-  Finality Wire
+  Finality Limits Wire
   Stream
   Errors Access
   Size
@@ -28,7 +28,7 @@ for rule in "${rules[@]}"; do
   lean -DwarningAsError=true -o "$out/V2/$rule.olean" "V2/$rule.lean"
 done
 lean -DwarningAsError=true --run Export.lean "$work"
-for export in finality frames access; do
+for export in finality header default-limits frames access; do
   if [[ ${1-} == --write ]]; then
     cp "$work/$export.json" "V2/$export.json"
   else
