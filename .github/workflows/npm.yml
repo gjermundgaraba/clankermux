@@ -5,9 +5,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  id-token: write
 jobs:
-  publish:
+  native:
+    uses: ./.github/workflows/release.yml
+  web:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,6 +24,62 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm -r build
-      - if: startsWith(github.ref, 'refs/tags/v')
-        working-directory: web
-        run: pnpm -r publish --no-git-checks
+      - name: Pack and verify
+        run: |
+          pnpm -C web/packages/clankermux pack --pack-destination "$RUNNER_TEMP/package"
+          python3 scripts/check-package.py npm "$RUNNER_TEMP"/package/*.tgz
+      - run: python3 scripts/npm_registry.py "$RUNNER_TEMP"/package/*.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+          overwrite: true
+  release:
+    needs: [native, web]
+    if: github.event_name == 'push' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: clankermux-*
+          merge-multiple: true
+      - name: Publish all binaries together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          assets=(clankermux-"${GITHUB_REF_NAME#v}"-{x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,aarch64-apple-darwin})
+          for asset in "${assets[@]}"; do
+            if [ ! -s "$asset" ]; then
+              echo "Missing release asset: $asset" >&2
+              exit 1
+            fi
+          done
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" "${assets[@]}"
+  publish:
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm
+          path: ${{ runner.temp }}/package
+      - id: registry
+        run: python3 scripts/npm_registry.py "$RUNNER_TEMP"/package/*.tgz
+      - if: steps.registry.outputs.publish == 'true'
+        run: pnpm -C web publish "$RUNNER_TEMP"/package/*.tgz --no-git-checks --access public --provenance

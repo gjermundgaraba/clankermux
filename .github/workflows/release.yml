@@ -1,21 +1,11 @@
 name: release
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
-  release:
-    runs-on: ubuntu-24.04
-    steps:
-      - if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME"
   build:
-    needs: release
     strategy:
       matrix:
         include:
@@ -39,6 +29,7 @@ jobs:
           TARGET: ${{ matrix.target }}
           ZIG_TARGET: ${{ matrix.zig_target }}
         run: |
+          rustc -vV | grep -Fx "host: $TARGET"
           if [ -n "$ZIG_TARGET" ]; then
             export ZIG="$(mise which zig 2>/dev/null || command -v zig)"
             export ZIG_CC_TARGET="$ZIG_TARGET"
@@ -50,20 +41,28 @@ jobs:
           fi
           cargo build --release --locked -p clankermux --target "$TARGET"
       - name: package
+        id: package
         env:
           TARGET: ${{ matrix.target }}
           MAX_GLIBC: ${{ matrix.max_glibc }}
         run: |
-          asset=clankermux-${GITHUB_REF_NAME#v}-$TARGET
+          crate=$(cargo pkgid --locked -p clankermux)
+          version=${crate##*#}
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match clankermux $version" >&2
+            exit 1
+          fi
+          asset=clankermux-$version-$TARGET
           cp "target/$TARGET/release/clankermux" "$asset"
           strip "$asset"
-          "./$asset" --version
+          python3 scripts/check-package.py cli "$asset"
           if [ -n "$MAX_GLIBC" ]; then
             scripts/check-glibc.sh "$asset" "$MAX_GLIBC"
           fi
-          echo "ASSET=$asset" >> "$GITHUB_ENV"
-      - name: upload
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" "$ASSET" --clobber
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.asset }}
+          path: ${{ steps.package.outputs.asset }}
+          if-no-files-found: error
+          overwrite: true
