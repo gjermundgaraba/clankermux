@@ -18,7 +18,7 @@ case ${1-} in
 esac
 mkdir -p "$out/V2"
 export LEAN_PATH=$out
-for rule in Finality Wire; do
+for rule in Finality Wire Stream; do
   lean -DwarningAsError=true -o "$out/V2/$rule.olean" "V2/$rule.lean"
 done
 lean -DwarningAsError=true --run Export.lean "$work"
