@@ -8,6 +8,8 @@
     "directory": "web/packages/clankermux"
   },
   "files": [
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.txt",
     "dist",
     "ghostty-vt.wasm"
   ],
@@ -50,7 +52,8 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.control.json",
     "test": "vitest run",
-    "build": "tsc -p tsconfig.build.json"
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "cp ../../../LICENSE . && cat ../../../licenses/engine.txt ../../../licenses/web.txt > THIRD-PARTY-NOTICES.txt"
   },
   "devDependencies": {
     "@types/ws": "^8.18.2",

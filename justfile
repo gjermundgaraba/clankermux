@@ -2,6 +2,9 @@ export ZIG := env("ZIG", `mise which zig 2>/dev/null || echo zig`)
 
 # Required checks for every commit.
 check: check-rust check-web
+    python3 scripts/check-package.py cli target/debug/clankermux
+    pnpm -C web/packages/clankermux pack --silent --out ../../../target/clankermux.tgz
+    python3 scripts/check-package.py npm target/clankermux.tgz
     python3 -B -m unittest discover -s scripts
 
 check-rust:

@@ -2,6 +2,8 @@
 
 The browser client of [clankermux](https://github.com/gjermundgaraba/clankermux): one connection to a server, speaking the clankermux protocol over its TLS WebSocket carrier from a module worker, and terminals on canvases mounted from it, the engine in the same worker.
 
+The package includes `LICENSE` and `THIRD-PARTY-NOTICES.txt`. If you distribute the client or copy `ghostty-vt.wasm` into your application, ship the notices with it.
+
 | Subpath | Exports |
 | --- | --- |
 | `.` | `connect`, `Client`, the `Terminal` it mounts, their types, `ClientError` |

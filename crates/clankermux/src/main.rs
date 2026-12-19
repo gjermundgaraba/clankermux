@@ -173,6 +173,8 @@ enum Command {
         #[arg(long, value_name = "ID", requires = "after")]
         incarnation: Option<String>,
     },
+    /// Print the license and third-party notices without contacting a server.
+    Licenses,
     /// The guide for agents.
     Skill {
         #[command(subcommand)]
@@ -285,6 +287,13 @@ enum SkillCommand {
 }
 
 const SKILL: &str = include_str!("skill.md");
+static LICENSES: &str = concat!(
+    include_str!("../../../LICENSE"),
+    "\n",
+    include_str!("../../../licenses/engine.txt"),
+    "\n",
+    include_str!("../../../licenses/native.txt")
+);
 
 fn parse_api_params(params: &str) -> Result<serde_json::Value, String> {
     let mut stdin = String::new();
@@ -1168,6 +1177,10 @@ async fn run(cli: Cli) -> Result<i32, Fail> {
         (false, None) => {
             return Err(Fail::Usage("a command is required; see --help".into()));
         }
+        (false, Some(Command::Licenses)) => {
+            emit(LICENSES);
+            return Ok(0);
+        }
         (false, Some(command)) => Some(command),
     };
     if let Some(Command::Serve(carriers)) = command {
@@ -1219,7 +1232,7 @@ async fn dispatch(
     command: Command,
 ) -> Result<i32, Fail> {
     match command {
-        Command::Serve(_) | Command::Skill { .. } => unreachable!(),
+        Command::Serve(_) | Command::Skill { .. } | Command::Licenses => unreachable!(),
         Command::Api { command } => return api(&conn, command, json).await,
         Command::Create(args) => return create(conn, endpoint, json, args).await,
         Command::List => {
