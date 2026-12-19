@@ -208,6 +208,17 @@ end entry.core.iter.adapters.filter_map.FilterMap.Insts.CoreIterTraitsIteratorIt
 def Wait.first (hay needle : List Std.U8) : Option Nat :=
   (List.range (hay.length + 1)).find? (fun i => needle.isPrefixOf (hay.drop i))
 
+def regexFindAt (pattern : regex.regex.bytes.Regex) (input : Slice Std.U8) (start : Std.Usize) :=
+  if start.val ≤ input.val.length then ok (pattern (input.val.map fun b => b.val.toUInt8) start.val)
+  else fail .panic
+
+notation "regex.regex.bytes.Regex.find_at" => regexFindAt
+
+set_option linter.dupNamespace false in
+def regex.regex.bytes.Match.start (p : regex.regex.bytes.Match) := ok p.1
+set_option linter.dupNamespace false in
+def regex.regex.bytes.Match.end (p : regex.regex.bytes.Match) := ok p.2
+
 def memchr_1.memmem.find (hay needle : Slice Std.U8) : Result (Option Std.Usize) := do
   match Wait.first hay.val needle.val with
   | none => ok none

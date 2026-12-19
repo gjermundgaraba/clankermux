@@ -112,12 +112,7 @@ def dispatches(crate, methods):
 
 model, = sys.argv[1:]
 charon = Path(model + ".charon").read_text()
-if model == "Model":
-    if not re.fullmatch(r"plain\.rs:\d+:\d+: warning: unused variable: `new`: help: if this is intentional, "
-                        r"prefix it with an underscore: `_new`\nwarning: 1 warning emitted\n\n?", charon):
-        raise SystemExit(f"Review {model}.charon: {charon}")
-    print("Model warning: plain.rs unused variable `new` (regex arm excluded)")
-elif charon:
+if charon:
     raise SystemExit(f"Review {model}.charon: {charon}")
 
 expected = reviewed.get(model, [])

@@ -2,13 +2,13 @@ import Wait
 open Aeneas Aeneas.Std Result entry entry.plain vt
 namespace Wait
 
-private def afterIntermediate (n : Nat) : Feed × Vt :=
+def afterIntermediate (n : Nat) : Feed × Vt :=
   if n = 0x1b then (.Sequence, .Escape)
   else if 0x20 ≤ n ∧ n < 0x30 then (.Sequence, .Intermediate)
   else if n ∈ [0x18, 0x1a] ∨ 0x30 ≤ n ∧ n ≤ 0x7e then (.Sequence, .Ground)
   else (.Text, .Ground)
 
-private def afterEscape (n : Nat) : Feed × Vt :=
+def afterEscape (n : Nat) : Feed × Vt :=
   if n = 0x5b then (.Sequence, .Csi)
   else if n ∈ [0x50, 0x58, 0x5d, 0x5e, 0x5f] then (.Sequence, .ControlString)
   else afterIntermediate n

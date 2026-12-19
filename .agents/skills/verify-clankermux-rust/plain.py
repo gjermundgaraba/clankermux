@@ -12,52 +12,61 @@ def at(prefix: bytes) -> int:
 
 
 limit = at(b"const MAX_PLAIN:")
-reach = at(b"const REGEX_REACH:")
-needle = at(b"enum Needle {")
-variant = at(b"    Regex(Regex),")
+facts = at(b"pub struct Facts {")
+output = at(b"    output: Option<Needle>,")
+status = at(b"    status: Option<")
 fields = at(b"#[derive(Default)]\nstruct Plain {")
-find = at(b"    fn find(")
-regex = at(b"            Needle::Regex(regex) => regex")
+waiter = at(b"pub struct Waiter {")
+scanned = at(b"    scanned: u64,")
+started = at(b"    started: Instant,")
+unscanned = at(b"    fn unscanned(")
 reset = at(b"        if at ")
 search = at(b"        let found = self.plain.find(")
 resolve = at(b"    fn resolve(")
 positions = at(b"        let offset = ")
 cursor = at(b"        let cursor = at(&s, after);")
-if not limit < reach < needle < variant < fields < find < regex < reset < search < resolve < positions < cursor:
+points = [limit, facts, output, status, fields, waiter, scanned, started, unscanned,
+          reset, search, resolve, positions, cursor]
+if points != sorted(set(points)):
     raise SystemExit("Review the order of wait.rs fields, methods and match handling")
-context = (
-    source[:limit] + source[reach:needle] + source[variant:fields]
-    + source[regex:reset] + source[resolve:positions] + source[cursor:]
-)
+context = (source[:limit] + source[facts:output] + source[status:fields]
+           + source[waiter:scanned] + source[started:unscanned]
+           + source[resolve:positions] + source[cursor:])
 
-if sha256(context).hexdigest() != "fe9b368f6311d3f55315527fbd29b89d0abe1760bbffb956bab5a38c17f44881":
+if sha256(context).hexdigest() != "f6a9378c97ad8ea2c19d1c73f2e987b84ed9c1c953c1df8789002f99624f2b31":
     raise SystemExit("Review wait.rs around Plain, scan and resolve before updating the digest")
 
+session = Path("session.rs").read_bytes()
+live = session.index(b"    pub fn live(&self)")
+live_mut = session.index(b"    pub fn live_mut(", live)
 Path("plain.rs").write_bytes(
-    b"use crate::vt::{Feed, Vt, prefix_len};\n"
-    + source[limit:reach]
-    + source[needle:variant]
+    b"""use crate::vt::{Feed, Vt, prefix_len};
+use crate::stream::Stream;
+use regex::bytes::Regex;
+
+struct Live { stream: Stream }
+struct Parked;
+enum Body { Live(Box<Live>), Parked(Parked) }
+struct Session { body: Body }
+impl Session {
+"""
+    + session[live:live_mut]
     + b"}\n"
-    + source[fields:regex]
-    + b"        }\n    }\n"
-    + b"""}
-
-struct Waiter {
-    scanned: u64,
-    plain: Plain,
-}
-
-impl Waiter {
+    + source[limit:facts]
+    + b"struct Facts {\n" + source[output:status] + b"}\n"
+    + source[fields:waiter]
+    + b"struct Search {\n    facts: Facts,\n" + source[scanned:started]
+    + b"}\nimpl Search {\n"
+    + source[unscanned:resolve]
+    + b"}\nstruct Waiter {\n" + source[scanned:started]
+    + b"""}\nimpl Waiter {
     fn scan(&mut self, at: u64, chunk: Vec<u8>) -> usize {
 """
     + source[reset:search]
     + b"""        before
     }
 
-    fn literal(&mut self, at: u64, chunk: Vec<u8>, needle: &Needle) -> Option<(usize, usize)> {
-"""
-    + source[reset:resolve]
-    + b"""    fn resolve(&self, start: usize, end: usize) -> (u64, u64) {
+    fn resolve(&self, start: usize, end: usize) -> (u64, u64) {
 """
     + source[positions:cursor]
     + b"""        (offset, after)
