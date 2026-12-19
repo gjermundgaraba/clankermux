@@ -1,4 +1,5 @@
 mod access;
+mod payload;
 mod wire;
 
 use std::path::{Path, PathBuf};
@@ -117,6 +118,7 @@ const RULES: &[&str] = &[
 ];
 
 fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
+    payload::check()?;
     let catalog = proto::catalog::catalog(None);
     wire::check(&catalog)?;
     access::check(&catalog)?;

@@ -265,6 +265,23 @@ audit Decoder V2.FrameKind.listed V2.FrameKind.uniqueNames V2.FrameKind.serverBi
   frameDirection frameChannel frameEncoding encodeHeader parseHeader headerRoundTrip parseFrame parseOutput \
   outputExample missingOffset pushBytes needHeader headerError nextBody splitFrame decoderExample
 
+mkdir Fields
+cp "$skill"/Fields/TypesExternal.lean Fields/
+extract Fields \
+  --start-from '{impl core::convert::From for crate::message::Viewport}::from' \
+  --start-from '{impl core::convert::From for crate::message::ViewportWire}::from' \
+  --opaque crate::message::Profile -- \
+  --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
+translate Fields TypesExternal Types Funs
+cp "$skill"/{Payload,Chars}.lean .
+audit Payload V2.Json.signedId V2.Json.unsignedId V2.Json.lastMember V2.Json.collapsedMember V2.Json.appendText \
+  V2.Json.stringCost V2.Json.charBounds V2.Json.textBounds V2.Payload.sentAccepted \
+  V2.Payload.closed V2.Payload.required V2.Payload.extension V2.Payload.profileShape \
+  V2.Payload.cursorAfter V2.Payload.viewportShape Payload.read Payload.write Payload.sends Payload.roundTrip Payload.witness \
+  Payload.check Payload.checkCases
+
+lean -DwarningAsError=true --run Chars.lean > chars.bin
+
 mkdir Gate
 cp "$skill"/Gate/{TypesExternal,FunsExternal}.lean Gate/
 cp "$skill/Access.lean" .

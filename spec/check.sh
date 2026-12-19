@@ -23,12 +23,14 @@ rules=(
   Stream
   Errors Access
   Size
+  Json Payload
 )
 for rule in "${rules[@]}"; do
   lean -DwarningAsError=true -o "$out/V2/$rule.olean" "V2/$rule.lean"
 done
 lean -DwarningAsError=true --run Export.lean "$work"
-for export in finality header default-limits frames access; do
+lean -DwarningAsError=true --run PayloadExport.lean > "$work/payload.json"
+for export in finality header default-limits frames access payload; do
   if [[ ${1-} == --write ]]; then
     cp "$work/$export.json" "V2/$export.json"
   else

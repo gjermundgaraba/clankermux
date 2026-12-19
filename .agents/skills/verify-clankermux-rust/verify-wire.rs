@@ -1,6 +1,7 @@
 use proto::{FrameType, encode_output_frame};
 
 fn main() {
+    json_chars();
     for byte in 0..=u8::MAX {
         let expected = FrameType::ALL.iter().find(|&&t| t as u8 == byte);
         assert_eq!(FrameType::from_u8(byte).as_ref(), expected, "{byte:#04x}");
@@ -29,4 +30,20 @@ fn main() {
         assert_eq!(serde_json::to_value(code).unwrap(), name);
         println!("  | .{variant} => {name:?}");
     }
+}
+
+fn json_chars() {
+    let bytes = std::fs::read("chars.bin").unwrap();
+    let mut expected = bytes.as_slice();
+    let mut encoded = Vec::new();
+    for ch in char::MIN..=char::MAX {
+        let (&len, rest) = expected.split_first().expect("one length per scalar");
+        assert_eq!(proto::json_char_len(ch), usize::from(len), "{ch:?}");
+        let (escape, tail) = rest.split_at(usize::from(len));
+        encoded.clear();
+        serde_json::to_writer(&mut encoded, &ch).unwrap();
+        assert_eq!(&encoded[1..encoded.len() - 1], escape, "{ch:?}");
+        expected = tail;
+    }
+    assert!(expected.is_empty());
 }
