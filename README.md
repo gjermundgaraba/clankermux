@@ -108,6 +108,9 @@ Bump `version` in `crates/clankermux/Cargo.toml` for the CLI and `web/packages/c
 
 ### Versions
 
+- **0.11.1** adds `clankermux licenses` and bundles notices with the npm package. The CLI rejects empty session selectors and keeps UTF-8 characters intact in large byte pastes. Resizing during attach no longer duplicates output. `tail` no longer doubles newlines across pages, and `tail --follow` sleeps on unfinished output. Waits no longer skip output that arrives during a search, but cannot recover discarded bytes.
+
+  The browser client drops stale session lists when reconnecting to one shared terminal. If `client.onLink` reports `connected` with `sessionScoped: true`, clear your cached list without detaching. The flag describes discovery, not write access. For streaming snapshots, use the bundled `ghostty-vt.wasm` or a [compatible build](web/packages/clankermux/README.md#connect). The engine stays at `ghostty-vt@1.1.0`, the protocol at 2 and the park format at 3.
 - **0.11.0** adds `run`, `follow` and `stop` for logged commands with or without a terminal. A trusted proxy can limit a browser connection to one terminal with `watch:<id>` or `interact:<id>`. The updated browser client can reconnect without listing other sessions and keeps the final screen and exit status after removal.
 
   The server and browser use libghostty-vt 1.1.0. Deploy the matching `ghostty-vt@1.1.0` WebAssembly build with the server. Park format 3 stores the terminal once, as a snapshot. The server skips saves with a different format or engine and leaves their files on disk. The wire protocol stays at version 2. Upgrade the daemon before using `api list` or `api describe` from the new CLI. Both commands require the new `access` field on each method. TLS now uses the AWS-LC provider in rustls.
