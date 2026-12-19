@@ -8,55 +8,87 @@ from pathlib import Path
 MARKER = "<!-- clankermux-benchmark:v1 "
 MARGIN = 5
 
+SECTIONS = {
+    "Idle cost": (4, "Idle sessions"),
+    "Control": (2, "Operation"),
+    "Stream throughput": (3, "Carrier"),
+    "Marker lookup": (4,),
+    "plain log, 10,000 lines": (16, "Operation"),
+    "ANSI + UTF-8 log, 10,000 lines": (16, "Operation"),
+    "Read latency": (4, "Session", "Scope"),
+    "Restored plain log": (2, "Operation"),
+    "Restored ANSI + UTF-8 log": (2, "Operation"),
+    "Carrier latency": (8, "Operation"),
+    "WebSocket control": (3, "Build", "Operation"),
+    "WebSocket flood": (3, "Clients"),
+    "WASM write and pack": (9, "Size", "Style"),
+    "Chromium": (6, "Workload"),
+}
+
 
 def measurements(report):
     values = {}
+    counts = dict.fromkeys(SECTIONS, 0)
 
     def add(key, value):
         if not re.fullmatch(r"[\w +,./()×-]{1,120}", key) or key in values:
-            raise ValueError("Invalid or duplicate measurement")
-        if not re.fullmatch(r"\d{1,9}(?:\.\d{1,6})?|GAP", value):
-            raise ValueError("Invalid measurement value")
+            raise ValueError(f"{section}: invalid or duplicate measurement")
+        if not (key.endswith("(MiB/s)") and value == "GAP") and not re.fullmatch(
+            r"\d{1,9}(?:\.\d{1,6})?", value
+        ):
+            raise ValueError(f"{section}: invalid measurement value")
         values[key] = value
 
     section = ""
-    columns = []
     for line in report.splitlines():
         if line.startswith("## "):
             section = line[3:].split(" (")[0].removesuffix(" over Unix")
             columns = []
+        elif section not in SECTIONS:
+            continue
+        elif section == "Marker lookup":
+            if match := re.fullmatch(r"- (\d+) markers: (\d+\.\d+) ns", line):
+                add(f"Marker lookup / {match[1]} (ns)", match[2])
+                counts[section] += 1
         elif line.startswith("| "):
-            cells = [cell.strip() for cell in line.strip("|").split("|")]
+            if not line.endswith("|"):
+                raise ValueError(f"{section}: truncated table")
+            cells = [cell.strip() for cell in line[1:-1].split("|")]
             if not columns:
                 columns = cells
+                if len(set(columns)) != len(columns):
+                    raise ValueError(f"{section}: duplicate column")
+                if section == "WebSocket flood" and "Busy p95 ms" not in columns:
+                    raise ValueError(f"{section}: missing busy latency column")
                 continue
             if cells[0] == "---":
                 continue
-            if "MiB/s" in columns:
-                unit = "MiB/s"
-                index = columns.index(unit)
-            elif "p50" in columns:
-                unit = "µs" if section == "WebSocket control" else "ms"
-                index = columns.index("p50")
-            elif "Median ms/frame" in columns:
-                unit, index = "ms/frame", 2
+            canvas = section == "Chromium" and cells[0].startswith(("pack ", "draw "))
+            if len(cells) != (4 if canvas else len(columns)):
+                raise ValueError(f"{section}: incomplete row")
+            row = dict(zip(columns, cells))
+            workload = [row.get(field) for field in SECTIONS[section][1:]]
+            if not all(workload):
+                raise ValueError(f"{section}: missing workload")
+            label = f"{section} / {' '.join(workload)}"
+            if section in ("Stream throughput", "WebSocket flood"):
+                rate = row.get("MiB/s", "")
+                add(f"{label} (MiB/s)", rate)
+                if section == "WebSocket flood" and rate != "GAP":
+                    add(f"{label} busy p95 (ms)", row["Busy p95 ms"])
             elif section == "Idle cost":
-                unit, index = "MiB", 1
+                add(f"{label} (MiB)", row.get("RSS", "").removesuffix(" MiB"))
+            elif section == "WASM write and pack":
+                add(f"{label} (ms/frame)", row.get("Median ms/frame", ""))
             else:
-                continue
-            count = 2 if columns[0] in ("Session", "Size", "Build") else 1
-            name = " ".join(cells[:count])
-            label = f"{section} / {name}"
-            value = cells[index].removesuffix(" MiB")
-            add(f"{label} ({unit})", value)
-            if "Busy p95 ms" in columns and value != "GAP":
-                add(f"{label} busy p95 (ms)", cells[columns.index("Busy p95 ms")])
-            if section == "Chromium":
-                add(f"{label} p95 (ms)", cells[columns.index("p95")])
-        elif match := re.fullmatch(r"- (\d+) markers: (\d+\.\d+) ns", line):
-            add(f"Marker lookup / {match[1]} (ns)", match[2])
-    if not values:
-        raise ValueError("Missing measurements")
+                unit = "µs" if section == "WebSocket control" else "ms"
+                add(f"{label} ({unit})", row.get("p50", ""))
+                if section == "Chromium":
+                    add(f"{label} p95 (ms)", row.get("p95", ""))
+            counts[section] += 1
+    for name, (expected, *_) in SECTIONS.items():
+        if counts[name] != expected:
+            raise ValueError(f"{name}: expected {expected} rows, got {counts[name]}")
     return values
 
 
@@ -82,10 +114,11 @@ def baseline(pulls):
     return best
 
 
-def comment(sha, url, values, best):
+def comment(sha, url, values, best, *, incomplete=False):
     title = f"### Benchmarks for `{sha[:8]}` · [Actions summary]({url})"
     if not values:
-        return f"{MARKER}failed -->\n{title}\n\n⚠️ Measurements failed. See the run log for details."
+        failure = "Incomplete benchmark report" if incomplete else "Measurements failed"
+        return f"{MARKER}failed -->\n{title}\n\n⚠️ {failure}. See the run log for details."
     warnings = []
     rows = []
     records = 0
@@ -209,16 +242,23 @@ def publish(repo, number, sha, run_id, result):
     if pull["state"] == "closed" and existing and existing["body"].startswith(f"{MARKER}{sha} -->"):
         return
     values = {}
+    invalid = None
     if result == "success":
         with tempfile.TemporaryDirectory() as directory:
             gh("run", "download", str(run_id), "-R", repo, "-n", "measurements", "-D", directory)
-            values = measurements((Path(directory) / "measure.md").read_text())
+            try:
+                values = measurements((Path(directory) / "measure.md").read_text())
+            except (ValueError, FileNotFoundError) as error:
+                invalid = error
     url = f"https://github.com/{repo}/actions/runs/{run_id}"
-    body = comment(sha, url, values, baseline(merged(repo)) if values else {})
+    best = baseline(merged(repo)) if values else {}
+    body = comment(sha, url, values, best, incomplete=invalid is not None)
     if existing:
         gh("api", "-X", "PATCH", f"{root}/issues/comments/{existing['id']}", "-f", f"body={body}")
     else:
         gh("api", "-X", "POST", f"{root}/issues/{number}/comments", "-f", f"body={body}")
+    if invalid:
+        raise invalid
 
 
 def main():

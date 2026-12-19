@@ -18,6 +18,7 @@ REPORT = """## WebSocket flood (64 MiB, 1 MiB ring)
 """
 
 
+@patch.object(benchmark, "SECTIONS", {"WebSocket flood": (2, "Clients"), "Chromium": (1, "Workload")})
 class BenchmarkTests(unittest.TestCase):
     def test_merged_comments_keep_each_best_and_ignore_gaps_and_stale_heads(self):
         def pull(number, rate, latency, sha="abc"):
@@ -50,8 +51,38 @@ class BenchmarkTests(unittest.TestCase):
             self.assertIn(f"Warnings ({warnings})", body)
 
     def test_unexpected_markdown_cannot_become_a_measurement(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "invalid or duplicate measurement"):
             benchmark.measurements(REPORT.replace("idle", "@someone"))
+
+    @patch("benchmark.gh")
+    def test_incomplete_reports_replace_success_without_setting_a_baseline(self, gh):
+        def api(*args):
+            if args[0] == "run":
+                (Path(args[-1]) / "measure.md").write_text(report)
+            if args[1].endswith("pulls/1"):
+                return '{"head":{"sha":"abc"},"state":"open","labels":[{"name":"benchmark"}]}'
+            if args[1].endswith("comments?per_page=100"):
+                return '{"id":42,"body":"<!-- clankermux-benchmark:v1 old -->"}'
+            return ""
+
+        gh.side_effect = api
+        for report in [
+            REPORT.split("## Chromium")[0],
+            REPORT.replace("| 1 with log on | GAP | — | — | — |", ""),
+            REPORT.replace("Busy p95 ms", "Busy latency").replace("100 |", "GAP |"),
+            REPORT.replace("| idle |", "|  |"),
+            REPORT.replace("Clients", "Count"),
+            REPORT.replace("p99", "p50"),
+            REPORT.replace("5.4 |", "GAP |"),
+            REPORT.replace("12.00 | 15.00 |", "12.00 |"),
+            REPORT.replace("15.00 |", "15.0"),
+        ]:
+            with self.subTest(report=report):
+                with self.assertRaises(ValueError):
+                    benchmark.publish("org/repo", 1, "abc", 2, "success")
+                self.assertIn("PATCH", gh.call_args.args)
+                self.assertIn("clankermux-benchmark:v1 failed", gh.call_args.args[-1])
+                self.assertIn("Incomplete benchmark report", gh.call_args.args[-1])
 
     @patch("benchmark.gh")
     def test_stale_or_unlabeled_runs_cannot_replace_a_comment(self, gh):
