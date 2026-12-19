@@ -13,3 +13,8 @@ def core.ops.range.RangeInclusive.contains {I U : Type} (_ : core.cmp.PartialOrd
 
 def core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
     (T : Type) (_ : Option Never) : Result (Option T) := ok none
+
+def Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from (i : Std.U64) :=
+  core.num.tryFromUScalar .Usize i
+
+def alloc.string.String.new : Result String := ok ""

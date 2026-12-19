@@ -4,8 +4,6 @@ public import Model.Types
 @[expose] public section
 open Aeneas Aeneas.Std Result entry
 noncomputable section
-def Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from (i : Std.U64) :=
-  core.num.tryFromUScalar .Usize i
 def core.num.error.TryFromIntError.Insts.CoreFmtDebug.fmt := core.fmt.DebugUnit.fmt
 namespace core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds
 def start_bound {T : Type} (r : core.ops.range.RangeFrom T) :
@@ -171,8 +169,6 @@ def core.str.error.Utf8Error.Insts.CoreFmtDebug.fmt := core.fmt.DebugUnit.fmt
 
 def core.str.converts.from_utf8 (s : Slice Std.U8) : Result (core.result.Result Str core.str.error.Utf8Error) :=
   if s.val.all (fun x => x.val < 128) then ok (.Ok s) else fail .panic
-
-def alloc.string.String.new : Result String := ok ""
 
 def alloc.string.String.push_str (s : String) (t : Str) : Result String :=
   let bs := (show Slice Std.U8 from t).val
