@@ -6,6 +6,12 @@ noncomputable section
 def Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from (i : Std.U64) :=
   core.num.tryFromUScalar .Usize i
 def core.num.error.TryFromIntError.Insts.CoreFmtDebug.fmt := core.fmt.DebugUnit.fmt
+namespace core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds
+def start_bound {T : Type} (r : core.ops.range.RangeFrom T) :
+    Result (entry.core.ops.range.Bound T) := ok (.Included r.start)
+def end_bound {T : Type} (_ : core.ops.range.RangeFrom T) :
+    Result (entry.core.ops.range.Bound T) := ok .Unbounded
+end core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds
 namespace core.ops.range.RangeTo.Insts.CoreOpsRangeRangeBounds
 def start_bound {T : Type} (_ : core.ops.range.RangeTo T) : Result (entry.core.ops.range.Bound T) := ok .Unbounded
 def end_bound {T : Type} (r : core.ops.range.RangeTo T) : Result (entry.core.ops.range.Bound T) := ok (.Excluded r.end)
@@ -24,6 +30,22 @@ def pop_front (q : VecDeque T A) : Result (Option T × VecDeque T A) :=
   ok (q.items.head?, { q with items := q.items.tail })
 def push_back (q : VecDeque T A) (x : T) : Result (VecDeque T A) := ok { q with items := q.items ++ [x] }
 def len (q : VecDeque T A) := UScalar.tryMk .Usize q.items.length
+def range (_ : entry.core.ops.range.RangeBounds (core.ops.range.RangeFrom Std.Usize) Std.Usize)
+    (q : VecDeque T A) (r : core.ops.range.RangeFrom Std.Usize) : Result (iter.Iter T) :=
+  if r.start.val ≤ q.items.length then ok (q.items.drop r.start.val) else fail .panic
+
+def partitionSize (test : T → Result Bool) : List T → Result Nat
+  | [] => ok 0
+  | x :: xs => do
+    let yes ← test x
+    let n ← partitionSize test xs
+    if yes then ok (n + 1) else if n = 0 then ok 0 else fail .panic
+
+def partition_point {P : Type} (f : core.ops.function.FnMut P T Bool)
+    (q : VecDeque T A) (p : P) : Result Std.Usize := do
+  let n ← partitionSize (fun x => f.call_mut p x >>= fun result => ok result.1) q.items
+  UScalar.tryMk .Usize n
+
 def drain (_ : entry.core.ops.range.RangeBounds (core.ops.range.RangeTo Std.Usize) Std.Usize)
     (q : VecDeque T A) (r : core.ops.range.RangeTo Std.Usize) : Result (Unit × VecDeque T A) :=
   if r.end.val ≤ q.items.length then ok ((), { q with items := q.items.drop r.end.val }) else fail .panic

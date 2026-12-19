@@ -41,14 +41,20 @@ private theorem subVal {ty} {x y z : UScalar ty} (h : x - y = ok z) : z.val = x.
   rw [h, Result.match.ok] at v
   omega
 
+private theorem checkedDiff {ty} (x y : UScalar ty) (h : y.val ≤ x.val) :
+    ∃ z, x - y = ok z ∧ z.val = x.val - y.val := by
+  obtain ⟨z, diff⟩ : ∃ z, x - y = ok z := by
+    change ∃ z, UScalar.sub x y = ok z
+    simp [UScalar.sub, not_lt.mpr h]
+  exact ⟨z, diff, subVal diff⟩
+
 private theorem castVal (n : Std.Usize) : (UScalar.cast .U64 n).val = n.val :=
   UScalar.cast_val_mod_pow_greater_numBits_eq .U64 n System.Platform.numBits_le
 
-private theorem satVal (x y : Std.Usize) :
-    (core.num.Usize.saturating_sub x y).val = x.val - y.val := by
+private theorem satVal {ty} (x y : UScalar ty) :
+    (UScalar.saturating_sub x y).val = x.val - y.val := by
   have hx := x.hBounds
-  simp only [core.num.Usize.saturating_sub, UScalar.saturating_sub, UScalar.val, BitVec.toNat_ofNat,
-    Nat.zero_max]
+  simp only [UScalar.saturating_sub, UScalar.val, BitVec.toNat_ofNat, Nat.zero_max]
   apply Nat.mod_eq_of_lt
   exact lt_of_le_of_lt (Nat.sub_le ..) hx
 
@@ -177,6 +183,11 @@ theorem retained {s : entry.stream.Stream} {c xs} (r : Reachable c xs s) (a : St
         cases e; simp_all
       | div => rw [hi, Result.match.div] at v; contradiction
 
+private theorem checkedMk {ty n} (fits : UScalar.inBounds ty n) :
+    UScalar.tryMk ty n = ok (UScalar.ofNatCore n fits) := by
+  rw [UScalar.tryMk, UScalar.tryMkOpt, dite_eq_left ((UScalar.check_bounds_eq_inBounds ..).mpr fits)]
+  rfl
+
 private theorem checkedAdd {ty} (x y : UScalar ty) :
     x + y = UScalar.tryMk ty (x.val + y.val) := rfl
 
@@ -207,14 +218,14 @@ theorem appendBytes {s t : entry.stream.Stream} {c xs} {b : Slice Std.U8}
   rw [← ok_injective h]
   obtain ⟨rfl, st, ring⟩ := g
   simp only [Bytes, List.length_append, true_and]
-  simp only [satVal, castVal, core.cmp.impls.OrdUsize.min_val, Slice.len_val, Slice.length,
-    ring, List.length_drop] at hn hspace ht hdelta hs hk
+  simp only [core.num.Usize.saturating_sub, satVal, castVal, core.cmp.impls.OrdUsize.min_val,
+    Slice.len_val, Slice.length, ring, List.length_drop] at hn hspace ht hdelta hs hk
   constructor
   · omega
   split at hd <;> simp at hd
   split at hc <;> simp at hc
   rw [← hd, ← hc, List.drop_append]
-  simp only [ring, List.drop_drop, satVal, Slice.getElem!_val_drop]
+  simp only [ring, List.drop_drop, core.num.Usize.saturating_sub, satVal, Slice.getElem!_val_drop]
   congr 1
   · by_cases small : b.val.length ≤ s.max_ring.val
     · congr 1; omega
@@ -244,17 +255,14 @@ theorem byteCursors {s c xs} (r : Reachable c xs s) :
     unfold UScalar.inBounds
     omega
   unfold entry.stream.Stream.offset VecDeque.len
-  rw [UScalar.tryMk, UScalar.tryMkOpt, dite_eq_left ((UScalar.check_bounds_eq_inBounds ..).mpr size)]
-  simp only [Result.ofOption, lift, bind_ok, checkedAdd, castVal, UScalar.ofNatCore_val_eq]
+  rw [checkedMk size]
+  simp only [lift, bind_ok, checkedAdd, castVal, UScalar.ofNatCore_val_eq]
   rw [st, ring, List.length_drop, Nat.add_sub_of_le (Nat.sub_le ..)]
 
 private theorem readIndex (s : entry.stream.Stream) (atByte : Std.U64)
     (lo : s.start.val ≤ atByte.val) (hi : atByte.val - s.start.val ≤ Std.Usize.max) :
     ∃ i, s.index atByte = ok i ∧ i.val = atByte.val - s.start.val := by
-  obtain ⟨d, diff⟩ : ∃ d, atByte - s.start = ok d := by
-    change ∃ d, UScalar.sub atByte s.start = ok d
-    simp [UScalar.sub, not_lt.mpr lo]
-  have v := subVal diff
+  obtain ⟨d, diff, v⟩ := checkedDiff atByte s.start lo
   have fits : d.val ≤ UScalar.max .Usize := by rw [UScalar.max_USize_eq]; omega
   have value := UScalar.cast_inBounds_spec .Usize d fits
   simp only [lift, WP.spec_ok] at value
@@ -308,11 +316,14 @@ private theorem readInside (s : entry.stream.Stream) (atByte e stop : Std.U64)
   obtain ⟨a, ha, av⟩ := subrange l (core.cmp.impls.OrdUsize.min i l.len)
     (core.cmp.impls.OrdUsize.min j l.len) (by simp; omega) (by simp)
   obtain ⟨b, hb, bv⟩ := subrange r (core.num.Usize.saturating_sub i l.len)
-    (core.num.Usize.saturating_sub j l.len) (by simp [satVal]; omega) (by simp [satVal]; omega)
+    (core.num.Usize.saturating_sub j l.len)
+    (by simp [core.num.Usize.saturating_sub, satVal]; omega)
+    (by simp [core.num.Usize.saturating_sub, satVal]; omega)
   refine ⟨a, b, ?_, ?_⟩
   · simp [entry.stream.Stream.read_slices, not_lt.mpr lo, not_lt.mpr hi, count, skip,
       clamp, finish, slices, lift, ha, hb]
-  · simp only [av, bv, satVal, core.cmp.impls.OrdUsize.min_val, Slice.len_val, Slice.length]
+  · simp only [av, bv, core.num.Usize.saturating_sub, satVal, core.cmp.impls.OrdUsize.min_val,
+      Slice.len_val, Slice.length]
     rw [sliceAppend l.val r.val i.val j.val (by omega), join, List.slice, iv]
     rw [List.take_eq_take_min, List.take_eq_take_min (i := e.val - atByte.val), List.length_drop]
     congr 1
@@ -329,9 +340,7 @@ theorem readSlices {s c xs} (r : Reachable c xs s) (fits : UScalar.inBounds .U64
   have size : stop.val = xs.length := UScalar.ofNatCore_val_eq fits
   have count : (withSplit s cut).offset = ok stop := by
     change s.offset = ok stop
-    rw [(byteCursors r).2.2, UScalar.tryMk, UScalar.tryMkOpt,
-      dite_eq_left ((UScalar.check_bounds_eq_inBounds ..).mpr fits)]
-    rfl
+    exact (byteCursors r).2.2.trans (checkedMk fits)
   have hstart : (withSplit s cut).start.val = xs.length - c.val := st
   have items : (withSplit s cut).ring.items = xs.drop (xs.length - c.val) := ring
   split
@@ -346,10 +355,143 @@ theorem readSlices {s c xs} (r : Reachable c xs s) (fits : UScalar.inBounds .U64
     refine ⟨a, b, h, ?_⟩
     rw [eq, items, List.drop_drop, hstart, Nat.add_sub_of_le (by omega)]
 
+def OrderedOffsets (ms : List Marker) := ms.Pairwise fun a b => a.offset.val ≤ b.offset.val
+
+theorem markerOrder {s c xs} (r : Reachable c xs s) :
+    OrderedOffsets s.markers.items ∧ ∀ m ∈ s.markers.items, m.offset.val ≤ xs.length := by
+  induction r with
+  | start h =>
+    simp [entry.stream.Stream.new, VecDequeTGlobal.new] at h
+    subst_vars
+    simp [OrderedOffsets]
+  | @add xs s t k prev h ih =>
+    obtain ⟨_, _, atByte, offset, items⟩ := addMarkers (historyGood prev).2 h
+    rw [(byteCursors prev).2.2] at offset
+    have val := UScalar.tryMk_eq .U64 xs.length
+    rw [offset, Result.match.ok] at val
+    rw [items]
+    let next := s.markers.items ++ [Marker.mk t.latest_seq atByte k]
+    have keep : (newest s.max_markers.val next).Sublist next := (List.drop_suffix _ _).sublist
+    constructor
+    · apply List.Pairwise.sublist keep
+      refine List.pairwise_append.mpr ⟨ih.1, by simp, ?_⟩
+      simp [val.1]
+      exact ih.2
+    · intro m hm
+      rcases List.mem_append.mp (keep.subset hm) with h | h
+      · exact ih.2 m h
+      · simp at h; subst m; exact val.1.le
+  | append _ h ih =>
+    obtain ⟨_, _, items⟩ := appendMarkers h
+    rw [items]
+    refine ⟨ih.1.sublist (List.dropWhile_suffix _).sublist, ?_⟩
+    intro m hm
+    rw [List.length_append]
+    exact (ih.2 m ((List.dropWhile_suffix _).sublist.subset hm)).trans (Nat.le_add_right ..)
+
+theorem seqPredicate (b : Std.U64) (m : Marker) :
+    entry.stream.Stream.seq_at.closure.Insts.CoreOpsFunctionFnMutTupleShared1MarkerBool.call_mut b m =
+      ok (decide (m.offset.val ≤ b.val), b) := by
+  simp [entry.stream.Stream.seq_at.closure.Insts.CoreOpsFunctionFnMutTupleShared1MarkerBool.call_mut]
+
+private theorem partitionThrough (ms : List Marker) (order : OrderedOffsets ms) (b : Std.U64) :
+    VecDeque.partitionSize (fun m => ok (decide (m.offset.val ≤ b.val))) ms =
+      ok (ms.filter (fun m => decide (m.offset.val ≤ b.val))).length := by
+  induction ms with
+  | nil => rfl
+  | cons m ms ih =>
+    obtain ⟨later, rest⟩ := List.pairwise_cons.mp order
+    by_cases h : m.offset.val ≤ b.val
+    · simp [VecDeque.partitionSize, ih rest, h]
+    · have empty : ms.filter (fun n => decide (n.offset.val ≤ b.val)) = [] := by
+        apply List.filter_eq_nil_iff.mpr
+        intro n hn
+        simp
+        exact lt_of_lt_of_le (Nat.lt_of_not_ge h) (later n hn)
+      simp [VecDeque.partitionSize, ih rest, h, empty]
+
+theorem markerCap (i : Std.U64) :
+    ∃ j, entry.proto.limits.cap i = ok j ∧ j.val = min i.val Std.Usize.max := by
+  simp only [entry.proto.limits.cap, Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from,
+    core.num.tryFromUScalar]
+  split
+  · rename_i fits
+    have value := UScalar.cast_inBounds_spec .Usize i fits
+    simp only [lift, WP.spec_ok] at value
+    rw [UScalar.max_USize_eq] at fits
+    simp [core.result.Result.unwrap_or, value, min_eq_left fits]
+  · rename_i big
+    rw [UScalar.max_USize_eq] at big
+    simp [core.result.Result.unwrap_or, core.num.Usize.MAX, UScalar.ofNatCore_val_eq,
+      min_eq_right (Nat.le_of_not_ge big)]
+
+private theorem chainFilter {n : Nat} {ms : List Marker} (g : Chain n ms) (a : Nat) :
+    ms.drop (ms.length - (n - a)) = ms.filter (fun m => decide (a < m.seq.val)) := by
+  induction ms with
+  | nil => simp
+  | cons m ms ih =>
+    rw [Chain] at g
+    rw [List.length_cons]
+    by_cases h : a < m.seq.val
+    · have skip : ms.length + 1 - (n - a) = 0 := by omega
+      have rest : ms.length - (n - a) = 0 := by omega
+      have all := ih g.2
+      rw [rest, List.drop_zero] at all
+      simp [skip, h, ← all]
+    · have skip : ms.length + 1 - (n - a) = ms.length - (n - a) + 1 := by omega
+      simp [skip, h, ih g.2]
+
+private theorem markerLen {s c xs} (r : Reachable c xs s) :
+    ∃ len, s.markers.len = ok len ∧ len.val = s.markers.items.length := by
+  have fits : UScalar.inBounds .Usize s.markers.items.length :=
+    lt_of_le_of_lt (historyGood r).2 s.max_markers.hBounds
+  exact ⟨_, checkedMk fits, UScalar.ofNatCore_val_eq fits⟩
+
+theorem markersAfter {s c xs} (r : Reachable c xs s) (a : Std.U64) :
+    s.markers_after a = ok (s.markers.items.filter (fun m => decide (a.val < m.seq.val))) := by
+  obtain ⟨len, size, count⟩ := markerLen r
+  obtain ⟨cap, okCap, val⟩ := markerCap (UScalar.saturating_sub s.latest_seq a)
+  simp only [entry.stream.Stream.markers_after, lift, bind_ok, okCap, size, VecDeque.range,
+    core.num.Usize.saturating_sub, count, val, core.num.U64.saturating_sub, satVal,
+    Nat.sub_le, ↓reduceIte]
+  rw [← chainFilter (historyGood r).1]
+  have limit : s.markers.items.length ≤ Std.Usize.max := by scalar_tac
+  rw [show s.markers.items.length - min (s.latest_seq.val - a.val) Std.Usize.max =
+    s.markers.items.length - (s.latest_seq.val - a.val) by omega]
+
+theorem seqAt {s c xs} (r : Reachable c xs s) (b : Std.U64) :
+    ∃ n, s.seq_at b = ok n ∧ n.val = s.latest_seq.val - s.markers.items.length +
+      (s.markers.items.filter (fun m => decide (m.offset.val ≤ b.val))).length := by
+  obtain ⟨len, size, count⟩ := markerLen r
+  have bound : s.markers.items.length ≤ s.latest_seq.val := by
+    have chain := (historyGood r).1
+    cases e : s.markers.items with
+    | nil => simp
+    | cons m ms =>
+      rw [e, Chain] at chain
+      simp only [List.length_cons]
+      omega
+  let hits := (s.markers.items.filter (fun m => decide (m.offset.val ≤ b.val))).length
+  have limit : hits ≤ len.val := by rw [count]; exact List.length_filter_le ..
+  have fits : UScalar.inBounds .Usize hits := lt_of_le_of_lt limit len.hBounds
+  let first := UScalar.ofNatCore hits fits
+  have firstVal : first.val = hits := UScalar.ofNatCore_val_eq fits
+  obtain ⟨later, diff, val⟩ := checkedDiff len first (by omega)
+  obtain ⟨n, seq, seqVal⟩ := checkedDiff s.latest_seq (UScalar.cast .U64 later) (by rw [castVal]; omega)
+  refine ⟨n, ?_, ?_⟩
+  · simp only [entry.stream.Stream.seq_at, VecDeque.partition_point,
+      seqPredicate, bind_tc_eq, bind_ok, partitionThrough _ (markerOrder r).1, size]
+    rw [checkedMk fits, bind_ok, diff, bind_ok, lift, bind_ok, seq]
+  · rw [castVal] at seqVal
+    change n.val = s.latest_seq.val - s.markers.items.length + hits
+    omega
+
 section Witnesses
 
-private theorem twoFits : 2 < 2 ^ System.Platform.numBits := by
+private theorem threeFits : 3 < 2 ^ System.Platform.numBits := by
   rcases System.Platform.numBits_eq with h | h <;> rw [h] <;> decide
+
+private theorem twoFits : 2 < 2 ^ System.Platform.numBits := lt_trans (by decide : 2 < 3) threeFits
 
 private theorem zeroVal : (⟨BitVec.ofNat System.Platform.numBits 0⟩ : Std.Usize).val = 0 := by simp [UScalar.val]
 
@@ -374,13 +516,11 @@ theorem byteWitness :
       u.add_marker (.Resized (80#u16) (24#u16)) = ok v ∧
       v.ring.items = [66#u8] ∧ v.retained_start = ok (2#u64) ∧ v.offset = ok (3#u64) ∧
       v.markers.items.map (fun m => m.offset.val) = [3]) := by
-  have three : 3 < 2 ^ System.Platform.numBits := by
-    rcases System.Platform.numBits_eq with h | h <;> rw [h] <;> decide
   have one : (⟨BitVec.ofNat System.Platform.numBits 1⟩ : Std.Usize).val = 1 := by simp [UScalar.val]
   have two : (⟨BitVec.ofNat System.Platform.numBits 2⟩ : Std.Usize).val = 2 := by
     simp [UScalar.val, Nat.mod_eq_of_lt twoFits]
   simp [entry.stream.Stream.retained_start, NeZero.ne System.Platform.numBits,
-    three, one, two, UScalar.ofNatCore_bv]
+    threeFits, one, two, UScalar.ofNatCore_bv]
 
 theorem resizeWitness :
     ∃ s t u, entry.stream.Stream.new (1#usize) (1#usize) = ok s ∧
@@ -403,6 +543,12 @@ theorem capacityWitness :
       u.markers.items.map (fun m => (m.seq.val, m.offset.val)) = [(2, 0)]) := by
   simp [VecDeque.pop_front, NeZero.ne System.Platform.numBits]
 
+private theorem val64 (n : Nat) : (⟨BitVec.ofNat 64 n⟩ : Std.U64).val = n % (2 ^ 64) := by simp [UScalar.val]
+private theorem valSize (n : Nat) : (⟨BitVec.ofNat System.Platform.numBits n⟩ : Std.Usize).val =
+    n % (2 ^ System.Platform.numBits) := by simp [UScalar.val]
+private theorem twoBytes : 2 ≤ Std.Usize.max := by scalar_tac
+private theorem oneByte : 1 ≤ Std.Usize.max := le_trans (by decide : 1 ≤ 2) twoBytes
+
 theorem readWitness :
     ∃ s t a b, entry.stream.Stream.new (2#usize) (0#usize) = ok s ∧
       s.append (Slice.from [65#u8, 66#u8] (by scalar_tac)) = ok t ∧
@@ -411,15 +557,30 @@ theorem readWitness :
       (withSplit t 1).read_slices (3#u64) (3#u64) = ok none ∧
       ∃ l r, (withSplit t 1).read_slices (1#u64) (0#u64) = ok (some (l, r)) ∧
         l.val ++ r.val = [] := by
-  have val64 (n : Nat) : (⟨BitVec.ofNat 64 n⟩ : Std.U64).val = n % (2 ^ 64) := by simp [UScalar.val]
-  have vals (n : Nat) : (⟨BitVec.ofNat System.Platform.numBits n⟩ : Std.Usize).val =
-      n % (2 ^ System.Platform.numBits) := by simp [UScalar.val]
-  have twoBytes : 2 ≤ Std.Usize.max := by scalar_tac
-  have oneByte : 1 ≤ Std.Usize.max := by omega
   simp [withSplit, entry.stream.Stream.read_slices, entry.stream.Stream.index,
     core.cmp.impls.OrdU64.clamp, UScalar.clamp, massert,
     VecDeque.as_slices, core.slice.index.SliceIndexRangeUsizeSlice.index,
     Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from, core.num.tryFromUScalar,
-    core.result.Result.expect, List.slice, UScalar.max_USize_eq, twoBytes, oneByte, val64, vals]
+    core.result.Result.expect, List.slice, UScalar.max_USize_eq, twoBytes, oneByte, val64, valSize]
+
+theorem cursorWitness :
+    ∃ s t u v w, entry.stream.Stream.new (2#usize) (2#usize) = ok s ∧
+      s.add_marker (.Resized (80#u16) (24#u16)) = ok t ∧
+      t.append (Slice.from [65#u8, 66#u8] (by scalar_tac)) = ok u ∧
+      u.add_marker (.Resized (90#u16) (24#u16)) = ok v ∧
+      v.add_marker (.Resized (100#u16) (24#u16)) = ok w ∧
+      w.seq_at (1#u64) = ok (1#u64) ∧ w.seq_at (2#u64) = ok (3#u64) ∧
+      w.markers_after (1#u64) = ok [
+        ⟨2#u64, 2#u64, .Resized (90#u16) (24#u16)⟩,
+        ⟨3#u64, 2#u64, .Resized (100#u16) (24#u16)⟩] ∧
+      w.markers_after (2#u64) = ok [⟨3#u64, 2#u64, .Resized (100#u16) (24#u16)⟩] ∧
+      w.markers_after (3#u64) = ok [] := by
+  simp [entry.stream.Stream.seq_at, entry.stream.Stream.markers_after,
+    VecDeque.partition_point, VecDeque.partitionSize, seqPredicate, bind_tc_eq,
+    entry.proto.limits.cap, Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from,
+    core.num.tryFromUScalar, core.result.Result.unwrap_or, VecDeque.range, VecDeque.pop_front,
+    core.num.U64.saturating_sub, List.dropWhile, threeFits, UScalar.max_USize_eq, twoBytes, oneByte,
+    val64, valSize, NeZero.ne System.Platform.numBits, Nat.mod_eq_of_lt twoFits]
+  exact ⟨rfl, rfl⟩
 
 end Witnesses

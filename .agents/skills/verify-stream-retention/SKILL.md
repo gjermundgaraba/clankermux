@@ -1,6 +1,6 @@
 ---
 name: verify-stream-retention
-description: Check the Rust stream against a complete output history when changing byte retention, resize markers, ring limits or resume cursors. Use for bounded verification and property-based testing of Clankermux replay.
+description: Check the Rust stream against a complete output history when changing byte retention, resize markers, ring limits, resume cursors, seq_at, markers_after or proto::cap. Use for bounded verification and property-based testing of Clankermux replay.
 ---
 
 # Verify stream retention
@@ -27,7 +27,7 @@ Read [Stream, offsets and markers](../../../PROTOCOL.md#stream-offsets-and-marke
 - `offset` counts all bytes. `retained_start` identifies the oldest byte that fits. `read` through `read_slices` must deliver each retained suffix exactly, including the empty suffix at the end. The test also queries one position beyond each boundary when possible.
 - `latest_seq` counts every marker. `markers_after` must return the retained sequence numbers and offsets in order for every marker cursor from zero to the latest. Markers at the first retained offset count, even when several resizes share that offset. At each queried byte offset, `seq_at` must count markers through that offset, with the last evicted sequence as its lower bound. `markers_retained_after` must reject any gap missing a marker.
 
-For byte retention, wrapped reads, offsets, marker numbering, eviction and the marker retention decision, also run [the Aeneas proofs](../verify-clankermux-rust/SKILL.md). This Rust check covers sequential retention at the stated bounds. It omits exit ordering, marker payloads, counter overflow, concurrent clients, snapshot choice and delivery over the wire. Run [attach-resume](../verify-clankermux/features/attachments.md) for the viewer's outcome.
+For byte retention, wrapped reads, offsets, marker numbering, eviction, the marker retention decision, `seq_at`, `markers_after` and [proto::cap](../../../crates/proto/src/limits.rs), also run [the Aeneas proofs](../verify-clankermux-rust/SKILL.md). The Rust oracle stops at the latest marker and omits payloads. The proof also checks future cursors and full marker records. Neither covers exit ordering, counter overflow in production, concurrent clients, snapshot choice or delivery over the wire. Run [attach-resume](../verify-clankermux/features/attachments.md) for the viewer's outcome.
 
 ## Investigate and maintain
 
@@ -35,10 +35,10 @@ On failure, save the limits, trace, failing cursor and expected and actual value
 
 In a scratch copy, try discarding markers at `offset <= start` in `append`. A resize followed by one byte with both limits set to one should retain the resize. Also try keeping the prefix of an oversized append. With one byte of space, appending `[2,3]` should keep `[3]`. Also exclude a marker at the queried offset in `seq_at` or skip the first retained successor in `markers_after`. A single resize with room for one marker must expose each mistake. Confirm each variant fails independently, restore the original source and rerun both tests.
 
-The last production code reviewed was `0280909871c4b5f6498ce6a0a43241f925d741d3`. Compare the current code with that sync commit.
+The last production code reviewed was `bf381557c78150909cdaa99e9038e7fd2ebe597e`. Compare the current code with that sync commit.
 
 ```bash
-git diff 0280909871c4b5f6498ce6a0a43241f925d741d3 -- crates/server/src/stream.rs crates/server/src/stream/retention.rs PROTOCOL.md
+git diff bf381557c78150909cdaa99e9038e7fd2ebe597e -- crates/server/src/stream.rs crates/server/src/stream/retention.rs crates/proto/src/limits.rs PROTOCOL.md
 ```
 
 Advance the sync commit only after matching the code to the contract, exercising a broken variant for each changed invariant and rerunning the checks. Use [maintain-formal-verification-skill](../maintain-formal-verification-skill/SKILL.md) to audit changes since sync and [create-formal-verification-skill](../create-formal-verification-skill/SKILL.md) to add a proof.
