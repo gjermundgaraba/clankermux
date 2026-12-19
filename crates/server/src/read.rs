@@ -487,10 +487,10 @@ impl Filter {
             while let Some((&byte, rest)) = bytes.split_first() {
                 if self.vt == Vt::Ground && self.utf8.is_empty() && pending_cr.is_none() {
                     boundary = (consumed, self.out.len());
-                    if consumed >= max && !self.skip_cut {
-                        return done(consumed);
-                    }
-                    if !self.skip_cut && consumed < max {
+                    if !self.skip_cut {
+                        if consumed >= max {
+                            return done(consumed);
+                        }
                         let limit = bytes.len().min(max - consumed).min(budget - self.json);
                         let n = self.plain(&bytes[..limit]);
                         if n > 0 {
@@ -776,6 +776,13 @@ mod tests {
         let mut page = Filter::new(None, false);
         let ran = page.run([b"\x1b[\rm\x1b[\rm\n".as_slice()], 99, 2, true);
         assert_eq!((page.out.as_str(), ran.consumed), ("\n", 4));
+
+        let mut page = Filter::new(None, false);
+        let ran = page.run([b"\x1b[\rm\x1b[\n\tm".as_slice()], 99, 2, true);
+        assert_eq!(
+            (page.out.as_str(), ran.consumed, ran.unfinished),
+            ("", 0, false)
+        );
     }
 
     proptest! {

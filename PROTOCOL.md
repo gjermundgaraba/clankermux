@@ -253,7 +253,9 @@ processed and answered.
   the next call can resume without changing the text. At a truncated
   start the filter finishes skipping the cut line.
 
-  A CR at the end of a page gives the next call enough context to skip
+  For CR and LF, a text byte is any byte outside escape sequences,
+  even a control the filter later drops, or a CR, LF or TAB executed
+  inside CSI. A CR at the end of a page lets the next call skip
   a following LF. If instead a sequence ends after a CR, including a CR
   executed inside CSI, its last byte hides the CR. Keep the sequence
   pending until the next text byte or stream end. If that byte is LF,
@@ -279,10 +281,10 @@ processed and answered.
     to BEL or ST (`ESC \`); CAN and SUB end any of them;
   - removed: C0 controls but LF, CR and TAB, DEL, and C1 controls
     (U+0080 to U+009F);
-  - CR becomes LF. Drop an LF if the previous text byte was CR,
-    including CR or LF executed inside CSI. So CR LF (with `ESC [ K`
-    between them or not) is one newline, and a progress line redrawn
-    after CR is a line each time; TAB is kept.
+  - CR becomes LF. Drop an LF if the previous text byte was CR.
+    So CR LF (with `ESC [ K` between them or not) is one newline,
+    but CR BEL LF is two.
+    A progress line redrawn after CR is a line each time; TAB is kept.
 - `record` returns a completed session's exit and final stream offset,
   even after removal, while the server retains its log. The `tail` field
   covers the newest `max_bytes` stream bytes after `after` (1 to 65536,
