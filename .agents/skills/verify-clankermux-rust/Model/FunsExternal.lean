@@ -94,3 +94,9 @@ def Slice.Insts.AllocSliceConcatTVec.concat {T V : Type} (_ : core.clone.Clone T
   let parts ← chunks.val.mapM b.borrow
   let xs := parts.flatMap (fun p => p.val)
   if h : xs.length ≤ Std.Usize.max then ok ⟨Slice.from xs h⟩ else fail .integerOverflow
+
+def core.slice.Slice.partition_point {T P : Type} (f : core.ops.function.FnMut P T Bool)
+    (q : Slice T) (p : P) : Result Std.Usize := do
+  let n ← alloc.collections.vec_deque.VecDeque.partitionSize
+    (fun x => f.call_mut p x >>= fun result => ok result.1) q.val
+  UScalar.tryMk .Usize n

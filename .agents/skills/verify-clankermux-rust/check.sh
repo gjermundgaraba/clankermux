@@ -16,13 +16,13 @@ out=$(mktemp -d "$tools/check.XXXXXX")
 echo "Checking in $out"
 export LEAN_PATH="$out:$tools/dist/backends/lean/.lake/build/lib/lean:$(cat "$tools/leanpath")"
 
-cp crates/server/src/{stream,attach}.rs "$out/"
+cp crates/server/src/{stream,attach,wait,vt}.rs "$out/"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
 (cd "$out" && python3 "$skill/snapshot.py" && sha256sum native.rs snapshot.rs)
 cp -R crates/proto/src "$out/proto"
 mkdir "$out/vectors"
 cp crates/proto/vectors/messages.json "$out/vectors/"
-(cd "$out" && sha256sum stream.rs attach.rs proto/{limits,frame,message}.rs && python3 "$skill/turn.py")
+(cd "$out" && sha256sum stream.rs attach.rs wait.rs vt.rs proto/{limits,frame,message}.rs && python3 "$skill/turn.py" && python3 "$skill/plain.py")
 proto_hash=$(cd "$out" && sha256sum proto/*.rs vectors/messages.json | sha256sum | cut -d' ' -f1)
 cargo rustc --lib --locked --ignore-rust-version -p proto --message-format=json -- \
   -Zalways-encode-mir -Cmetadata="$proto_hash" >"$out/build.json"
@@ -40,13 +40,14 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Proof.lean,Frames.lean,Batch.lean} .
+cp "$skill"/{entry.rs,Proof.lean,Wait.lean,Frames.lean,Batch.lean} .
 mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
 charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
-  --start-from crate::roots --include core::option::_::branch --include proto::limits::cap \
+  --start-from crate::roots --start-from crate::plain::_::resolve \
+  --include core::option::_::branch --include proto::limits::cap \
   --include proto::frame::OUTPUT_OFFSET_LEN -- \
-  --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" entry.rs
+  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" entry.rs
 translate() {
   local model=$1 log=$1.log
   shift
@@ -68,7 +69,7 @@ audit() {
   for claim in "$@"; do
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
-    if [[ $claim == seqPredicate || $claim == exitCopies ]]; then axioms="propext, Quot.sound"; fi
+    if [[ $claim == seqPredicate || $claim == exitCopies || $claim == Wait.runPredicate ]]; then axioms="propext, Quot.sound"; fi
     echo "'$claim' depends on axioms: [$axioms]" >> "$file.expected"
   done
   lean -DwarningAsError=true "$file.lean" | tee "$file.audit"
@@ -82,6 +83,9 @@ audit Batch initGood addMarkers addGood historyGood appendMarkers retained \
   FrameExample.linkedSteps FrameExample.exitStep \
   batchUnique replayBatch FrameExample.batchWitness \
   constructSuccess appendSuccess markerSuccess ownedRead byteBefore copyWitness pageWitness
+
+audit Wait Wait.runPredicate Wait.rawOffset Wait.resolveOffsets Wait.resolveLive \
+  Wait.Example.beforeEscape Wait.Example.afterLast
 
 for dep in schemars serde serde_json; do
   externs+=(--extern "$dep=$(metadata "$dep")")
@@ -117,6 +121,8 @@ audit Snapshot scannerRoom headerLen envelopeLen recordShort recordFull lookFron
   readyFrontier stepFrontier SnapshotExample.lookahead SnapshotExample.firstReady
 
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
+cmp wait.rs "$repo/crates/server/src/wait.rs"
+cmp vt.rs "$repo/crates/server/src/vt.rs"
 cmp stream.rs "$repo/crates/server/src/stream.rs"
 cmp attach.rs "$repo/crates/server/src/attach.rs"
 diff -qr proto "$repo/crates/proto/src"
