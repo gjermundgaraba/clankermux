@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
+
 import { expect, test } from "vitest";
 
 import { Typing, browserKeeps, keyInput } from "../../src/client/keyboard.ts";
 import type { KeyEventLike, Keyboard } from "../../src/client/keyboard.ts";
+import { Engine, KeyEncoder } from "../../src/engine/index.ts";
 
 const event = (extra: Partial<KeyEventLike>): KeyEventLike => ({
   type: "keydown",
@@ -14,11 +17,13 @@ const event = (extra: Partial<KeyEventLike>): KeyEventLike => ({
   metaKey: false,
   isComposing: false,
   keyCode: 0,
+  getModifierState: () => false,
   ...extra,
 });
 const layout: Keyboard = {
   layout: new Map([
     ["KeyA", "a"],
+    ["Digit1", "1"],
     ["Digit8", "8"],
     ["KeyB", "b"],
     ["Digit2", "2"],
@@ -83,6 +88,30 @@ test("alt that composed a character is not a modifier", () => {
       blind(true)
     ).altComposed
   ).toBeUndefined();
+});
+
+test("kitty distinguishes Alt+Shift shortcuts from shifted text, Option and AltGr", async () => {
+  const engine = await Engine.load(
+    readFileSync(new URL("../../ghostty-vt.wasm", import.meta.url))
+  );
+  const term = engine.terminalNew(10, 2);
+  const keys = new KeyEncoder(engine);
+  term.write(new TextEncoder().encode("\x1B[>1u"));
+  const encode = (e: KeyEventLike, keyboard: Keyboard) =>
+    new TextDecoder().decode(keys.encode(term, keyInput(e, keyboard)));
+
+  const nonMac = { ...layout, mac: false };
+  const shifted = event({ code: "Digit1", key: "!", shiftKey: true });
+  const alt = { ...shifted, altKey: true };
+  expect(encode(shifted, nonMac)).toBe("!");
+  expect(encode(alt, nonMac)).toBe("\x1B[49;4u");
+  expect(encode({ ...alt, ctrlKey: true }, nonMac)).toBe("!");
+  expect(encode({ ...alt, key: "⁄" }, layout)).toBe("⁄");
+  expect(
+    encode({ ...alt, getModifierState: (key) => key === "AltGraph" }, nonMac)
+  ).toBe("!");
+  keys.free();
+  term.free();
 });
 
 test("command-key combinations and Ctrl+Shift+V stay with the browser", () => {

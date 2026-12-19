@@ -12,6 +12,7 @@ export interface KeyEventLike {
   metaKey: boolean;
   isComposing: boolean;
   keyCode: number;
+  getModifierState(key: string): boolean;
 }
 
 export interface InputEventLike {
@@ -140,6 +141,14 @@ function altComposedText(
   }
   if (unshifted === undefined) {
     return keyboard.mac;
+  }
+  if (
+    e.shiftKey &&
+    !keyboard.mac &&
+    !e.ctrlKey &&
+    !e.getModifierState("AltGraph")
+  ) {
+    return false;
   }
   return e.key.toLowerCase() !== unshifted.toLowerCase();
 }
