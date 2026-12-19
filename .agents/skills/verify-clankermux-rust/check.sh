@@ -30,7 +30,7 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Proof.lean,Frames.lean} .
+cp "$skill"/{entry.rs,Proof.lean,Frames.lean,Batch.lean} .
 mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
 charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
@@ -45,18 +45,20 @@ for name in TypesExternal Types FunsExternal Funs; do
 done
 
 lean -DwarningAsError=true -o Proof.olean Proof.lean
+lean -DwarningAsError=true -o Frames.olean Frames.lean
 for claim in initGood addMarkers addGood historyGood appendMarkers retained \
   historyBytes byteCursors byteWitness resizeWitness capacityWitness ringSplit readSlices readWitness \
   markerOrder seqPredicate markerCap seqAt markersAfter cursorWitness \
   historyMarkers latestSequence replayMarkers replayComplete replayWitness missingByteWitness \
   frameLimits iteratorView iteratorTake peekOffset exitCopies drainMarkers pullOutput frameStep \
-  FrameExample.linkedSteps FrameExample.exitStep; do
-  echo "#print axioms $claim" >> Frames.lean
+  FrameExample.linkedSteps FrameExample.exitStep \
+  batchUnique replayBatch FrameExample.batchWitness; do
+  echo "#print axioms $claim" >> Batch.lean
   axioms="propext, Classical.choice, Quot.sound"
   if [[ $claim == seqPredicate || $claim == exitCopies ]]; then axioms="propext, Quot.sound"; fi
   echo "'$claim' depends on axioms: [$axioms]" >> expected
 done
-lean -DwarningAsError=true Frames.lean | tee audit.log
+lean -DwarningAsError=true Batch.lean | tee audit.log
 diff -u expected audit.log
 cmp stream.rs "$repo/crates/server/src/stream.rs"
 cmp attach.rs "$repo/crates/server/src/attach.rs"

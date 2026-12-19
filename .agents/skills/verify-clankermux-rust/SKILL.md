@@ -21,7 +21,7 @@ On each change run:
 .agents/skills/verify-clankermux-rust/check.sh
 ```
 
-[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment and protocol sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean) and [frame ordering](Frames.lean).
+[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment and protocol sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [one replay turn](Frames.lean) and [a batch of turns](Batch.lean).
 
 Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and extraction.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
@@ -79,6 +79,20 @@ Check [Task::pull](../../../crates/server/src/attach.rs) against [stream frames]
 
 The pinned Aeneas cannot translate the nested borrows across the outer loop or the recursive Serde traits. The adapter substitutes typed frame descriptions for encoder results. It preserves the tag separately from the body and keeps both byte slices. The proof covers the ordered vector, not discarded calls, serialization, the outer loop, coalescing or delivery. For those boundaries run [the attachment checks](../verify-clankermux/features/attachments.md).
 
+### A batch of turns
+
+[BatchRun](Batch.lean) connects calls to the translated turn on one fixed stream. A continuation passes the returned task, vector, marker iterator and budget directly to the next call. This checks their composition, not the Rust back edge. Compare with the loop in attach.rs after any change.
+
+Let D be the smaller of the remaining bytes and the remaining budget. Start with a retained, aligned cursor and a payload limit above eight. Both the total byte count and the starting offset plus the entire remaining budget must fit u64. The prefix length plus the number of unseen markers plus D must be strictly below usize::MAX. These bounds leave room for one output per byte and the final marker drain.
+
+| Audited claim | What it checks |
+| --- | --- |
+| `replayBatch` | A run stops within D+1 turns. It consumes exactly D bytes and all unseen markers through the resulting offset, including ties. The marker suffix, cursor, budget, channel, frame limit and prior frames all agree with that result. |
+| `batchUnique` | Any two runs from the same inputs stop in the same number of turns with identical results. |
+| `FrameExample.batchWitness` | The same history yields a complete batch, a stop on a resize, and just the second resize with zero budget at a partially seen tie. |
+
+Read `Consumes` independently of the sender. Each output must start at the expected byte and consume a nonempty prefix within the payload limit. Each marker must match the next full record at the current byte. No frames, bytes or expected markers can be left over. This checks descriptors before serialization. It does not check client code or prohibit writes after exit.
+
 ### Assumptions
 
 The protocol promises at least the configured byte tail. The proof checks the stronger rule used by Stream and the Rust oracle. Each operation is one exclusive call. Success means the extracted model returns `ok` with checked arithmetic. This excludes failures and wrapping release executions. Extraction uses Charon 0.1.322, [Aeneas 2e3d448](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.11.23-2e3d448) and Lean 4.36.0. It uses Rust nightly-2026-09-17 with rustc-dev and ignores the workspace minimum Rust version only for this build.
@@ -121,5 +135,7 @@ For frame ordering use byte capacity 8 and marker capacity 4. Append `abcde`, re
 - With eight bytes of budget, ignore the next marker to get `fghijklm` instead of `fghij`. With a ten-byte payload limit, ignoring the offset overhead can send more than `fg`. These small limits exercise the turn in isolation, not a working connection.
 - Shadow the remaining budget with `let budget = budget - len;` instead of updating it. The next turn still has the old allowance. Require `pullOutput` to fail.
 - Separately make the model’s peek consume the head. `iteratorView` must fail. Change the initial marker query outside the extracted loop: the context check must stop extraction.
+
+For the batch, use the same history. With eight bytes of budget and a ten-byte payload limit expect both resizes at 5, then `fg`, `hi`, `j`, resize 3, `kl`, `m` and exit 7. This limit tests output chunking only: a serialized resize would not fit. At (5,1) with zero budget expect only resize 2. Compare broken batches with the proofs in a disposable copy of the Rust loop. **Bound the loop before running mutations.** Fail at the start of turn D+2, before adding any frames in that turn. With a strict marker comparison, the cursor can still be at (5,0) at the start of turn ten: the loop keeps appending empty output and never stops. Discarding the old prefix can leave just the exit frame even with a correct final cursor.
 
 A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and advance the sync revision only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.
