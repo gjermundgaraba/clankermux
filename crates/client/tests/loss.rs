@@ -216,24 +216,18 @@ async fn follow(
                 }
             }
             let was_bootstrapping = a.term().is_none();
-            let actions = match a.handle(frame) {
-                Ok(actions) => actions,
-                Err(error) => {
-                    seen.errors.push(format!("client: {error}"));
-                    break;
+            if let Err(error) = a.handle(frame, &mut |action, _, _| match action {
+                Action::Gap(_) => seen.gaps += 1,
+                Action::Refused(error) | Action::Ended(error) => {
+                    seen.errors.push(format!("server: {error:?}"));
                 }
-            };
+                _ => {}
+            }) {
+                seen.errors.push(format!("client: {error}"));
+                break;
+            }
             if was_bootstrapping && a.term().is_some() {
                 bootstrapped.fetch_add(1, Ordering::Relaxed);
-            }
-            for action in actions {
-                match action {
-                    Action::Gap(_) => seen.gaps += 1,
-                    Action::Refused(error) | Action::Ended(error) => {
-                        seen.errors.push(format!("server: {error:?}"));
-                    }
-                    _ => {}
-                }
             }
             if a.term().is_some() && screen(&mut a).contains(done) {
                 return (a, seen);
