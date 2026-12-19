@@ -151,8 +151,12 @@ test("a session-scoped reconnect forgets discovery until the full list is availa
   });
   const links: Link[] = [];
   const lists = vi.fn<(rows: Session[]) => void>();
+  const late = vi.fn<(rows: Session[]) => void>();
   client.onLink((link) => {
     links.push(link);
+    if (link.state === "connected" && link.sessionScoped) {
+      client.onSessions(late);
+    }
   });
   client.onSessions(lists);
   const sessions = [session("selected"), session("other")];
@@ -170,8 +174,6 @@ test("a session-scoped reconnect forgets discovery until the full list is availa
       sessionScoped: true,
     });
   });
-  const late = vi.fn<(rows: Session[]) => void>();
-  client.onSessions(late);
   expect(late).not.toHaveBeenCalled();
   expect(lists).toHaveBeenCalledTimes(1);
 
