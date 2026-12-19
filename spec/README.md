@@ -55,6 +55,12 @@ complete-message parser. Changing a tag changes both the lookup rule and
 the [frame export](V2/frames.json). The [Rust proof](coverage/wire.md)
 checks the implementation against the Lean rules, not the export.
 
+[Decoder.lean](V2/Decoder.lean) models pushes and polls through the first
+header error. The observation list distinguishes a missing frame from an
+empty frame. A complete frame leaves the next frame's bytes for the next
+poll. [Output.lean](V2/Output.lean) gives the eight-byte little-endian
+offset and unmodified body of an OUTPUT payload, not the frame header.
+
 ## Defaults and header layout
 
 [Limits.lean](V2/Limits.lean) defines the default limits, protocol version,

@@ -75,3 +75,27 @@ def core.result.Result.is_err {T E : Type} (r : core.result.Result T E) : Result
   match r with
   | .Ok _ => ok false
   | .Err _ => ok true
+
+def Aeneas.Std.alloc.vec.Vec.Insts.CoreDefaultDefault.default (T : Type _) : Result (alloc.vec.Vec T) :=
+  ok (alloc.vec.Vec.new T)
+
+def Shared0T.Insts.CoreBorrowBorrow.borrow {T : Type _} (x : T) : Result T := ok x
+
+def Slice.Insts.AllocSliceConcatTVec.concat {T V : Type _} (clone : core.clone.Clone T)
+    (borrow : core.borrow.Borrow V (Slice T)) (parts : Slice V) :
+    Result (alloc.vec.Vec T) := do
+  let slices ← parts.val.mapM borrow.borrow
+  let copied ← List.clone clone.clone (slices.flatMap Slice.val)
+  let bytes := copied.val
+  if h : bytes.length ≤ Std.Usize.max then ok (alloc.vec.Vec.from bytes h)
+  else fail .maximumSizeExceeded
+
+theorem specResult {α : Type} {r : Result α} {p : α → Prop} (h : WP.spec r p) :
+    ∃ x, r = ok x ∧ p x := by
+  cases r <;> simp_all
+
+theorem cloneBytes (xs : List Std.U8) :
+    List.clone (liftFun1 core.clone.impls.CloneU8.clone) xs = ok ⟨xs, rfl⟩ := by
+  obtain ⟨copy, clone, same, _⟩ := specResult
+    (List.clone_spec (clone := liftFun1 core.clone.impls.CloneU8.clone) (l := xs) (by intros; rfl))
+  rw [clone]; exact congrArg ok (Subtype.ext same)

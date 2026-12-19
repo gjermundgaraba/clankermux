@@ -43,10 +43,6 @@ def descriptor (ch : Std.U32) (m : Marker) : entry.Trace :=
   | .Resized cols rows => .Json .Resized ch (.Resized ⟨m.seq, m.offset, cols, rows⟩)
   | .Exited status => .Json .Exited ch (.Exited ⟨m.seq, m.offset, status⟩)
 
-private theorem specResult {α : Type} {r : Result α} {p : α → Prop} (h : WP.spec r p) :
-    ∃ x, r = ok x ∧ p x := by
-  cases r <;> simp_all
-
 theorem drainMarkers (b a : Std.U64) (ch : Std.U32) (frames : alloc.vec.Vec entry.Trace)
     (due later : List Marker) (dueByCursor : ∀ m ∈ due, m.offset.val ≤ b.val)
     (future : ∀ m ∈ later, b.val < m.offset.val)
