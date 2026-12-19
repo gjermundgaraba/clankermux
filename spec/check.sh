@@ -23,6 +23,7 @@ rules=(
   Wait
   Stream
   Errors Access
+  Log
   Size
   Json Payload
 )

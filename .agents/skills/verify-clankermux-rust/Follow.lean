@@ -1,5 +1,5 @@
 import Log.Funs
-open Aeneas Aeneas.Std Result entry entry.proto.message
+open Aeneas Aeneas.Std Result logcheck logcheck.proto.message
 set_option maxHeartbeats 1000000
 namespace Follow
 
@@ -7,24 +7,25 @@ def Allowed (p : proto.message.FollowParams) : Prop :=
   1 ≤ (p.max_bytes.getD 65536#u64).val ∧ (p.max_bytes.getD 65536#u64).val ≤ 65536 ∧
     (p.timeout_ms.getD 0#u64).val ≤ 300000
 
+theorem maxBytes : proto.message.TAIL_MAX_BYTES = ok 65536#u64 := by
+  unfold proto.message.TAIL_MAX_BYTES
+  have spec := UScalar.mul_spec (x := 64#u64) (y := 1024#u64) (by scalar_tac)
+  cases eq : 64#u64 * 1024#u64 <;> simp [eq] at spec ⊢
+  exact UScalar.eq_of_val_eq (by scalar_tac)
+
 theorem parameters (p : proto.message.FollowParams) :
-    (Allowed p ∧ entry.guard p = ok (.Ok (p.max_bytes.getD 65536#u64))) ∨
-    (¬Allowed p ∧ ∃ msg, entry.guard p = ok (.Err (.InvalidRequest, msg))) := by
+    (Allowed p ∧ logcheck.guard p = ok (.Ok (p.max_bytes.getD 65536#u64))) ∨
+    (¬Allowed p ∧ ∃ msg, logcheck.guard p = ok (.Err (.InvalidRequest, msg))) := by
   obtain ⟨s, a, t, m⟩ := p
-  have cap : proto.message.TAIL_MAX_BYTES = ok 65536#u64 := by
-    unfold proto.message.TAIL_MAX_BYTES
-    have spec := UScalar.mul_spec (x := 64#u64) (y := 1024#u64) (by scalar_tac)
-    cases eq : 64#u64 * 1024#u64 <;> simp [eq] at spec ⊢
-    exact UScalar.eq_of_val_eq (by scalar_tac)
-  cases m <;> cases t <;> simp [Allowed, entry.guard, cap, lift, core.option.Option.unwrap_or,
+  cases m <;> cases t <;> simp [Allowed, logcheck.guard, maxBytes, lift, core.option.Option.unwrap_or,
     core.ops.range.RangeInclusive.new, core.ops.range.RangeInclusive.contains,
     core.cmp.impls.PartialOrdU64.le, core.convert.IntoFrom.into,
-    alloc.string.String.Insts.CoreConvertFromShared0Str.from]
+    logcheck.alloc.string.String.Insts.CoreConvertFromShared0Str.from]
   all_goals repeat' split_ifs <;> simp_all
 
-theorem exitCopies (status : entry.proto.message.Exit) :
-    entry.proto.message.Exit.Insts.CoreCloneClone.clone status = ok status := by
-  cases status <;> simp [entry.proto.message.Exit.Insts.CoreCloneClone.clone,
+theorem exitCopies (status : logcheck.proto.message.Exit) :
+    logcheck.proto.message.Exit.Insts.CoreCloneClone.clone status = ok status := by
+  cases status <;> simp [logcheck.proto.message.Exit.Insts.CoreCloneClone.clone,
     alloc.string.String.Insts.CoreCloneClone.clone]
 
 def unavailable (c : Option Completion) (after : Std.U64) : Progress :=
@@ -32,14 +33,14 @@ def unavailable (c : Option Completion) (after : Std.U64) : Progress :=
 
 local macro "logSimp" : tactic => `(tactic|
     simp [progress, core.option.Option.as_ref, core.option.Option.map, core.option.Option.is_some_and,
-      alloc.string.String.new, core.fmt.rt.Argument.new_display, core.fmt.Arguments.new, alloc.fmt.format,
+      alloc.string.String.new, core.fmt.rt.Argument.new_display, core.fmt.Arguments.new, logcheck.alloc.fmt.format,
       core.hint.must_use, std.path.Path.join, std.path.PathBuf.Insts.CoreOpsDerefDerefPath.deref,
       «open», std.fs.File.metadata, core.result.Result.map_err,
-      core.result.Result.Insts.CoreOpsTry.branch, std.fs.Metadata.len, entry.core.option.Option.map_or,
+      core.result.Result.Insts.CoreOpsTry.branch, std.fs.Metadata.len, logcheck.core.option.Option.map_or,
       progress.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CompletionExit.call_once,
       progress.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CompletionBool.call_once,
       progress.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0CompletionU64.call_once,
-      exitCopies, alloc.string.String.Insts.CoreConvertFromShared0Str.from,
+      exitCopies, logcheck.alloc.string.String.Insts.CoreConvertFromShared0Str.from,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
       internal, P.Insts.CoreOpsFunctionFnOnceTupleErrorPairErrorCodeString.call_once,
       progress.closure_3.Insts.CoreOpsFunctionFnOnceTupleCompletionBool.call_once,
@@ -72,8 +73,8 @@ theorem mismatch (id : Str) (c : Completion) (after cap len : Std.U64)
   have notPast := not_lt.mpr live
   logSimp
 
-private theorem sizeBuffer (len first : Std.U64) (okStart : first.val ≤ len.val)
-    (small : len.val - first.val ≤ 65536) :
+theorem sizeBuffer (len first : Std.U64) (okStart : first.val ≤ len.val)
+    (small : len.val - first.val ≤ 65537) :
     ∃ raw n v, len - first = ok raw ∧ proto.limits.cap raw = ok n ∧
       alloc.vec.from_elem core.clone.CloneU8 0#u8 n = ok v ∧
       v.val.length = len.val - first.val := by
@@ -95,21 +96,22 @@ private theorem sizeBuffer (len first : Std.U64) (okStart : first.val ≤ len.va
   rename_i v
   exact ⟨raw, n, v, diff, cap, h, by simp [hv.1, nv, val]⟩
 
-private theorem startVal (len after cap : Std.U64) (h : after.val ≤ len.val) :
+theorem saturated {t : UScalarTy} (x y : UScalar t) :
+    (UScalar.saturating_sub x y).val = x.val - y.val := by
+  simp only [UScalar.saturating_sub, UScalar.val, BitVec.toNat_ofNat, Nat.zero_max]
+  exact Nat.mod_eq_of_lt (lt_of_le_of_lt (Nat.sub_le ..) x.hBounds)
+
+theorem startVal (len after cap : Std.U64) (h : after.val ≤ len.val) :
     (core.cmp.impls.OrdU64.max after (core.num.U64.saturating_sub len cap)).val +
       min (len.val - after.val) cap.val = len.val := by
-  have sat : (UScalar.saturating_sub len cap).val = len.val - cap.val := by
-    simp only [UScalar.saturating_sub, UScalar.val, BitVec.toNat_ofNat, Nat.zero_max]
-    apply Nat.mod_eq_of_lt
-    exact lt_of_le_of_lt (Nat.sub_le ..) len.hBounds
-  rw [core.cmp.impls.OrdU64.max_val, core.num.U64.saturating_sub, sat]
+  rw [core.cmp.impls.OrdU64.max_val, core.num.U64.saturating_sub, saturated]
   omega
 
 def delivered (c : Option Completion) (first len : Std.U64) (bytes : List Std.U8) : Progress :=
   ⟨c.map (·.exit), payload ((bytes.take len.val).drop first.val), first,
    len, c.any (·.incomplete), c.any (·.unsaved)⟩
 
-private theorem readStatus (after first len : Std.U64) (bytes : List Std.U8)
+theorem readStatus (after first len : Std.U64) (bytes : List Std.U8)
     (d : Option (Slice Std.U8)) (s : Slice Std.U8)
     (size : s.val.length = len.val - first.val)
     (order : first.val ≤ len.val) (zero : first.val = len.val ↔ after.val = len.val) :
