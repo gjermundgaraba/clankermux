@@ -212,3 +212,4 @@ def memchr_1.memmem.find (hay needle : Slice Std.U8) : Result (Option Std.Usize)
   match Wait.first hay.val needle.val with
   | none => ok none
   | some i => UScalar.tryMk .Usize i >>= fun n => ok (some n)
+notation "size.Attachment" => _root_.entry.size.Attachment

@@ -80,7 +80,7 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Journal.lean,Viewport.lean,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean,Finality.lean,StreamProof.lean} .
+cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Journal.lean,Viewport.lean,Size.lean,Resize.lean,resize.rs,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean,Finality.lean,StreamProof.lean} .
 extract() {
   local model=$1
   shift
@@ -101,6 +101,12 @@ extract Model \
   --start-from crate::_::gap --include core::option::_::filter \
   --start-from crate::read::_::new --start-from crate::read::_::plain_window \
   --start-from crate::accept::_::parsed --include core::hint::must_use \
+  --start-from crate::size::check_size --start-from crate::size::validate --start-from crate::size::explicit \
+  --start-from crate::size::queue --start-from crate::size::wake --start-from crate::size::record \
+  --start-from crate::size::_::set_policy --start-from crate::size::_::remove_attachment \
+  --start-from crate::size::_::apply_report --start-from crate::resize::_::resize_to \
+  --include core::option::_::clone --include core::option::_::or \
+  --include core::tuple::_::ne --include proto::message::_::eq \
   --start-from crate::size::_::decide --include core::iter::traits::iterator::Iterator::filter_map \
   --include core::iter::adapters::filter_map::FilterMap --include core::iter::adapters::filter_map::_::new \
   --start-from crate::journal::init --start-from crate::journal::_::emit \
@@ -144,6 +150,7 @@ audit() {
           $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
           $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
+          $claim == V2.Size.noResize || $claim == V2.Size.coalesce ||
           $claim == V2.StreamExample.skipped ]]; then
       axioms="propext"
     elif [[ $claim == V2.exitIsFinal || $claim == V2.run_append ||
@@ -153,6 +160,7 @@ audit() {
           $claim == V2.StreamExample.reconnect ||
           $claim == V2.StreamExample.due || $claim == StreamProof.bytes_preserved ||
           $claim == StreamProof.genuine || $claim == StreamProof.observe ||
+          $claim == V2.Size.noReports || $claim == Sizing.consume ||
           $claim == Wait.runPredicate || $claim == Wait.retainPredicate ||
           $claim == Journal.nextNumbers ]]; then
       axioms="propext, Quot.sound"
@@ -209,6 +217,11 @@ audit Literal Wait.runPredicate Wait.rawOffset Wait.resolveOffsets Wait.resolveL
 audit Tail Tail.fresh Tail.plainPredicate Tail.plain Tail.window Tail.Example.beforeQuote
 
 audit Viewport Viewport.smallest Viewport.chooseSize Viewport.Example.reports
+audit Size V2.Size.smallest_iff V2.Size.noReports V2.Size.ownerAfterReport V2.Size.ownerAfterClose \
+  V2.Size.noResize V2.Size.coalesce V2.Size.reuseTimer V2.Size.oneWake V2.Size.afterClose V2.Size.twoMarkers \
+  Sizing.checkSize Sizing.checkResize Sizing.explicitSize Sizing.recordViewport Sizing.coalesced \
+  Sizing.consume Sizing.submitted Sizing.delayed Sizing.selection Sizing.setPolicy Sizing.close Sizing.applyReport Sizing.parked Sizing.exited
+audit Resize Resize.cellValue Resize.resizeTo Resize.noProcess Resize.marker Resize.reportMarker Resize.closeWake Resize.Example.afterClose
 audit Journal Journal.evict Journal.nextLeast Journal.nextNumbers Journal.initial Journal.emit \
   Journal.retainedSuffix Journal.exactFiltering Journal.cursor Journal.subscribe Journal.Example.replay
 

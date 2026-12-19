@@ -22,6 +22,7 @@ rules=(
   Finality Wire
   Stream
   Errors Access
+  Size
 )
 for rule in "${rules[@]}"; do
   lean -DwarningAsError=true -o "$out/V2/$rule.olean" "V2/$rule.lean"

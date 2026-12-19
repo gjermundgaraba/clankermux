@@ -16,16 +16,6 @@ theorem retainPredicate (n : Std.Usize) (r : Run) :
   cases r
   simp [Plain.drop_front.closure.Insts.CoreOpsFunctionFnMutTupleShared1PairUsizeU64Bool.call_mut]
 
-private theorem filterRuns (rs : List Run) (p : Run → Bool) :
-    rs.filterM (fun r => ok (p r)) = ok (rs.filter p) := by
-  have aux (acc : List Run) :
-      List.filterAuxM (fun r => ok (p r)) rs acc = ok ((rs.filter p).reverse ++ acc) := by
-    induction rs generalizing acc with
-    | nil => rfl
-    | cons r rs ih => cases h : p r <;> simp [h, ih]
-  simp only [List.filterM, aux, List.append_nil, bind_tc_eq, bind_ok, List.reverse_reverse]
-  rfl
-
 private def shift (n : Std.Usize) (r : Run) : Result Run := do
   let j ← r.1 - n
   ok (j, r.2)
@@ -78,7 +68,7 @@ theorem dropFront {p xs start} (w : Writer p xs start) (n : Std.Usize) (valid : 
   have keep : alloc.vec.Vec.retain alloc.alloc.Global
       Plain.drop_front.closure.Insts.CoreOpsFunctionFnMutTupleShared1PairUsizeU64Bool p.runs n =
         ok v := by
-    simp only [alloc.vec.Vec.retain, retainPredicate, bind_tc_eq, bind_ok, filterRuns]
+    simp only [alloc.vec.Vec.retain, retainPredicate, bind_tc_eq, bind_ok, filterOk]
     exact dite_eq_left room.le
   have vals : v.slice.val = rs := by simp [v, alloc.vec.Vec.from]
   obtain ⟨back, loop, size, items⟩ := shifted n v.slice (by
