@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -21,9 +21,9 @@ On each change run:
 .agents/skills/verify-clankermux-rust/check.sh
 ```
 
-[The check](check.sh) prints its working directory and source hashes. It copies the selected Rust sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [plain tail prefixes](Tail.lean), [viewport decisions](Viewport.lean), [event replay](Journal.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [native cursor checks](Native.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
+[The check](check.sh) prints its working directory and source hashes. It copies the selected Rust sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [plain tail prefixes](Tail.lean), [command selection](Commands.lean), [viewport decisions](Viewport.lean), [event replay](Journal.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [native cursor checks](Native.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
 
-Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and Model.log, Wire.log or Plain.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
+Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and the translation log (for example, Model.log or History.log) before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
 ## Coverage
 
@@ -123,6 +123,20 @@ The [tail and record reader](../../../crates/server/src/read.rs) can copy a bloc
 For a direct plain call require the starting charge plus the accepted length to fit usize. [Shared library contracts](Library.lean) check both range comparisons and propagate Option failure. [The string model](Model/FunsExternal.lean) accepts only ASCII in the conversion and string append, and the proof rules out those model failures. Assume representable UTF-8 string length after appending and successful allocation. The charge alone cannot guarantee either.
 
 Compare the selected fields, constructor, plain method and two statements in [read.py](read.py) against server-read.rs and the generated read.rs. The plain_window adapter returns the count before the caller advances. The digest guards the rest of the reader. This does not prove when the fast path runs, how the slow path handles UTF-8 and controls, rollback, page reassembly or the serialized reply size. Keep the [JSON oracle](../../../crates/proto/src/tests.rs) and real reader tests.
+
+### Command selection
+
+When a new prompt arrives, [last_command_bytes](../../../crates/server/src/read.rs) still needs a record with an output offset. Check the [observers](../../../crates/server/src/commands.rs) against [the proof](Commands.lean), including on restored histories with arbitrary fields and order.
+
+| Claim | Result |
+| --- | --- |
+| `History.current`, `History.currentOutput`, `History.currentNone` | Select the last record with an output offset. Return None exactly when no such record exists. |
+| `History.allCommands`, `History.loadCommands` | Export every record in order and load the supplied records in order. Export requires the length to fit usize. |
+| `History.allAfterLoad`, `History.restoredCurrent` | Loading then exporting preserves the vector. Exporting then loading preserves current. Neither depends on physical queue layout. |
+
+[The adapter](history.py) selects the type and three methods. Recheck the imports and remaining writers if its digest changes. Use optimized MIR with the inline options in check.sh for this translation only. The default translation cannot handle the copied iterator. Inspect History/Funs.lean for the actual Copied.next, collect via from_iter, the output predicate and the reverse search. The warning in History.log about rfind missing from the double-ended iterator trait is expected. Check History.llbc before trait filtering: the deque implementation must resolve rfind to TraitDefault. [The model](History/FunsExternal.lean) calls next_back and the predicate, threads state and assumes ordered vector conversion and iteration. It shares [the deque](Model/TypesExternal.lean) with Stream.
+
+This checks an in-memory round trip. It does not prove which commands get recorded or evicted, file I/O or readback from a terminal. The pinned translator fails at the mutable filter in apply. Run `ZIG=$(mise which zig) cargo test --locked -p server --test read --test park` for the caller paths.
 
 ### Viewport decisions
 
@@ -334,5 +348,7 @@ For `Tail.Example.beforeQuote` pass 16 copies of x followed by a quote with budg
 In `Native.Example.replay` start at (5, 0) with budget 8. Expect (13, 4) after the wrapped output and exit. With zero budget at (5, 1) still accept the tied resize and reach (5, 2). Remove the question mark on either marker call and try a duplicate: the error must propagate. In `Native.Example.overflow` the old marker is u64::MAX. Even the wrong-offset diagnostic evaluates marker + 1, so expect checked overflow, not Desync. This says nothing about release overflow behavior.
 
 In `Viewport.Example.reports`, 100×30 and 80×40, with missing reports interleaved, give 80×30. Without any report keep the current size under Smallest. For Latest, viewer 5 is gone while owner 4 remains. Expect the supplied 81×40 with no owner. Try keeping the old owner, or use a column instead of a row in the fold and reverse the order of the two viewports to expose the difference.
+
+For `History.Example.selection` load records starting at 1 and 5 with output at 2 and 6, then a prompt at 9. Expect the second record including exit −1. Restrict the predicate to starts below 5 and check for the wrong record at 1. Separately reverse the order on export or load. A round trip alone can miss two compensating reversals.
 
 A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and advance the sync revision only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.

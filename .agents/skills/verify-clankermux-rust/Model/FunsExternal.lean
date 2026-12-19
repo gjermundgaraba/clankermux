@@ -57,8 +57,6 @@ def Insts.CoreIterTraitsCollectExtendSharedAT.extend
 end VecDeque
 end alloc.collections.vec_deque
 
-def alloc.collections.vec_deque.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.next
-    {T : Type} (xs : List T) := ok (xs.head?, xs.tail)
 def core.iter.traits.iterator.Iterator.peekable.default {I T : Type}
     (_ : core.iter.traits.iterator.Iterator I T) (xs : I) := ok xs
 def core.iter.adapters.peekable.Peekable.peek {I T : Type}
