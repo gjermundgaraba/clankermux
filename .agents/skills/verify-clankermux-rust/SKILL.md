@@ -263,6 +263,24 @@ Let D be the smaller of the remaining bytes and the remaining budget. Start with
 
 Read `Consumes` independently of the sender. Each output must start at the expected byte and consume a nonempty prefix within the payload limit. Each marker must match the next full record at the current byte. No frames, bytes or expected markers can be left over. This checks descriptors before serialization. It does not check client code or prohibit writes after exit.
 
+### Exit across batches
+
+[Protocol v2](../../../spec/V2/Finality.lean) defines [stream finality](../../../PROTOCOL.md#stream-finality). The check runs [the export comparison](../../../spec/check.sh), then imports that same Lean module into [the replay proof](Finality.lean). `V2.run_append`, `V2.exitIsFinal` and `V2.validStream_of_exitIsFinal` describe the rule, not the Rust implementation.
+
+Check one successful OPEN on one connection and channel. `Replay` chains successful translated writes, gap decisions and batches. A pull starts with the actual pending iterator and the batch bounds above, except that alignment is unnecessary. The next call gets the returned task, not a new cursor. A gap permits a fresh live cursor after intervening writes, not a new attachment. Stopping needs no exit.
+
+| Audited claim | What it checks |
+| --- | --- |
+| `Finality.admitted`, `retainedTurn` | A successful resume with a nonfuture marker satisfies the retention bounds. The translated turn drains even overdue markers before advancing. |
+| `Finality.turnFinality`, `Finality.stoppedAtExit` | A fresh exit leaves both cursors at the end, no pending marker and no continuation, even with zero budget. |
+| `Finality.batchFinality`, `Finality.noGap` | Each successful batch preserves its prefix. After exit, another batch adds nothing and the gap check says to continue. |
+| `Finality.replayFinality`, `Finality.exitIsFinal` | Concatenate just the new descriptors across any finite chain. Every channel, tag and body variant matches the projection, which satisfies `V2.validStream`. No descriptor follows an exit. |
+| `Finality.Example.replayWitness`, `Finality.Example.afterGap`, `Finality.Example.overdue` | Pull A, then B with a resize and exit 7 tied at byte two, then nothing. After a gap, capture a resize in the new cursor before pulling the exit. Separately, resume at (13,0) despite missing resizes at 5 and 10. |
+
+**Source premise.** Keep the full byte and marker history from `Reachable`, even after eviction. `Legal` requires each exit to be the last marker at the final byte. Allow appends, resizes and exit only while running. This constrains the source, not the emitted frames. The clients still need alignment for continuity. The proof doesn't partition real traffic into instances, verify snapshot contents or cover the async loop, serialization, queues or delivery.
+
+Recheck the writers under the session lock. [Create](../../../crates/server/src/registry.rs) and [interactive run](../../../crates/server/src/registry/runner.rs) call `ended` only after `Output::wait` joins the reader and child wait, including termination and the supervised drain cutoff. The reader alone calls [Session::output](../../../crates/server/src/session.rs). `Session::end` adds the exit. Check `running()` on [open](../../../crates/server/src/attach.rs), [policy and resize](../../../crates/server/src/control.rs) and attachment removal, and the exit check in `apply_report` for delayed reports. Storage alone does not enforce the seal.
+
 ### Native cursor checks
 
 Does a batch advance the native client to the same position as the server? Compare the [attachment](../../../crates/client/src/attachment.rs) and [connection](../../../crates/client/src/connection.rs) with [accept.py](accept.py), the generated accept.rs and [the proof](Native.lean). Check the stream dispatch, output guard and increment, both marker calls including error propagation, and the entire check_marker. The digest also covers discarded operations and client tests. Parsing has already succeeded. Assume the omitted terminal operations succeed without changing the cursor.
@@ -396,6 +414,8 @@ For frame ordering use byte capacity 8 and marker capacity 4. Append `abcde`, re
 - Separately make the model’s peek consume the head. `iteratorView` must fail. Change the initial marker query outside the extracted loop: the context check must stop extraction.
 
 In `Reconnect.openWitness`, offer a foreign maximum marker, a future marker and a future byte. On an empty live stream, (1,0) passes the marker check. Remove the upper byte bound and require `Reconnect.decisions` to fail: resume would accept a future byte. In `Reconnect.tiedGap`, keep only one marker. From (0,0) one resize at byte zero permits resume. A second at zero loses marker one. Invert the gap predicate or make a boundary strict. Require the corresponding proof and isolated Rust result to fail.
+
+For finality, repeat the A/B witness with a fresh iterator on the third pull. Reset `self.cursor.marker` to zero in the drain: the next pull repeats the resize and exit. Expect `drainMarkers` to fail. Separately return `none` for an exit in `Finality.project`: `projectMarker` must fail. Try a late append of C to the storage layer: the next pull emits C at offset two. That breaks the source premise, not the replay theorem. Repeat after a gap: with two bytes of capacity, write ABC, detect the gap at (0,0), resize and take the live cursor (3,1). The next exit is at (3,2). A late D then appears at offset three.
 
 For the batch, use the same history. With eight bytes of budget and a ten-byte payload limit expect both resizes at 5, then `fg`, `hi`, `j`, resize 3, `kl`, `m` and exit 7. This limit tests output chunking only: a serialized resize would not fit. At (5,1) with zero budget expect only resize 2. Compare broken batches with the proofs in a disposable copy of the Rust loop. **Bound the loop before running mutations.** Fail at the start of turn D+2, before adding any frames in that turn. With a strict marker comparison, the cursor can still be at (5,0) at the start of turn ten: the loop keeps appending empty output and never stops. Discarding the old prefix can leave just the exit frame even with a correct final cursor.
 
