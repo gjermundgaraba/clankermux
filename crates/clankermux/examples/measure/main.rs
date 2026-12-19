@@ -12,6 +12,7 @@ use testkit::connect_ws;
 use tokio_rustls::TlsConnector;
 
 const MIB: u64 = 1024 * 1024;
+const ROW_BYTES: u16 = 80;
 
 #[expect(
     clippy::cast_precision_loss,
@@ -24,7 +25,7 @@ fn bytes_to_mib(bytes: u64) -> f64 {
 fn producer(bytes: u64) -> String {
     format!(
         "awk 'BEGIN {{ for (i = 0;; i++) printf \"%08d %s\\n\", i, \"{}\" }}' | head -c {bytes}",
-        "x".repeat(70)
+        "x".repeat(usize::from(ROW_BYTES) - b"00000000 \n".len())
     )
 }
 
@@ -196,6 +197,8 @@ async fn throughput(lab: &Lab, carrier: &str, bytes: u64) -> Option<f64> {
         }
     }
     conn.send(FrameType::Input, 1, b"go\n").unwrap();
+    let trailer = b"\r\nDONE-MARK\r\n";
+    let expected = bytes + bytes / u64::from(ROW_BYTES) + (b"go\r\n".len() + trailer.len()) as u64;
     let mut started = None;
     let mut received = 0u64;
     let mut tail: Vec<u8> = Vec::new();
@@ -203,13 +206,17 @@ async fn throughput(lab: &Lab, carrier: &str, bytes: u64) -> Option<f64> {
         let frame = rx.recv().await.expect("a frame");
         match frame.header.frame_type {
             FrameType::Output => {
-                let (_, data) = parse_output(&frame.payload).unwrap();
+                let (offset, data) = parse_output(&frame.payload).unwrap();
                 started.get_or_insert_with(Instant::now);
+                assert_eq!(offset, received);
                 received += data.len() as u64;
                 tail.extend(data);
-                let keep = tail.len().saturating_sub(32);
+                let keep = tail.len().saturating_sub(trailer.len());
                 tail.drain(..keep);
-                if tail.windows(9).any(|w| w == b"DONE-MARK") {
+                if received >= expected
+                    || tail.ends_with(b"DONE-MARK\r\n")
+                    || tail.ends_with(b"DONE-MARK\n")
+                {
                     break;
                 }
             }
@@ -223,7 +230,8 @@ async fn throughput(lab: &Lab, carrier: &str, bytes: u64) -> Option<f64> {
     }
     let elapsed = started.unwrap().elapsed();
     kill(&conn, &session.id).await;
-    assert!(received >= bytes);
+    assert_eq!(received, expected);
+    assert!(tail.ends_with(trailer));
     Some(bytes_to_mib(received) / elapsed.as_secs_f64())
 }
 

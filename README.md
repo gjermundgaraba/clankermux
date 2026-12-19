@@ -43,7 +43,7 @@ The terminal client uses bit masks, ordered input writes and callbacks for brows
 
 With the [prerequisites](#prerequisites) installed, run `just browsers` once and `just measure` on an otherwise idle machine. Each run builds the release server and WASM, starts disposable local sessions and prints the results.
 
-Add the **`benchmark`** label to a PR to run the suite on Linux. New commits and reopening the PR repeat it while labeled. Remove the label to stop future runs. To repeat the same commit, rerun the Benchmark workflow in Actions. The bot updates one comment with a link to the full tables. Broken fixtures fail the job. Performance warnings are informational.
+Add the **`benchmark`** label to a PR to run the suite on Linux. New commits and reopening the PR repeat it while labeled. Remove the label to stop future runs. To repeat the same commit, rerun the Benchmark workflow in Actions. The bot updates one comment with a link to the full tables. Broken fixtures fail the job. An incomplete comparison table fails the report step and cannot set a new best. When adding or removing workloads, update the row counts in [benchmark.py](scripts/benchmark.py). Performance warnings are informational.
 
 The comment compares median latency, marker lookup, idle RSS, stream throughput and selected p95 latencies against the best value for each metric. A slowdown, memory increase or throughput drop of at least **5%** gets a warning. A stream gap gets a warning and no rate. Shared runners vary, so confirm a warning before drawing conclusions.
 
@@ -51,7 +51,7 @@ The bot reads previous benchmark comments on labeled PRs merged into `main`. Onl
 
 | Workload | What the numbers include |
 | --- | --- |
-| [Native server](crates/clankermux/examples/measure/main.rs) | Process RSS and CPU including the clients, attachment and park costs, Unix/TCP/WSS throughput, live and restored reads. |
+| [Native server](crates/clankermux/examples/measure/main.rs) | Process RSS and CPU including the clients, attachment and park costs, Unix/TCP/WSS throughput, live and restored reads. Throughput counts delivered PTY bytes, including echoed input, CRLF expansion and the end marker. The receiver checks consecutive offsets and the exact total. |
 | [Unix requests](crates/clankermux/examples/measure/workloads.rs) | Catalog, list, inspect, literal and regex searches, tails, last command, text, VT and HTML reads, and repeated attachments. The plain and styled logs each have 10,000 lines. HTML can hit the 1 MiB frame limit. Times include reply decoding. The first request is separate from repeats. Rows marked “after output” wait for fresh output before starting each timer. Marker lookup runs directly on the server stream. |
 | [Carrier latency](web/packages/clankermux/test/measure/carriers.ts) | Node client over Unix and loopback WebSocket with logging enabled. Fresh connection through first inspect, inspect on an open connection, and PTY echoes of one byte and 48 KiB. Each input follows the previous echo immediately. Both carriers run in both orders. |
 | [WebSocket control](web/packages/clankermux/test/measure/control.ts) | Inspect and 48,900-character history reads, including reads after a label change. Each series excludes 200 warmups and the label write itself. |
