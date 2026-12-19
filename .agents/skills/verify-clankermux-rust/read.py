@@ -11,10 +11,14 @@ def boundary(line: bytes) -> int:
     return source.index(marker) + 1
 
 
-imports, ran, fields, run, limit, advance, plain, emit, tests = map(
+imports, rows, newest, format_at, select, ran, fields, run, limit, advance, plain, emit, tests = map(
     boundary,
     (
         b"use crate::vt::",
+        b"#[derive(Clone, Copy, PartialEq, Eq)]\nenum Rows {",
+        b"fn newest_lines(",
+        b"    let format = p.format.",
+        b"    let rows = Rows::of(&p)?;",
         b"#[derive(Debug, PartialEq, Eq)]\nstruct Ran {",
         b"struct Filter {",
         b"    fn run",
@@ -25,14 +29,27 @@ imports, ran, fields, run, limit, advance, plain, emit, tests = map(
         b"#[cfg(test)]",
     ),
 )
-if not imports < ran < fields < run < limit < advance < plain < emit < tests:
+if not imports < rows < newest < format_at < select < ran < fields < run < limit < advance < plain < emit < tests:
     raise SystemExit("Review the order of read.rs imports, Filter methods and plain call")
-context = source[:fields] + source[run:limit] + source[advance:plain] + source[emit:]
-if sha256(context).hexdigest() != "afc499057f6ad88b9ac7c67db5b6ecaf06fe0a6224641bc5d02d203b11ee540a":
+context = (
+    source[:rows] + source[newest:format_at] + source[select:fields]
+    + source[run:limit] + source[advance:plain] + source[emit:]
+)
+if sha256(context).hexdigest() != "b99dc2ee460d77d0290ff6ae9b58ab89a292539f32b46f8cfed9a0ebbc48ef1d":
     raise SystemExit("Review read.rs imports, callers and Filter::run before updating the digest")
 
+fail = b"pub type Fail = (ErrorCode, String);\n"
+if Path("registry.rs").read_bytes().count(b"\n" + fail) != 1:
+    raise SystemExit("Review the error type for Rows::of")
+
 Path("read.rs").write_bytes(
-    source[imports:source.index(b"\n", imports) + 1]
+    b"use proto::{ErrorCode, ReadFormat, ReadParams, ReadScope};\n"
+    + fail
+    + source[rows:newest]
+    + b"fn format_of(p: &ReadParams) -> ReadFormat {\n"
+    + source[format_at:select]
+    + b"    format\n}\n"
+    + source[imports:source.index(b"\n", imports) + 1]
     + source[ran:tests]
     + b"""impl Filter {
     fn plain_window(&mut self, bytes: &[u8], consumed: usize, max: usize, budget: usize) -> usize {

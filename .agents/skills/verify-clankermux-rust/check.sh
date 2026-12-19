@@ -100,6 +100,8 @@ extract Model \
   --start-from crate::plain::_::scan --start-from crate::plain::_::trim \
   --start-from crate::reconnect::open --start-from crate::reconnect::resume_session \
   --start-from crate::_::gap --include core::option::_::filter \
+  --start-from crate::read::_::of --start-from crate::read::format_of \
+  --include proto::message::_::default --include core::option::_::unwrap_or_default \
   --start-from crate::read::_::new --start-from crate::read::_::plain_window \
   --start-from crate::accept::_::parsed --include core::hint::must_use \
   --start-from crate::size::check_size --start-from crate::size::validate --start-from crate::size::explicit \
@@ -142,12 +144,12 @@ audit() {
     if [[ $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
-          $claim == Rendezvous.sameFrame ||
+          $claim == V2.Read.defaults || $claim == Rendezvous.sameFrame ||
           $claim == Admission.errorName || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
-    elif [[ $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
+    elif [[ $claim == V2.Read.scrollbackOnly || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
           $claim == V2.ErrorCode.keeps_iff || $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
           $claim == V2.Log.known || $claim == V2.Log.incompleteRecord || $claim == V2.Log.zeroBytes ||
           $claim == V2.Log.unsavedSignal || $claim == V2.Log.fullWindow || $claim == V2.Log.invalidFirst ||
@@ -161,7 +163,7 @@ audit() {
           $claim == V2.StreamExample.skipped || $claim == V2.Journal.restart ||
           $claim == V2.Journal.once || $claim == V2.Journal.boundaries ]]; then
       axioms="propext"
-    elif [[ $claim == V2.exitIsFinal || $claim == V2.run_append ||
+    elif [[ $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
           $claim == V2.Log.noAdvance || $claim == Rendezvous.readFrame ||
           $claim == V2.offsetRoundTrip || $claim == V2.offsetInverse || $claim == V2.shortOutput ||
           $claim == V2.wordRoundTrip || $claim == V2.bytesRoundTrip || $claim == seqPredicate ||
@@ -266,6 +268,9 @@ audit Search V2.Wait.noOverlap V2.Wait.splitProjection V2.Wait.restart V2.Wait.e
   Wait.findRegex Wait.startSearch Wait.extend Wait.compact Wait.regexStep Wait.locate \
   Wait.firstLiteral Wait.trackInitial Wait.continueLiteral Wait.searchLiteral Wait.readReady \
   Wait.liveRegex Wait.liveLiteral Wait.Example.regexWitness
+
+cp "$skill/Rows.lean" .
+audit Rows V2.Read.defaults V2.Read.scrollbackOnly Read.formatOf Read.select
 
 audit Tail Tail.fresh Tail.plainPredicate Tail.plain Tail.window Tail.Example.beforeQuote
 
