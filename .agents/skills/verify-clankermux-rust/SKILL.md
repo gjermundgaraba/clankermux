@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/server/src/attach.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing method classes or permissions, ErrorCode, KEEPS_ATTACHMENT, Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/server/src/connection.rs, crates/server/src/control.rs, crates/server/src/attach.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -23,12 +23,13 @@ On each change run:
 
 [The check](check.sh) prints its working directory and source hashes. It copies the selected Rust sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks:
 
+- [Connection permissions and attachment errors](Access.lean).
 - [Stream retention and reads](Proof.lean), [one replay turn](Frames.lean), [batches](Batch.lean), [native cursors](Native.lean) and [reconnect after writes](Reconnect.lean).
 - [Wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean) and [literal matches](Literal.lean).
 - [Plain tail prefixes](Tail.lean), [follow cursors](Follow.lean), [command selection](Commands.lean), [viewport decisions](Viewport.lean) and [event replay](Journal.lean).
 - [Binary frames](Protocol.lean), [tag lookup](Lookup.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean).
 
-The check also runs a Rust probe of every possible tag and an output frame.
+The check also runs a Rust probe of every possible tag, an output frame and the serialized error codes.
 
 Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and the translation log (for example, Model.log or History.log) before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
@@ -36,9 +37,10 @@ Inspect Model/Types.lean and Model/Funs.lean there, not the unused external temp
 
 Use `passed.txt` in the printed directory. The check writes it only after the Rust probe, all named audits and final input comparisons succeed. Keep it with the `.audit` files for the claim names and axioms. It records the checkout revision and state, input hashes, tool versions, reviewed warnings and audit counts. A dirty or unknown revision is not a sync point. A clean pass records execution, not a review of all writers. Keep [bounded checks](../verify-stream-retention/SKILL.md) separate.
 
-[Diagnostics](diagnostics.py) rejects changes to the expected warnings. Rust reports unused `new` in plain.rs because the regex arm is outside the proof. Aeneas drops six iterator fields. Check the named calls in the LLBC **before** filtering against the generated Lean and these assumptions:
+[Diagnostics](diagnostics.py) rejects changes to the expected warnings. Rust reports unused `new` in plain.rs because the regex arm is outside the proof. Aeneas drops seven iterator fields. Check the named calls in the LLBC **before** filtering against the generated Lean and these assumptions:
 
 - `FrameType::from_u8` uses the default `find` on Copied, not the slice override. `Commands::current` uses the default `rfind` on the deque iterator.
+- `Connection::permits` uses the default `any` on HashMap values. [The model](Gate/FunsExternal.lean) threads the predicate through the remaining list and stops at the first match.
 - `roots` wraps a deque iterator in `peekable`. The proof models its logical suffix, not arbitrary side effects.
 - `smallest` uses the translated `filter_map` constructor on a slice and a modeled FilterMap fold. `prefix_len` uses the slice fold. `decide` uses slice `any`. Review callback order and state in [the model](Model/FunsExternal.lean) and Model/Funs.lean.
 
@@ -83,6 +85,18 @@ Review `Reachable` in [Proof.lean](Proof.lean). It tracks the original limits, a
 | `capacityWitness` | At limit zero an addition succeeds and retains nothing. At limit one, two resizes at the same offset succeed and leave only sequence 2. |
 
 The replay theorem combines the extracted stream methods at one state. It checks neither the caller’s branching nor whether the client really observed that cursor. It does not cover incarnation checks, snapshot choice or how the server interleaves markers and bytes on the wire.
+
+### Connection permissions
+
+[The model](../../../spec/V2/Access.lean) distinguishes a decoded request from a typed method. [Admission.minimum and permits](Access.lean) compare Rust's method lookup and raw access check with the model for every name. Control passes even unknown names to dispatch. Restricted peers cannot do that. A session scope restricts even watch methods. `localSend` needs a live writable handle for the target on this connection. `write` checks the analogous channel lookup and its read-only and missing cases. `opening` checks the scope denial and watch override after OPEN decoding, before viewport validation. It does not establish a successful attachment.
+
+[The adapter](gate.py) copies these Rust decisions and the native `keeps_attachment` function. It projects the request and OPEN branches to return the original forwarded value or the rejected ID or channel and code. For OPEN the forwarded value can have a forced read-only bit. Review the omitted callers, declaration context and dispatch prefix when their digest changes. Typed parsing, decoding, error messages, later state changes, queueing and delivery aren't proved. `Admission.trace` compares a list of observed admission decisions, not the order of replies.
+
+Inspect Gate/Funs.lean for the actual `method_access`, iterator closure and error membership check. [The external models](Gate/FunsExternal.lean) assume UTF-8 strings, JSON object lookup and string observations, unique map entries in any iteration order and successful locks. The method, scope and string target used as slices must each fit a u32 byte length. [RustString.toStr_inj](Library.lean) checks UTF-8 injectivity. A larger owned ID cannot equal such a slice. Each observation supplies task completion, an atomic ending flag and whether a weak reference upgrades. These observations need not form a simultaneous snapshot or stay true until a write. No task, atomic, mutex, hash, allocator or Serde implementation is proved.
+
+[Errors](../../../spec/V2/Errors.lean) names the codes and the three that leave an attachment open. `Admission.keep` checks the native predicate, not the caller's routing. [The catalog comparison](../../../xtask/src/access.rs) checks method class, minimum access, code names and the keep set against the [Lean export](../../../spec/V2/access.json). Run `spec/check.sh` for freshness and `cargo xtask protocol --check` for agreement. To catch a swap between two names in the same set, [the Rust probe](verify-wire.rs) also checks each displayed name against serialization. It writes the observed variant and name pairs to Gate/Names.lean. `Admission.errorName` compares each pair through the same typed projection used by `admit`, `keep` and `opening`. This finite check assumes derived Debug yields the constructor identifier and does not prove Serde.
+
+In separate scratch copies allow scoped `describe`, remove the read-only or ending check, invert the session comparison, force watch OPEN to be writable, change the refusal code or negate the native predicate, or swap the model names of `read_only` and `input_overflow`. Require each proof to fail. Moving dispatch ahead of the check must fail the adapter guard. Restore and rerun. Pair with [the live proxy tests](../verify-clankermux/features/clients.md) for the actual peers and state changes.
 
 ### Wait positions
 

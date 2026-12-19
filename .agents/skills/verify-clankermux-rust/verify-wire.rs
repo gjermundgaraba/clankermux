@@ -17,4 +17,16 @@ fn main() {
             ]
         );
     }
+
+    println!("import Gate.Types\ndef Gate.serializedName : gate.proto.message.ErrorCode → String");
+    for error in proto::catalog::catalog(None).errors {
+        let code = error.code;
+        let variant = format!("{code:?}");
+        let name = code.to_string();
+        assert!(variant.starts_with(|c: char| c.is_ascii_uppercase()));
+        assert!(variant.bytes().all(|b| b.is_ascii_alphanumeric()));
+        assert!(name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
+        assert_eq!(serde_json::to_value(code).unwrap(), name);
+        println!("  | .{variant} => {name:?}");
+    }
 }
