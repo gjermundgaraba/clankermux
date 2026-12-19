@@ -104,7 +104,11 @@ For filtered text from a complete log, use `clankermux api call record '{"sessio
 
 ## Release
 
-Bump `version` in `crates/clankermux/Cargo.toml` for the CLI and `web/packages/clankermux/package.json` for the web package. After a CLI bump, run `cargo check -p clankermux` and include the updated `Cargo.lock` in the commit. Tag `v<version>` and push the tag. `release.yml` attaches `clankermux-<version>-{x86_64,aarch64}-unknown-linux-gnu` (linked against glibc 2.17 via zig) and `clankermux-<version>-aarch64-apple-darwin` to the tag's GitHub release, named after the tag. `npm.yml` publishes `@gjermundgaraba/clankermux` through npm trusted publishing if npm doesn't have its version yet. A new package's first version is published by hand (`pnpm publish` in its directory); then `npm trust github <package> --repo <owner>/<repo> --file npm.yml` lets `npm.yml` publish the later ones.
+1. Set the CLI version in `crates/clankermux/Cargo.toml`. Run `cargo check -p clankermux` and commit the updated `Cargo.lock` with it. For a paired release, set the same new version in `web/packages/clankermux/package.json`. A CLI-only release can keep the web version only if the packed bytes match npm exactly.
+2. Run `just check`. To rehearse on the candidate branch, run [npm.yml](.github/workflows/npm.yml) manually. It stages the three stripped binaries and one checked tarball as workflow artifacts and reports whether npm already has those bytes. Run [release.yml](.github/workflows/release.yml) for just the binaries. Use a branch or tag containing these workflows. Neither publishes on a manual run, but older tags such as `v0.11.0` run their own workflows and can publish.
+3. To publish, push `v<CLI version>` at the checked commit. `npm.yml` waits for all four artifacts and rejects a tag mismatch, a failed registry lookup or different bytes under an existing npm version. It publishes the GitHub release with `clankermux-<version>-{x86_64,aarch64}-unknown-linux-gnu` (glibc 2.17) and `clankermux-<version>-aarch64-apple-darwin`. Then it checks npm again and publishes the staged `@gjermundgaraba/clankermux` tarball through trusted publishing if the version is still missing.
+
+If a GitHub upload fails, inspect the draft and its assets before retrying. Don't overwrite a published release. If only npm fails, rerun just the failed `publish` job in the same workflow run so it uses the original tarball. Keep npm's trusted publisher configured for `npm.yml`.
 
 ### Versions
 
