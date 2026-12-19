@@ -1029,6 +1029,7 @@ async fn tail(
     json: bool,
 ) -> Result<(), Error> {
     let stop_at = (!follow).then_some(session.offset);
+    let mut wait_after = session.offset;
     let session = session.id;
     let ctrl_c = tokio::signal::ctrl_c();
     tokio::pin!(ctrl_c);
@@ -1082,12 +1083,12 @@ async fn tail(
                     exited: Some(true),
                     output: Some(OutputMatch {
                         text: None,
-                        regex: Some("(?s).".into()),
+                        regex: Some(r"(?s-u).\z".into()),
                     }),
                     ..Default::default()
                 },
                 after: Some(CursorParams {
-                    offset: after,
+                    offset: after.max(wait_after),
                     marker: 0,
                 }),
                 timeout_ms: None,
@@ -1097,6 +1098,7 @@ async fn tail(
             waited = wait => waited?,
             _ = &mut ctrl_c => return Ok(()),
         };
+        wait_after = waited.at.offset;
         ended = waited.reason == WaitReason::Exited;
     }
 }

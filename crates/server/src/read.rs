@@ -481,19 +481,15 @@ impl Filter {
             unfinished: false,
         };
         let mut boundary = (0, 0);
-        let mut after_cr = false;
+        let mut pending_cr = None;
         let mut consumed = 0;
         for mut bytes in chunks {
             while let Some((&byte, rest)) = bytes.split_first() {
-                if self.vt == Vt::Ground && self.utf8.is_empty() {
-                    let cr = self.previous == Some(b'\r');
-                    if !(after_cr && cr && matches!(byte, b'\n' | 0x1b)) {
-                        boundary = (consumed, self.out.len());
-                        if consumed >= max && !self.skip_cut {
-                            return done(consumed);
-                        }
+                if self.vt == Vt::Ground && self.utf8.is_empty() && pending_cr.is_none() {
+                    boundary = (consumed, self.out.len());
+                    if consumed >= max && !self.skip_cut {
+                        return done(consumed);
                     }
-                    after_cr = cr && byte == 0x1b;
                     if !self.skip_cut && consumed < max {
                         let limit = bytes.len().min(max - consumed).min(budget - self.json);
                         let n = self.plain(&bytes[..limit]);
@@ -505,9 +501,26 @@ impl Filter {
                     }
                 }
                 match self.vt.feed(byte) {
-                    Feed::Text => self.ground(byte),
+                    Feed::Text => {
+                        if let Some(cut) = pending_cr.take()
+                            && byte != b'\n'
+                        {
+                            if cut >= max {
+                                return done(cut);
+                            }
+                            boundary = (cut, self.out.len());
+                        }
+                        self.ground(byte);
+                    }
                     Feed::Escape => self.interrupt(),
-                    Feed::Sequence => {}
+                    Feed::Sequence => {
+                        if self.vt == Vt::Ground
+                            && self.previous == Some(b'\r')
+                            && pending_cr.is_none_or(|cut| cut < max)
+                        {
+                            pending_cr = Some(consumed + 1);
+                        }
+                    }
                 }
                 if self.json > budget {
                     self.out.truncate(boundary.1);
@@ -517,10 +530,7 @@ impl Filter {
                 bytes = rest;
             }
         }
-        if self.vt == Vt::Ground
-            && self.utf8.is_empty()
-            && !(after_cr && self.previous == Some(b'\r'))
-        {
+        if self.vt == Vt::Ground && self.utf8.is_empty() && pending_cr.is_none() {
             return done(consumed);
         }
         if !ended {
@@ -529,6 +539,11 @@ impl Filter {
                 consumed: boundary.0,
                 unfinished: true,
             };
+        }
+        if let Some(cut) = pending_cr
+            && cut >= max
+        {
+            return done(cut);
         }
         if !self.utf8.is_empty() {
             self.utf8.clear();
@@ -738,29 +753,63 @@ mod tests {
         assert_eq!((f.out.as_str(), page.consumed), ("", 4));
     }
 
+    #[test]
+    fn a_sequence_can_hide_the_cr_from_the_next_page() {
+        let bytes = b"\x1b[\rm\n";
+        assert_eq!(filter(bytes, 1, false), ("\n".into(), 5, false));
+        assert_eq!(filter(&bytes[..4], 1, false), (String::new(), 0, true));
+        assert_eq!(filter(&bytes[..4], 1, true), ("\n".into(), 4, false));
+        assert_eq!(filter(b"\x1b\r", 1, false), ("\n".into(), 2, false));
+
+        for (suffix, next) in [
+            (&b"\x1b["[..], 0),
+            (b"\x1b[K\x1b[\n", 0),
+            (b"\x1b[\r", 4),
+            (b"\x1b[\t", 4),
+        ] {
+            let mut page = Filter::new(None, false);
+            let ran = page.run([&bytes[..4], suffix], 99, 99, false);
+            assert_eq!((ran.consumed, ran.unfinished), (next, true));
+            assert_eq!(page.out, if next == 0 { "" } else { "\n" });
+        }
+
+        let mut page = Filter::new(None, false);
+        let ran = page.run([b"\x1b[\rm\x1b[\rm\n".as_slice()], 99, 2, true);
+        assert_eq!((page.out.as_str(), ran.consumed), ("\n", 4));
+    }
+
     proptest! {
         #[test]
         fn tail_pages_reassemble_across_control_sequences(
             tokens in prop::collection::vec(prop::sample::select(vec![
                 "a", "é", "🦀", "\t", "\n", "\r", "\r\x1b[K\n", "\x1b[31m",
-                "\x1b[1\n2m", "\x1b]0;title\x07", "\x1b[m", "\\", "\"",
+                "\x1b[1\n2m", "\x1b[\rm", "\x1b[\tm", "\x1b]0;title\x07", "\x1b[m", "\\", "\"",
             ]), 1..64),
             max in 1..32usize,
+            budget in 4..64usize,
+            pause in 0..128usize,
             split in 0..128usize,
         ) {
             let text = tokens.concat();
             let bytes = text.as_bytes();
             let mut at = 0;
             let mut joined = String::new();
-            while at < bytes.len() {
-                let mut page = Filter::new(bytes[..at].last().copied(), false);
-                let mid = split.clamp(at, bytes.len());
-                let result = page.run([&bytes[at..mid], &bytes[mid..]], max, usize::MAX, true);
-                prop_assert!(result.consumed > 0);
-                at += result.consumed;
-                joined.push_str(&page.out);
+            for (end, ended) in [(pause.min(bytes.len()), false), (bytes.len(), true)] {
+                while at < end {
+                    let mut page = Filter::new(bytes[..at].last().copied(), false);
+                    let mid = split.clamp(at, end);
+                    let result = page.run([&bytes[at..mid], &bytes[mid..end]], max, budget, ended);
+                    prop_assert!(serde_json::to_vec(&page.out).unwrap().len() <= budget + 2);
+                    at += result.consumed;
+                    joined.push_str(&page.out);
+                    if result.unfinished {
+                        prop_assert!(!ended);
+                        break;
+                    }
+                    prop_assert!(result.consumed > 0);
+                }
             }
-            prop_assert_eq!(joined, filter(bytes, usize::MAX, false).0);
+            prop_assert_eq!(joined, filter(bytes, usize::MAX, true).0);
         }
     }
 }

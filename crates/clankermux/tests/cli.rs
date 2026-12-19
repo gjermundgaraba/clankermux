@@ -1085,7 +1085,7 @@ async fn read_takes_a_format_and_a_scope_and_tail_follows() {
     let session = create(
         &conn,
         json!({"argv": ["/bin/sh", "-c",
-            "stty -echo; printf '$ \\033]133;C\\007\\033[1mbold\\033[0m\\n\\033]133;D;0\\007'; read x; echo after"]}),
+            "stty -echo; printf '$ \\033]133;C\\007\\033[1mbold\\033[0m\\n\\033]133;D;0\\007'; read x; printf '\\377'; read x; echo after"]}),
     )
     .await;
     wait_session(&conn, &session.id, |s| {
@@ -1157,21 +1157,30 @@ async fn read_takes_a_format_and_a_scope_and_tail_follows() {
     .expect("tail ends");
     assert_eq!(tailed, "abc");
 
-    let follow = tokio::process::Command::new(env!("CARGO_BIN_EXE_clankermux"))
+    let mut follow = tokio::process::Command::new(env!("CARGO_BIN_EXE_clankermux"))
         .args(["--socket", socket, "tail", "-s", id, "--follow"])
         .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
         .spawn()
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    conn.request("send", json!({"session": id, "data": "DQ=="}))
-        .await
-        .unwrap();
+    let stdout = follow.stdout.as_mut().unwrap();
+    for expected in ["$ bold\n", "\u{fffd}"] {
+        let mut bytes = vec![0; expected.len()];
+        tokio::time::timeout(Duration::from_secs(10), stdout.read_exact(&mut bytes))
+            .await
+            .expect("follow prints available text before exit")
+            .unwrap();
+        assert_eq!(bytes, expected.as_bytes());
+        conn.request("send", json!({"session": id, "data": "DQ=="}))
+            .await
+            .unwrap();
+    }
     let output = tokio::time::timeout(Duration::from_secs(10), follow.wait_with_output())
         .await
         .expect("follow ends with the stream")
         .unwrap();
     assert!(output.status.success());
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "$ bold\nafter\n");
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "after\n");
 }
 
 #[tokio::test(flavor = "multi_thread")]
