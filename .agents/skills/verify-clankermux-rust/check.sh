@@ -16,7 +16,7 @@ out=$(mktemp -d "$tools/check.XXXXXX")
 echo "Checking in $out"
 export LEAN_PATH="$out:$tools/dist/backends/lean/.lake/build/lib/lean:$(cat "$tools/leanpath")"
 
-cp crates/server/src/{stream,attach,wait,vt,registry}.rs "$out/"
+cp crates/server/src/{stream,attach,wait,vt,registry,session}.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/client/src/{attachment,connection}.rs "$out/"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
@@ -26,11 +26,12 @@ mkdir "$out/vectors"
 cp crates/proto/vectors/messages.json "$out/vectors/"
 (
   cd "$out"
-  sha256sum stream.rs attach.rs wait.rs vt.rs registry.rs server-read.rs proto/{limits,frame,message}.rs
+  sha256sum stream.rs attach.rs wait.rs vt.rs registry.rs session.rs server-read.rs proto/{limits,frame,message}.rs
   sha256sum attachment.rs connection.rs
   python3 "$skill/accept.py"
   python3 "$skill/turn.py"
   python3 "$skill/plain.py"
+  python3 "$skill/size.py"
   python3 "$skill/event.py"
   python3 "$skill/read.py"
 )
@@ -51,7 +52,7 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Journal.lean,Tail.lean,Frames.lean,Batch.lean,Native.lean} .
+cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Journal.lean,Viewport.lean,Tail.lean,Frames.lean,Batch.lean,Native.lean} .
 mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
 charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
@@ -59,6 +60,8 @@ charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
   --start-from crate::plain::_::scan --start-from crate::plain::_::trim \
   --start-from crate::read::_::new --start-from crate::read::_::plain_window \
   --start-from crate::accept::_::parsed --include core::hint::must_use \
+  --start-from crate::size::_::decide --include core::iter::traits::iterator::Iterator::filter_map \
+  --include core::iter::adapters::filter_map::FilterMap --include core::iter::adapters::filter_map::_::new \
   --start-from crate::journal::init --start-from crate::journal::_::emit \
   --start-from crate::journal::_::subscribe --include core::bool::_::then_some \
   --include core::option::_::default --include core::option::_::branch --include proto::limits::cap \
@@ -121,6 +124,7 @@ audit Trim Wait.runPredicate Wait.rawOffset Wait.resolveOffsets Wait.resolveLive
 
 audit Tail Tail.fresh Tail.plainPredicate Tail.plain Tail.window Tail.Example.beforeQuote
 
+audit Viewport Viewport.smallest Viewport.chooseSize Viewport.Example.reports
 audit Journal Journal.evict Journal.nextLeast Journal.nextNumbers Journal.initial Journal.emit \
   Journal.retainedSuffix Journal.exactFiltering Journal.cursor Journal.subscribe Journal.Example.replay
 
@@ -161,6 +165,7 @@ cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp attachment.rs "$repo/crates/client/src/attachment.rs"
 cmp connection.rs "$repo/crates/client/src/connection.rs"
 cmp server-read.rs "$repo/crates/server/src/read.rs"
+cmp session.rs "$repo/crates/server/src/session.rs"
 cmp registry.rs "$repo/crates/server/src/registry.rs"
 cmp wait.rs "$repo/crates/server/src/wait.rs"
 cmp vt.rs "$repo/crates/server/src/vt.rs"

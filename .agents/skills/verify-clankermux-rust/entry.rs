@@ -2,6 +2,7 @@ mod accept;
 mod journal;
 mod plain;
 mod read;
+mod size;
 pub mod stream;
 mod vt;
 
