@@ -84,6 +84,7 @@ fn projection_tracks_instances_across_batches() {
 }
 
 fn open(welcome: &Welcome, boot: &Bootstrap, channel: u32, bootstrap: bool) -> Attachment {
+    assert_eq!(boot.stream, []);
     let mut a = Attachment::new();
     a.open(welcome);
     let mut send = |kind, payload| {
@@ -281,13 +282,18 @@ async fn reconnect_to_an_exited_session() {
         let ended = events.wait_exit(&session.id).await;
         assert_eq!(ended.exit, Some(Exit::Code { code: 7 }));
 
-        for case in &rule.reconnect {
+        for requested in ["ended", "resume"] {
             let mut request = json!({"session": session.id});
-            if case.batches[1][0].event["mode"] == "resume" {
+            if requested == "resume" {
                 request["resume"] = json!(cursor);
             } else if padding > 0 {
                 continue;
             }
+            let case = rule
+                .reconnect
+                .iter()
+                .find(|case| case.batches[1][0].event["mode"] == requested)
+                .unwrap_or_else(|| panic!("missing {requested} example"));
             let mut c = client(&server).await;
             c.open(1, request).await;
             let attached = c.attached(1).await;
