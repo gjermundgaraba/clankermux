@@ -4,6 +4,7 @@ An application can discover and invoke session operations on a local socket or c
 
 ## Sub-features
 
+- `distribution-notices` reads the licenses bundled in the executable and npm tarball.
 - `api-catalog` discovers methods and calls the server directly.
 - `client-control` uses the standalone Node control client over Unix sockets.
 - `carrier-live` connects native, WebSocket and browser clients and checks the permitted origin.
@@ -19,6 +20,7 @@ Use `api list`, `api describe` or `api call` on the CLI. Native clients select `
 
 Build both the native binary and the web workspace. Run `"$verify" doctor` and `"$verify" sessions` for the release catalog and an independent `api call inspect`. Run `"$verify" browser` for the packaged demo assets and a real loopback WSS connection.
 
+- **Read notices.** Run `target/release/clankermux --socket /dev/null --json licenses`. Expect plain text including the Clankermux and Ghostty licenses without a server. Run `python3 scripts/check-package.py cli target/release/clankermux` and `python3 scripts/check-package.py npm target/clankermux.tgz` after `just check` with Zig on PATH. Either check must fail if its artifact lacks notices.
 - **Discover.** Run `pnpm -C web/packages/clankermux exec vitest run test/client/catalog.test.ts` to validate each advertised example against its schema. Run `cargo test -p server --test describe --test errors --test strict` and `cargo test -p clankermux --test cli` for live replies and distinguishable errors for invalid arguments, unknown targets and absent servers. A positional array in place of a client object must fail without changing the session.
 - **Control.** Run `pnpm -C web/packages/clankermux exec vitest run test/control/live.test.ts test/client/live.test.ts`. Confirm the negotiated protocol, creation, listing, label and geometry changes, output matching, subscription replay, abort handling and rejection of pending calls on close.
 - **Carry.** Run `cargo test -p clankermux --test cli --test wss` for Rust session creation and listing over WSS and the stdio relay lifecycle. Run `cargo test -p server --test carriers` for WSS attachment, local TCP exchange, allowed and denied origins, frame boundaries and ping replies. Also check that binding a Unix socket only replaces a stale socket. A file, symlink or live listener must survive a failed bind.

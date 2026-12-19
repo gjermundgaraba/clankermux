@@ -10,7 +10,7 @@ Choose the rows touched by the change and run the commands in each linked recipe
 | [Restart and recovery](restore.md) | `restore` | Graceful stop, abrupt loss, saved data and missing generations |
 | [Shared browser terminal](browser.md) | `browser` | Demo controls, live mirroring, reconnect, clipboard, input and redraw |
 | [Native and shared attachments](attachments.md) | `attach`, `sessions` and `browser` | Native PTY, detach, sizing, read-only clients, gaps and resume |
-| [Control clients and carriers](clients.md) | `doctor` and `browser` | CLI catalog, Node Unix socket, TCP, WSS, proxy policy and SSH relay |
+| [Control clients and carriers](clients.md) | `doctor` and `browser` | CLI and npm notices, CLI catalog, Node Unix socket, TCP, WSS, proxy policy and SSH relay |
 
 ## Starting state
 

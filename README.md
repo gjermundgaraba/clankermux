@@ -2,6 +2,8 @@
 
 A terminal multiplexer server with CLI and browser clients; the wire protocol is [PROTOCOL.md](PROTOCOL.md).
 
+Clankermux is [MIT licensed](LICENSE). Run `clankermux licenses` to print the license and third-party notices without contacting a server. Like `skill show`, this prints plain text even with `--json`. The npm package includes `LICENSE` and `THIRD-PARTY-NOTICES.txt`.
+
 ## Prerequisites
 
 | Tool | Version |
@@ -11,7 +13,7 @@ A terminal multiplexer server with CLI and browser clients; the wire protocol is
 | libclang | 18 or newer for the C23 headers in the bindings check |
 | pnpm | `packageManager` in `web/package.json`, Node from `.node-version` |
 | jq | only for `just pin` |
-| Python | 3.9 or later for the benchmark report tests and PTY workloads |
+| Python | 3.9 or later for the package checks, benchmark report tests and PTY workloads |
 | Playwright Chromium | run `just browsers` for the browser tests and smoke check |
 
 ## Commands
@@ -38,6 +40,14 @@ After `pnpm -C web install`, the [pre-commit hook](.githooks/pre-commit) runs `p
 [Vite+](web/vite.config.ts) runs Ultracite's Oxfmt and Oxlint presets. Warnings, unused disable directives, import cycles and type errors fail the check. Run `pnpm -C web format` for formatting fixes, then review the diff before staging it. The formatter and linter skip the generated files. In the web package, `just protocol` writes `src/proto/messages.ts` and `test/proto/messages.ts`. Edit the [shared message examples](crates/proto/vectors/messages.json) to change the typed examples. The engine pin script writes `src/engine/pin.ts`.
 
 The terminal client uses bit masks, ordered input writes and callbacks for browser and socket events. The config keeps these idioms and limits exceptions for type assertions to tests and code that crosses API boundaries. `just check` also checks the worker and control client with their own TypeScript environments.
+
+### Updating license notices
+
+When changing dependencies or toolchains, refresh the texts in [licenses/](licenses/). `engine.txt` covers the native and WASM engines. `native.txt` adds the native libraries and Rust dependencies. `web.txt` covers the helper TypeScript emits into the npm package.
+
+- For an engine update, check [the linked packages](vendor/libghostty-vt/deps/libghostty-vt-third-party.json) and run `zig build lib-vt-packages -Demit-lib-vt -Dtarget=<target>` in `vendor/libghostty-vt` for each native target and `wasm32-freestanding`. Check the pinned archives for notices omitted from Zig's package cache, including uucode's `licenses/`. Review embedded data and source headers too, such as X11's `rgb.txt` and simdutf's ISA detector.
+- For Rust, run `cargo tree --locked -p clankermux -e normal,no-proc-macro --target <triple>` for each release target. Inspect the crates from `cargo metadata --locked --format-version 1` and the pinned toolchain's standard-library sources and notices. Check nested licenses and headers, including the Jitter Entropy headers in AWS-LC. Package metadata alone misses these.
+- Check the built web package for new imports or helpers. `just check` compares the CLI output and packed npm files with the reviewed texts. It catches missing entries, not changes to upstream terms.
 
 ### Measurements
 

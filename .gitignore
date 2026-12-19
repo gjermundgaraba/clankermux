@@ -4,6 +4,8 @@ node_modules
 zig-out
 zig-pkg
 web/packages/clankermux/ghostty-vt.wasm
+web/packages/clankermux/LICENSE
+web/packages/clankermux/THIRD-PARTY-NOTICES.txt
 web/packages/clankermux/test/engine/fixtures
 web/apps/client/dist
 proptest-regressions/

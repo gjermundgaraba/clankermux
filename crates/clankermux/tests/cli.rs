@@ -810,6 +810,15 @@ async fn a_command_inside_a_session_reaches_its_server_and_session() {
 }
 
 #[tokio::test]
+async fn licenses_is_local_plain_text_but_not_a_stdio_command() {
+    let shown = run(&["--socket", "/dev/null", "--json", "licenses"], &[]).await;
+    assert!(shown.starts_with("MIT License\n\nCopyright (c) 2026 Gjermund Garaba"));
+    let (code, _, err) = run_status(&["--stdio", "licenses"], &[]).await;
+    assert_eq!(code, 2);
+    assert!(err.contains("--stdio takes no command"), "{err}");
+}
+
+#[tokio::test]
 async fn the_guide_is_printed_without_a_server() {
     let dead = tempfile::tempdir().unwrap();
     let socket = dead.path().join("sock");
