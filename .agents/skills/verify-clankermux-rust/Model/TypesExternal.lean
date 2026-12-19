@@ -7,3 +7,5 @@ structure VecDeque (T A : Type) where
   items : List T
   splitAt : Nat
 end alloc.collections.vec_deque
+
+abbrev core.iter.adapters.peekable.Peekable (I _ : Type) := I

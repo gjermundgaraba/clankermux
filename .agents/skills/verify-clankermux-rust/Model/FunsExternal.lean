@@ -55,3 +55,28 @@ def Insts.CoreIterTraitsCollectExtendSharedAT.extend
     (q : VecDeque T A) (s : Slice T) : Result (VecDeque T A) := ok { q with items := q.items ++ s.val }
 end VecDeque
 end alloc.collections.vec_deque
+
+def alloc.collections.vec_deque.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.next
+    {T : Type} (xs : List T) := ok (xs.head?, xs.tail)
+def core.iter.traits.iterator.Iterator.peekable.default {I T : Type}
+    (_ : core.iter.traits.iterator.Iterator I T) (xs : I) := ok xs
+def core.iter.adapters.peekable.Peekable.peek {I T : Type}
+    (it : core.iter.traits.iterator.Iterator I T) (xs : I) : Result (Option T × I) := do
+  let (x, _) ← it.next xs
+  ok (x, xs)
+def core.iter.adapters.peekable.Peekable.next_if {I F T : Type}
+    (it : core.iter.traits.iterator.Iterator I T) (p : core.ops.function.FnOnce F T Bool)
+    (xs : I) (f : F) : Result (Option T × I) := do
+  let (head, rest) ← it.next xs
+  match head with
+  | none => ok (none, xs)
+  | some x =>
+    let take ← p.call_once f x
+    if take then ok (some x, rest) else ok (none, xs)
+def core.option.Option.map_or {T U F : Type} (g : core.ops.function.FnOnce F T U)
+    (x : Option T) (u : U) (f : F) : Result U :=
+  match x with
+  | some t => g.call_once f t
+  | none => ok u
+def proto.message.Exit.Insts.CoreCloneClone.clone (e : proto.message.Exit) := ok e
+def proto.message.Exited.Insts.CoreCloneClone.clone (e : proto.message.Exited) := ok e
