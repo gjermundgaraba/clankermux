@@ -29,9 +29,9 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   sha256sum stream.rs attach.rs wait.rs vt.rs registry.rs session.rs commands.rs log.rs runner.rs server-read.rs proto/{limits,frame,message}.rs
   sha256sum attachment.rs connection.rs
   python3 "$skill/accept.py"
+  python3 "$skill/session.py"
   python3 "$skill/turn.py"
   python3 "$skill/plain.py"
-  python3 "$skill/size.py"
   python3 "$skill/history.py"
   python3 "$skill/log.py"
   python3 "$skill/event.py"
@@ -54,12 +54,14 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Journal.lean,Viewport.lean,Tail.lean,Frames.lean,Batch.lean,Native.lean} .
+cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Journal.lean,Viewport.lean,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean} .
 mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
 charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
   --start-from crate::roots --start-from crate::plain::_::resolve \
   --start-from crate::plain::_::scan --start-from crate::plain::_::trim \
+  --start-from crate::reconnect::open --start-from crate::reconnect::resume_session \
+  --start-from crate::_::gap --include core::option::_::filter \
   --start-from crate::read::_::new --start-from crate::read::_::plain_window \
   --start-from crate::accept::_::parsed --include core::hint::must_use \
   --start-from crate::size::_::decide --include core::iter::traits::iterator::Iterator::filter_map \
@@ -113,6 +115,9 @@ audit Native initGood addMarkers addGood historyGood appendMarkers retained \
   Native.checkMarker Native.output Native.outputDesync Native.resized Native.resizedDesync \
   Native.exited Native.exitedDesync Native.consecutive Native.consume Native.acceptsBatch \
   Native.Example.replay Native.Example.overflow
+
+audit Reconnect Reconnect.liveCursor Reconnect.openGate Reconnect.openWitness Reconnect.growth \
+  Reconnect.endReady Reconnect.decisions Reconnect.afterWrites Reconnect.tiedGap
 
 lean -DwarningAsError=true -o Wait.olean Wait.lean
 lean -DwarningAsError=true -o Filter.olean Filter.lean

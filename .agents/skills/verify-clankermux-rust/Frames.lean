@@ -167,13 +167,16 @@ theorem pullOutput {s c l xs ms} (r : Reachable c l xs ms s) (fits : UScalar.inB
     lift, add, slices, core.option.Option.expect, ofOption, size, subtract, entry.encode_output_frame,
     copyBytes, push, advance]
 
-structure Ready (c l : Std.Usize) (xs : List Std.U8) (ms : List Recorded) (b a : Nat) : Prop where
-  lo : xs.length - c.val ≤ b
+structure Aligned (xs : List Std.U8) (ms : List Recorded) (b a : Nat) : Prop where
   hi : b ≤ xs.length
-  kept : expired (xs.length - c.val) l.val ms ≤ a
   valid : a ≤ ms.length
   seen : ∀ m ∈ ms.take a, m.offset ≤ b
   unseen : ∀ m ∈ ms.drop a, b ≤ m.offset
+
+structure Ready (c l : Std.Usize) (xs : List Std.U8) (ms : List Recorded) (b a : Nat) : Prop
+    extends Aligned xs ms b a where
+  lo : xs.length - c.val ≤ b
+  kept : expired (xs.length - c.val) l.val ms ≤ a
 
 theorem pendingMarkers {s c l xs ms} (r : Reachable c l xs ms s) (cut : Nat)
     (b a : Std.U64) (ready : Ready c l xs ms b.val a.val) :
@@ -228,7 +231,7 @@ private theorem advanceReady {c l xs ms b a} {due later : List Marker}
   have valid := ready.valid
   have tail : later.map record = ms.drop (a + due.length) := by
     rw [← List.drop_drop, ← history, List.map_append, ← List.length_map (f := record) («as» := due), List.drop_left]
-  refine ⟨⟨ready.lo.trans progress, by omega, ready.kept.trans (Nat.le_add_right ..), by omega, ?_, ?_⟩, tail⟩
+  refine ⟨⟨⟨by omega, by omega, ?_, ?_⟩, ready.lo.trans progress, ready.kept.trans (Nat.le_add_right ..)⟩, tail⟩
   · rw [List.take_add, ← history, List.map_append, ← List.length_map (f := record) («as» := due), List.take_left]
     intro m hm
     rcases List.mem_append.mp hm with h | h
@@ -371,7 +374,7 @@ theorem linkedSteps :
   obtain ⟨s, r⟩ := history
   have fits : UScalar.inBounds .U64 bytes.length := by simp [bytes, UScalar.inBounds]
   have ready : Ready (8#usize) (4#usize) bytes markers 5 0 := by
-    constructor <;> simp [bytes, markers, resizes, record, third, last, expired, earlier]
+    refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_⟩ <;> simp [bytes, markers, resizes, record, third, last, expired, earlier]
   obtain ⟨due, later, more, fs, left, pos, seq, extra, _, eq, ties, future, step, pushed,
       number, next, _, _, result⟩ :=
     frameStep r fits 3 (task (5#u64) (0#u64)) (5#usize) (alloc.vec.Vec.new _)
@@ -418,7 +421,7 @@ theorem exitStep :
       fs.val = [.Json .Exited (7#u32) (.Exited ⟨4#u64, 13#u64, .Code (7#i32)⟩)] := by
   obtain ⟨s, r⟩ := history
   have ready : Ready (8#usize) (4#usize) bytes markers 13 3 := by
-    constructor <;> simp [bytes, markers, resizes, record, third, last, expired, earlier]
+    refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_⟩ <;> simp [bytes, markers, resizes, record, third, last, expired, earlier]
   obtain ⟨due, later, more, fs, left, pos, seq, extra, _, eq, ties, future, step, pushed,
       number, _, _, _, result⟩ :=
     frameStep r (by simp [bytes, UScalar.inBounds]) 3 (task (13#u64) (3#u64)) (5#usize)

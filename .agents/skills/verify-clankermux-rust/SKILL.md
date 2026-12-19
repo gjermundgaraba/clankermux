@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, direction, channel rules, payload classification, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, direction, channel rules, payload classification, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/server/src/attach.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -155,7 +155,9 @@ This checks an in-memory round trip. It does not prove which commands get record
 
 ### Viewport decisions
 
-Given the attached viewers at decision time, which column count, row count and owner does the server select? Compare [session.rs](../../../crates/server/src/session.rs) with [size.py](size.py), the generated size.rs and [the proof](Viewport.lean). Review the omitted context before changing its digest. Include how reports reach apply_report, what the vector and current size contain at selection, and what happens after the choice.
+Given the attached viewers at decision time, which column count, row count and owner does the server select? Compare [session.rs](../../../crates/server/src/session.rs) with [session.py](session.py), the generated size.rs and [the proof](Viewport.lean). Review the viewer list, current size and surrounding effects before changing the digest.
+
+Trace the inputs separately: [OPEN and close](../../../crates/server/src/attach.rs), [viewport](../../../crates/server/src/connection.rs) through report_coalesced, and [resize](../../../crates/server/src/control.rs) through set_policy and apply_report. Both set_policy and remove_attachment also call smallest directly.
 
 | Claim | Result |
 | --- | --- |
@@ -180,6 +182,19 @@ Fix the limits and list every accepted frame in one server incarnation. Number t
 For an update require the next sequence and twice max_frame to fit u64. The count and byte sum including the new frame must fit usize **before eviction**. Cursor and subscription require N below u64::MAX. The cursor evaluates N + 1 even when the queue is not empty.
 
 [The adapter](event.py) takes a frame after the event gate and encoding. It extracts the counter update, queue writes, eviction loop, cursor and decision inside the paired subscription arm. Compare journal.rs with the original fields and scopes. Check the [caller](../../../crates/server/src/control.rs) separately: it supplies `!*subscribed` as `first` and remembers success. The proof takes that flag as input. Review any change to the guarded context, especially other writers. Check that Model/Funs.lean contains the replay selector `then_some`. The [model](Model/FunsExternal.lean) trusts an empty default deque and string equality and discards diagnostic text. This does not check the gate, numbering inside the encoded bytes, lock order, session pages, missing parameters or delivery. Run [the event tests](../../../crates/server/tests/events.rs) for the connection behavior.
+
+### Reconnect after more writes
+
+A resize can make a cursor too old even if every byte is available. Compare [OPEN, resume_session and pull](../../../crates/server/src/attach.rs) and the [live cursor](../../../crates/server/src/session.rs) with reconnect.rs and [the proofs](Reconnect.lean). [session.py](session.py) extracts the live expression alongside the viewport decisions, guarding the rest of session.rs once. [turn.py](turn.py) combines that expression with the resume projection, future-marker guard, retention expression and pre-loop gap branch. Inspect the omitted code when a digest changes. Continue means only that the gap check passed.
+
+| Audited claim | What it checks |
+| --- | --- |
+| `Reconnect.liveCursor`, `Reconnect.openGate` | With room for a viewer, a missing or foreign resume gives no candidate. A matching one above the latest marker at OPEN gives InvalidRequest. Otherwise keep both coordinates. |
+| `Reconnect.decisions` | Given any byte and a nonfuture marker, resume passes exactly when the byte and marker suffixes are complete. The pull gap check tests loss, not future bytes. |
+| `Reconnect.endReady`, `Reconnect.growth` | The live end is ready. From any ready pair, arbitrary successful appends and marker writes on the same stream preserve alignment, not necessarily retention. |
+| `Reconnect.afterWrites` | At the same later observation of that stream, resume passes exactly when pull would not signal a gap and exactly when the cursor is ready for another batch. |
+
+Start at the live end or use the Ready result of replayBatch, not an arbitrary client cursor. Keep the limits fixed and require byte totals to fit u64 at observation. OPEN checks the marker before viewport changes. Resume and pull can observe different states: apply the theorem anew after intervening writes. Rebuild the pending iterator and check frame bounds separately. No claim about scheduling, parked sessions, snapshot choice, locks or transport.
 
 ### Frame ordering
 
@@ -337,6 +352,8 @@ For frame ordering use byte capacity 8 and marker capacity 4. Append `abcde`, re
 - With eight bytes of budget, ignore the next marker to get `fghijklm` instead of `fghij`. With a ten-byte payload limit, ignoring the offset overhead can send more than `fg`. These small limits exercise the turn in isolation, not a working connection.
 - Shadow the remaining budget with `let budget = budget - len;` instead of updating it. The next turn still has the old allowance. Require `pullOutput` to fail.
 - Separately make the model’s peek consume the head. `iteratorView` must fail. Change the initial marker query outside the extracted loop: the context check must stop extraction.
+
+In `Reconnect.openWitness`, offer a foreign maximum marker, a future marker and a future byte. On an empty live stream, (1,0) passes the marker check. Remove the upper byte bound and require `Reconnect.decisions` to fail: resume would accept a future byte. In `Reconnect.tiedGap`, keep only one marker. From (0,0) one resize at byte zero permits resume. A second at zero loses marker one. Invert the gap predicate or make a boundary strict. Require the corresponding proof and isolated Rust result to fail.
 
 For the batch, use the same history. With eight bytes of budget and a ten-byte payload limit expect both resizes at 5, then `fg`, `hi`, `j`, resize 3, `kl`, `m` and exit 7. This limit tests output chunking only: a serialized resize would not fit. At (5,1) with zero budget expect only resize 2. Compare broken batches with the proofs in a disposable copy of the Rust loop. **Bound the loop before running mutations.** Fail at the start of turn D+2, before adding any frames in that turn. With a strict marker comparison, the cursor can still be at (5,0) at the start of turn ten: the loop keeps appending empty output and never stops. Discarding the old prefix can leave just the exit frame even with a correct final cursor.
 

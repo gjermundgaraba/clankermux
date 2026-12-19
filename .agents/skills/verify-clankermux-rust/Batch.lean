@@ -214,6 +214,6 @@ theorem batchWitness :
     · simpa [out, bytes] using consume
   refine ⟨s, r, run (0#u64) (8#usize) ?_ (by simp), run (0#u64) (5#usize) ?_ (by simp),
     run (1#u64) (0#usize) ?_ (by simp)⟩
-  all_goals constructor <;> simp [bytes, markers, resizes, record, third, last, expired, earlier]
+  all_goals refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_⟩ <;> simp [bytes, markers, resizes, record, third, last, expired, earlier]
 
 end FrameExample
