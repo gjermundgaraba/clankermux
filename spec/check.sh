@@ -27,7 +27,7 @@ rules=(
   SnapshotTransfer
   Log
   Size
-  Json Payload
+  Base64 Json Payload
   Read
   Connection ControlJson
 )
