@@ -144,6 +144,8 @@ audit() {
     if [[ $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
+          $claim == V2.MarkerFile.persisted ||
+          $claim == V2.Lifecycle.plain || $claim == V2.Lifecycle.created || $claim == V2.Lifecycle.hidden ||
           $claim == V2.Read.defaults || $claim == Rendezvous.sameFrame ||
           $claim == Admission.errorName || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
@@ -155,7 +157,12 @@ audit() {
           $claim == V2.Log.unsavedSignal || $claim == V2.Log.fullWindow || $claim == V2.Log.invalidFirst ||
           $claim == V2.Connection.scopeAdvertised || $claim == V2.Connection.closeDoesNotWrite ||
           $claim == V2.Connection.overflowStops || $claim == V2.Connection.timeoutFirst || $claim == V2.Connection.timerDisabled ||
-          $claim == V2.Log.noResult ||
+          $claim == V2.Log.noResult || $claim == V2.MarkerFile.publication || $claim == V2.MarkerFile.recovered ||
+          $claim == V2.Lifecycle.active || $claim == V2.Lifecycle.closed ||
+          $claim == V2.Lifecycle.stopPending || $claim == V2.Lifecycle.stopKnown ||
+          $claim == V2.Lifecycle.survives || $claim == V2.Lifecycle.retires || $claim == V2.Lifecycle.once ||
+          $claim == V2.Lifecycle.savedUsesDisk || $claim == V2.Lifecycle.unsavedAfterRetire ||
+          $claim == V2.Lifecycle.repeated || $claim == V2.Lifecycle.keepsResult ||
           $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
           $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
@@ -165,7 +172,7 @@ audit() {
           $claim == V2.Journal.once || $claim == V2.Journal.boundaries ]]; then
       axioms="propext"
     elif [[ $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
-          $claim == V2.Log.noAdvance || $claim == Rendezvous.readFrame ||
+          $claim == V2.Lifecycle.pending || $claim == V2.Log.noAdvance || $claim == Rendezvous.readFrame ||
           $claim == V2.offsetRoundTrip || $claim == V2.offsetInverse || $claim == V2.shortOutput ||
           $claim == V2.wordRoundTrip || $claim == V2.bytesRoundTrip || $claim == seqPredicate ||
           $claim == V2.History.Genuine.mark || $claim == V2.History.Delivers.write ||
@@ -443,6 +450,46 @@ audit SnapshotTransferProof \
   SnapshotTransferProof.{wireBytes,scan,ready,priority,charge,chargedPriority,inactive,delay,boundary,advertise,start,chunk} \
   SnapshotTransferProof.{liveBatch,Served.follows,progress,complete,Example.history,Example.truncated,Example.urgent}
 printf 'import Conn\nimport StreamProof\nimport Record\nimport Payload\nimport Search\nimport Subscription\nimport Reconnect\nimport SnapshotTransferProof\n' | lean -DwarningAsError=true --stdin
+
+mkdir Life
+cp "$skill"/Life/*External.lean Life/
+cp "$skill"/Life.lean .
+python3 "$skill/lifecycle.py"
+extract Life \
+  --start-from crate::ended --start-from crate::remove_now --opaque crate::Trace --opaque crate::_::emit \
+  --start-from crate::_::get --start-from crate::register --start-from crate::register_command \
+  --start-from crate::keep_log --opaque crate::tempfile --opaque crate::_::clone --include core::option::_::clone \
+  --start-from crate::_::end --opaque crate::Stream --opaque crate::_::add_marker \
+  --opaque crate::_::flush_effects --opaque crate::_::drop_transient_records --opaque crate::_::to_proto \
+  --opaque crate::announced --opaque crate::_::notify_waiters --opaque crate::_::notify_one \
+  --include proto::message::_::clone --start-from crate::_::status --start-from crate::_::gone --start-from crate::_::running \
+  --start-from crate::_::terminal --start-from crate::retire --start-from crate::stop_command \
+  --start-from crate::observe --opaque crate::watch::_::borrow \
+  --opaque crate::watch::_::clone --opaque crate::_::cancel \
+  --include core::option::_::is_some_and --include core::option::_::branch \
+  --include core::option::_::cloned --include core::option::_::and_then --include core::option::_::filter --include proto::message::_::eq -- \
+  --crate-name lifecycle --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" lifecycle.rs
+translate Life TypesExternal Types FunsExternal Funs
+audit Life \
+  V2.Lifecycle.{active,closed,plain,created,hidden,stopPending,stopKnown,survives,retires,once} \
+  V2.Lifecycle.{pending,savedUsesDisk,unsavedAfterRetire,repeated,keepsResult} \
+  Life.{classify,endCall,releaseHeld,close,guards,ended,receiver,visible,observe,query,get,retain} \
+  Life.{registerScreen,registerCommand,cancel,withdraw,removeNow,dispatch,afterRemoval}
+
+mkdir Marker
+cp "$skill"/Marker/{TypesExternal,FunsExternal}.lean Marker/
+cp "$skill"/MarkerFile.lean .
+python3 "$skill/marker.py"
+extract Marker --start-from crate::completion --start-from crate::publish --start-from crate::create \
+  --opaque crate::env --include libc --include core::io::error::_::eq -- \
+  --crate-name marker --crate-type lib --edition 2024 \
+  --extern "proto=$proto" --extern "libc=$(metadata libc tokio)" "${args[@]}" marker.rs
+translate Marker TypesExternal Types FunsExternal Funs
+audit MarkerFile V2.MarkerFile.persisted V2.MarkerFile.publication V2.MarkerFile.recovered \
+  MarkerFile.create MarkerFile.publish MarkerFile.opening MarkerFile.notFound MarkerFile.completion \
+  MarkerFile.diskResponses MarkerFile.afterRemoval \
+  MarkerFile.Example.found MarkerFile.Example.interrupted MarkerFile.Example.writeRefused
+printf 'import Conn\nimport Rows\nimport Decode\nimport Output\nimport ResizeControl\nimport Subscription\nimport SnapshotTransferProof\nimport Record\nimport Life\nimport MarkerFile\n' | lean -DwarningAsError=true --stdin
 
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp attachment.rs "$repo/crates/client/src/attachment.rs"
