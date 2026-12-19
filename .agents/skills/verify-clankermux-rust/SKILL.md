@@ -32,9 +32,21 @@ The check also runs a Rust probe of every possible tag and an output frame.
 
 Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and the translation log (for example, Model.log or History.log) before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
+### What passed
+
+Use `passed.txt` in the printed directory. The check writes it only after the Rust probe, all named audits and final input comparisons succeed. Keep it with the `.audit` files for the claim names and axioms. It records the checkout revision and state, input hashes, tool versions, reviewed warnings and audit counts. A dirty or unknown revision is not a sync point. A clean pass records execution, not a review of all writers. Keep [bounded checks](../verify-stream-retention/SKILL.md) separate.
+
+[Diagnostics](diagnostics.py) rejects changes to the expected warnings. Rust reports unused `new` in plain.rs because the regex arm is outside the proof. Aeneas drops six iterator fields. Check the named calls in the LLBC **before** filtering against the generated Lean and these assumptions:
+
+- `FrameType::from_u8` uses the default `find` on Copied, not the slice override. `Commands::current` uses the default `rfind` on the deque iterator.
+- `roots` wraps a deque iterator in `peekable`. The proof models its logical suffix, not arbitrary side effects.
+- `smallest` uses the translated `filter_map` constructor on a slice and a modeled FilterMap fold. `prefix_len` uses the slice fold. `decide` uses slice `any`. Review callback order and state in [the model](Model/FunsExternal.lean) and Model/Funs.lean.
+
+On a mismatch inspect the named `.charon`, `.log` and `.llbc` files before updating expectations. In a disposable copy of a passing directory, remove a warning from History.log or change the rfind call target in History.llbc while leaving the default declaration present. Run `python3 "$skill/diagnostics.py" History` with `skill` set to this skill's absolute path. Require rejection for each change and success after restoration.
+
 ## Coverage
 
-Last verified source: `dd1ad3ebbb95227b0ba38fa71671de2cfc1ecebc`. Compare [Stream](../../../crates/server/src/stream.rs), [proto::cap](../../../crates/proto/src/limits.rs) and [the protocol](../../../PROTOCOL.md#stream-offsets-and-markers) with that revision. Check [registry creation](../../../crates/server/src/registry.rs), [session updates](../../../crates/server/src/session.rs), [wait cursors](../../../crates/server/src/wait.rs), [attachment replay](../../../crates/server/src/attach.rs) and [tail reads](../../../crates/server/src/read.rs). Look for new writers, not only edits to the methods below. [entry.rs](entry.rs) selects the methods for translation. Its sample arguments don't constrain the theorems.
+Compare [Stream](../../../crates/server/src/stream.rs), [proto::cap](../../../crates/proto/src/limits.rs) and [the protocol](../../../PROTOCOL.md#stream-offsets-and-markers) with the last clean revision whose coverage you reviewed. Check [registry creation](../../../crates/server/src/registry.rs), [session updates](../../../crates/server/src/session.rs), [wait cursors](../../../crates/server/src/wait.rs), [attachment replay](../../../crates/server/src/attach.rs) and [tail reads](../../../crates/server/src/read.rs). Look for new writers, not only edits to the methods below. [entry.rs](entry.rs) selects the methods for translation. Its sample arguments don't constrain the theorems.
 
 Review `Reachable` in [Proof.lean](Proof.lean). It tracks the original limits, all appended bytes and all marker additions, including evicted entries. The expected sequence is the number of earlier additions plus one. The offset is the number of bytes appended so far. Neither comes from the stored marker. Keep every successful writer in the history, without assuming what it should store.
 
@@ -412,4 +424,4 @@ Set the initial data to a nonempty literal or the formatted path. An open failur
 
 In `Follow.Example.lastTwo`, a completed ABCD after 1 with limit 2 gives CD at (2,4) even with both flags set. Read from after instead and expect BC. With end 4 an error can leave XY in the buffer at 2: return no data and stay at 2. At 4 that same error must not affect the empty read. Check both orders of length mismatch against the recorded end in `truncated` and `pastRecorded`.
 
-A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and advance the sync revision only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.
+A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and use a clean run as a baseline only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.
