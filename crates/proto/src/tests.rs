@@ -426,7 +426,7 @@ fn describe_one_method_carries_what_it_refers_to() {
 fn splice_renders_regions_and_keeps_the_rest() {
     let catalog = catalog::catalog(None);
     let doc = "Prose.\n<!-- generated: type Cancelled -->\nold\n<!-- end generated -->\nMore.\n";
-    let once = render::splice(doc, &catalog).unwrap();
+    let once = render::splice(doc, &catalog, &[]).unwrap();
     assert_eq!(
         once,
         "Prose.\n<!-- generated: type Cancelled -->\n\
@@ -435,9 +435,9 @@ fn splice_renders_regions_and_keeps_the_rest() {
          | `cancelled` | bool | |\n\
          <!-- end generated -->\nMore.\n"
     );
-    assert_eq!(render::splice(&once, &catalog).unwrap(), once);
+    assert_eq!(render::splice(&once, &catalog, &[]).unwrap(), once);
     let quoted = "Write `<!-- generated: methods -->` and `<!-- end generated -->`.\n";
-    assert_eq!(render::splice(quoted, &catalog).unwrap(), quoted);
+    assert_eq!(render::splice(quoted, &catalog, &[]).unwrap(), quoted);
     for bad in [
         "<!-- generated: methods -->\nno end\n",
         "stray\n<!-- end generated -->\n",
@@ -445,7 +445,7 @@ fn splice_renders_regions_and_keeps_the_rest() {
         "<!-- generated: type Nothing -->\n<!-- end generated -->\n",
         "<!-- generated: methods -->\n<!-- generated: events -->\n<!-- end generated -->\n",
     ] {
-        assert!(render::splice(bad, &catalog).is_err(), "{bad}");
+        assert!(render::splice(bad, &catalog, &[]).is_err(), "{bad}");
     }
 }
 

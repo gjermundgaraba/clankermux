@@ -24,7 +24,7 @@ Clankermux is [MIT licensed](LICENSE). Run `clankermux licenses` to print the li
 | `pnpm -C web format` | format the web workspace in place |
 | `just check` | check formatting, bindings, generated files, Clippy and the web workspace, run Rust and web tests including Playwright Chromium (`CHROME` selects a browser binary), and build the web packages. Required for every commit. |
 | `just measure` | benchmark a release build with the native clients and Playwright Chromium (also requires Python 3) |
-| `just protocol` | regenerate the tables in PROTOCOL.md, TypeScript wire types and typed examples from `crates/proto` |
+| `just protocol` | regenerate the protocol reference, TypeScript wire types and typed examples from `crates/proto` and the [checked-in Lean export](spec/README.md) |
 | `just release-build` | `target/release/clankermux` |
 | `just dev-serve` | release server: state and socket in `target/dev/`, `wss://127.0.0.1:7438/` with a self-signed certificate, origins `http://app.clankerspace-dev.localhost:10094` and `http://127.0.0.1:8787` |
 | `cd web/apps/client && pnpm build && pnpm serve` | demo page on `http://127.0.0.1:8787/?ws=wss://127.0.0.1:7438/`; after `just check`, which installs `web/` and builds the wasm |

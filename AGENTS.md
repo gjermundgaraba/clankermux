@@ -4,7 +4,7 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 
 Code carries no comments except legal headers, foreign/platform gotchas we cannot change, public-API docs, issue/RFC links, and lint-required directives; express intent through names and types.
 
-Run `mise install` for the pinned tools, `just browsers` for the web dependencies and Playwright Chromium, then `just check`.
+Run `mise install` for the pinned tools, `just browsers` for the web dependencies and Playwright Chromium, then `just check`. For changes under [spec/](spec/README.md), also run `spec/check.sh` before merging. It checks the Lean rules and regenerates the export for comparison; `just check` only sees the committed export.
 
 ## Working on a change
 

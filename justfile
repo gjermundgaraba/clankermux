@@ -37,7 +37,7 @@ fixtures:
 bindings:
     cargo xtask bindings
 
-# Render PROTOCOL.md's tables and the web package's protocol types from the catalog.
+# Render PROTOCOL.md and the web package's protocol types from the catalog and spec export.
 protocol:
     cargo xtask protocol
 

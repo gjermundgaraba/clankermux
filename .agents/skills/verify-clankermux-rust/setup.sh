@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
+lean_version=$(cat spec/lean-toolchain)
+lean_version=${lean_version##*:v}
 mkdir -p .evidence
 mkdir .evidence/verify-clankermux-rust
 cd .evidence/verify-clankermux-rust
@@ -15,7 +17,7 @@ fetch() {
 }
 fetch https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.11.23-2e3d448/aeneas-linux-x86_64.tar.gz \
   ec76ec16cf2e4d690ff997ca175056b225d671c174b1a6e83329eeb982ae0155 dist
-fetch https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst \
+fetch "https://github.com/leanprover/lean4/releases/download/v$lean_version/lean-$lean_version-linux.tar.zst" \
   2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb lean --strip-components=1
 export PATH="$base/dist:$base/lean/bin:$PATH"
 aeneas -version

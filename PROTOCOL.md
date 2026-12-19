@@ -22,9 +22,10 @@ terminal. The server is the only writer to a PTY.
 - The engine id is an opaque string naming the libghostty-vt build, compared
   for exact equality: `ghostty-vt@` and the vendored libghostty-vt release
   version, such as `ghostty-vt@1.1.0`.
-- The tables between `generated` marks are rendered from the protocol's
-  types in `crates/proto` (`cargo xtask protocol`), the same catalog that
-  `describe` answers; the prose around them is written by hand.
+- `cargo xtask protocol` renders the marked tables from the same Rust
+  catalog that `describe` answers, except for `rule` regions. Those come
+  from the [Lean specification](spec/README.md). The surrounding prose
+  defines the remaining behavior.
 
 ## Framing
 
@@ -831,12 +832,37 @@ stream offset of the first byte.
 when the stream reaches `offset`. A report that does not change the size
 emits no marker.
 
-`EXITED`: `{seq, offset, exit}`. Final frame of the stream. Later `INPUT`
-and `VIEWPORT` fail with `not_running`.
+`EXITED`: `{seq, offset, exit}`. See [stream finality](#stream-finality).
+Later `INPUT` and `VIEWPORT` fail with `not_running`.
 
 A client tracks its cursor as it consumes frames; an `OUTPUT` whose offset
 is not the expected one is a client-side error, recovered by `CLOSE` and a
 new `OPEN`.
+
+#### Stream finality
+
+<!-- generated: rule stream-finality -->
+Track each attachment separately. Only a successful `OPEN` starts a new
+instance on that connection and channel. Neither a pending or rejected
+request nor another `ATTACHED` after a gap starts one. Read the server's
+stream frames in order across batches. Other frames, including snapshot
+data, `GAP` and errors, do not advance or reset this rule.
+Start in `streaming`. [Lean rule](spec/V2/Finality.lean)
+
+| Phase     | Frame     | Next phase |
+| --------- | --------- | ---------- |
+| streaming | `OUTPUT`  | streaming |
+| streaming | `RESIZED` | streaming |
+| streaming | `EXITED`  | exited |
+| exited    | `OUTPUT`  | forbidden |
+| exited    | `RESIZED` | forbidden |
+| exited    | `EXITED`  | forbidden |
+<!-- end generated -->
+
+This rule alone doesn't require the server to send `EXITED`. See
+[bootstrap from a snapshot](#bootstrap-from-a-snapshot) for an exit
+already reflected in the snapshot and [closing](#close-and-closed) for
+when the attachment finishes.
 
 ### INPUT and VIEWPORT
 
