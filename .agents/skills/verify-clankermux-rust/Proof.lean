@@ -41,14 +41,14 @@ private theorem subVal {ty} {x y z : UScalar ty} (h : x - y = ok z) : z.val = x.
   rw [h, Result.match.ok] at v
   omega
 
-private theorem checkedDiff {ty} (x y : UScalar ty) (h : y.val ≤ x.val) :
+theorem checkedDiff {ty} (x y : UScalar ty) (h : y.val ≤ x.val) :
     ∃ z, x - y = ok z ∧ z.val = x.val - y.val := by
   obtain ⟨z, diff⟩ : ∃ z, x - y = ok z := by
     change ∃ z, UScalar.sub x y = ok z
     simp [UScalar.sub, not_lt.mpr h]
   exact ⟨z, diff, subVal diff⟩
 
-private theorem castVal (n : Std.Usize) : (UScalar.cast .U64 n).val = n.val :=
+theorem castVal (n : Std.Usize) : (UScalar.cast .U64 n).val = n.val :=
   UScalar.cast_val_mod_pow_greater_numBits_eq .U64 n System.Platform.numBits_le
 
 private theorem satVal {ty} (x y : UScalar ty) :
@@ -192,12 +192,12 @@ theorem retained {s : entry.stream.Stream} {c l xs ms} (r : Reachable c l xs ms 
         cases e; simp_all
       | div => rw [hi, Result.match.div] at v; contradiction
 
-private theorem checkedMk {ty n} (fits : UScalar.inBounds ty n) :
+theorem checkedMk {ty n} (fits : UScalar.inBounds ty n) :
     UScalar.tryMk ty n = ok (UScalar.ofNatCore n fits) := by
   rw [UScalar.tryMk, UScalar.tryMkOpt, dite_eq_left ((UScalar.check_bounds_eq_inBounds ..).mpr fits)]
   rfl
 
-private theorem checkedAdd {ty} (x y : UScalar ty) :
+theorem checkedAdd {ty} (x y : UScalar ty) :
     x + y = UScalar.tryMk ty (x.val + y.val) := rfl
 
 def Bytes (c : Std.Usize) (xs : List Std.U8) (s : entry.stream.Stream) :=
@@ -314,11 +314,13 @@ private theorem readInside (s : entry.stream.Stream) (atByte e stop : Std.U64)
     (fits : s.ring.items.length ≤ Std.Usize.max)
     (lo : s.start.val ≤ atByte.val) (hi : atByte.val ≤ stop.val) :
     ∃ a b, s.read_slices atByte e = ok (some (a, b)) ∧
-      a.val ++ b.val = (s.ring.items.drop (atByte.val - s.start.val)).take (e.val - atByte.val) := by
+      a.val ++ b.val = (s.ring.items.drop (atByte.val - s.start.val)).take (e.val - atByte.val) ∧
+      a.val.length = min (e.val - atByte.val)
+        (min s.ring.splitAt s.ring.items.length - (atByte.val - s.start.val)) := by
   obtain ⟨limit, clamp, endval⟩ := clamped e atByte stop hi
   obtain ⟨i, skip, iv⟩ := readIndex s atByte lo (by omega)
   obtain ⟨j, finish, jv⟩ := readIndex s limit (by omega) (by omega)
-  obtain ⟨l, r, slices, join, _⟩ := ringSplit s s.ring.splitAt fits
+  obtain ⟨l, r, slices, join, splitLen⟩ := ringSplit s s.ring.splitAt fits
   change s.ring.as_slices = ok (l, r) at slices
   have lengths := congrArg List.length join
   rw [List.length_append] at lengths
@@ -328,7 +330,7 @@ private theorem readInside (s : entry.stream.Stream) (atByte e stop : Std.U64)
     (core.num.Usize.saturating_sub j l.len)
     (by simp [core.num.Usize.saturating_sub, satVal]; omega)
     (by simp [core.num.Usize.saturating_sub, satVal]; omega)
-  refine ⟨a, b, ?_, ?_⟩
+  refine ⟨a, b, ?_, ?_, ?_⟩
   · simp [entry.stream.Stream.read_slices, not_lt.mpr lo, not_lt.mpr hi, count, skip,
       clamp, finish, slices, lift, ha, hb]
   · simp only [av, bv, core.num.Usize.saturating_sub, satVal, core.cmp.impls.OrdUsize.min_val,
@@ -337,13 +339,20 @@ private theorem readInside (s : entry.stream.Stream) (atByte e stop : Std.U64)
     rw [List.take_eq_take_min, List.take_eq_take_min (i := e.val - atByte.val), List.length_drop]
     congr 1
     omega
+  · simp only [av, List.slice, List.length_take, List.length_drop, core.cmp.impls.OrdUsize.min_val,
+      Slice.len_val, Slice.length]
+    omega
+
+def beforeWrap (total capacity cut pos : Nat) :=
+  min cut (min total capacity) - (pos - (total - capacity))
 
 theorem readSlices {s c l xs ms} (r : Reachable c l xs ms s) (fits : UScalar.inBounds .U64 xs.length)
     (cut : Nat) (atByte e : Std.U64) :
     let read := (withSplit s cut).read_slices atByte e
     if atByte.val < xs.length - c.val ∨ xs.length < atByte.val then read = ok none
     else ∃ a b, read = ok (some (a, b)) ∧
-      a.val ++ b.val = (xs.drop atByte.val).take (e.val - atByte.val) := by
+      a.val ++ b.val = (xs.drop atByte.val).take (e.val - atByte.val) ∧
+      a.val.length = min (e.val - atByte.val) (beforeWrap xs.length c.val cut atByte.val) := by
   obtain ⟨_, st, ring⟩ := historyBytes r
   let stop := UScalar.ofNatCore xs.length fits
   have size : stop.val = xs.length := UScalar.ofNatCore_val_eq fits
@@ -359,12 +368,16 @@ theorem readSlices {s c l xs ms} (r : Reachable c l xs ms s) (fits : UScalar.inB
     · rw [count, bind_ok, ite_eq_left (by scalar_tac)]
   · have len := congrArg List.length items
     rw [List.length_drop] at len
-    obtain ⟨a, b, h, eq⟩ := readInside (withSplit s cut) atByte e stop count
+    obtain ⟨a, b, h, eq, size⟩ := readInside (withSplit s cut) atByte e stop count
       (by omega) (by scalar_tac) (by omega) (by omega)
-    refine ⟨a, b, h, ?_⟩
-    rw [eq, items, List.drop_drop, hstart, Nat.add_sub_of_le (by omega)]
+    refine ⟨a, b, h, ?_, ?_⟩
+    · rw [eq, items, List.drop_drop, hstart, Nat.add_sub_of_le (by omega)]
+    · unfold beforeWrap
+      change a.val.length = min (e.val - atByte.val)
+        (min cut (withSplit s cut).ring.items.length - (atByte.val - (withSplit s cut).start.val)) at size
+      omega
 
-private theorem recordedOrder {s c l xs ms} (r : Reachable c l xs ms s) :
+theorem recordedOrder {s c l xs ms} (r : Reachable c l xs ms s) :
     ms.Pairwise (fun a b => a.offset ≤ b.offset) ∧ ∀ m ∈ ms, m.offset ≤ xs.length := by
   induction r with
   | start => simp
@@ -519,7 +532,7 @@ theorem markerCap (i : Std.U64) :
     simp [core.result.Result.unwrap_or, core.num.Usize.MAX, UScalar.ofNatCore_val_eq,
       min_eq_right (Nat.le_of_not_ge big)]
 
-private theorem chainFilter {n : Nat} {ms : List Marker} (g : Chain n ms) (a : Nat) :
+theorem chainFilter {n : Nat} {ms : List Marker} (g : Chain n ms) (a : Nat) :
     ms.drop (ms.length - (n - a)) = ms.filter (fun m => decide (a < m.seq.val)) := by
   induction ms with
   | nil => simp
@@ -629,7 +642,7 @@ theorem replayComplete {s c l xs ms} (r : Reachable c l xs ms s)
   constructor
   · rintro ⟨lo, hi, pass⟩
     rw [ite_eq_right (by omega)] at read
-    obtain ⟨left, right, bytes, parts⟩ := read
+    obtain ⟨left, right, bytes, parts, _⟩ := read
     refine ⟨left, right, rest, bytes, ?_, next, ?_⟩
     · rw [parts, total, ← List.length_drop, List.take_length]
     · rw [records, max_eq_left pass]
@@ -784,5 +797,40 @@ theorem missingByteWitness :
   rw [pass] at ok
   rw [show n = 2#u64 by scalar_tac, lo] at gap
   exact ⟨s, r, ok, fun bad => by simpa using gap.mpr bad⟩
+
+namespace FrameExample
+
+def bytes : List Std.U8 :=
+  [97#u8, 98#u8, 99#u8, 100#u8, 101#u8, 102#u8, 103#u8, 104#u8, 105#u8, 106#u8, 107#u8, 108#u8, 109#u8]
+
+def resizes : List Marker :=
+  [⟨1#u64, 5#u64, .Resized (80#u16) (24#u16)⟩, ⟨2#u64, 5#u64, .Resized (90#u16) (24#u16)⟩]
+
+def third : Marker := ⟨3#u64, 10#u64, .Resized (100#u16) (24#u16)⟩
+def last : Marker := ⟨4#u64, 13#u64, .Exited (.Code (7#i32))⟩
+
+def markers := (resizes ++ [third, last]).map record
+
+theorem history : ∃ s, Reachable (8#usize) (4#usize) bytes markers s := by
+  have run : ∃ s t u v w x y z, entry.stream.Stream.new (8#usize) (4#usize) = ok s ∧
+      s.append (Slice.from [97#u8, 98#u8, 99#u8, 100#u8, 101#u8] (by scalar_tac)) = ok t ∧
+      t.add_marker (.Resized (80#u16) (24#u16)) = ok u ∧
+      u.add_marker (.Resized (90#u16) (24#u16)) = ok v ∧
+      v.append (Slice.from [102#u8, 103#u8, 104#u8, 105#u8, 106#u8] (by scalar_tac)) = ok w ∧
+      w.add_marker (.Resized (100#u16) (24#u16)) = ok x ∧
+      x.append (Slice.from [107#u8, 108#u8, 109#u8] (by scalar_tac)) = ok y ∧
+      y.add_marker (.Exited (.Code (7#i32))) = ok z := by
+    have n : 8 < 2 ^ System.Platform.numBits := by scalar_tac
+    simp [VecDeque.pop_front, List.dropWhile, valSize,
+      Nat.mod_eq_of_lt twoFits, Nat.mod_eq_of_lt threeFits,
+      show 7 < 2 ^ System.Platform.numBits by omega,
+      show 5 < 2 ^ System.Platform.numBits by omega,
+      n, Nat.mod_eq_of_lt (show 5 < 2 ^ System.Platform.numBits by omega),
+      show 4 < 2 ^ System.Platform.numBits by omega,
+      show 6 < 2 ^ System.Platform.numBits by omega, threeFits, NeZero.ne System.Platform.numBits]
+  obtain ⟨s, t, u, v, w, x, y, z, init, a, b, c, d, e, f, g⟩ := run
+  exact ⟨z, Reachable.add (.append (.add (.append (.add (.add (.append (.start init) a) b) c) d) e) f) g⟩
+
+end FrameExample
 
 end Witnesses

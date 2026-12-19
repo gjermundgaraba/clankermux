@@ -1,15 +1,15 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream byte retention, wrapped reads, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after or proto::cap, or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream byte retention, wrapped reads, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull or OUTPUT_OFFSET_LEN, or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
 
-Replaying the wrong bytes or missing a resize can corrupt a returning viewer’s terminal. Check that a cursor passes both retention checks exactly when the stream can supply every missing byte and marker. The proof compares the two reads with arbitrary finite histories of successful calls. Also run [the Rust history oracle](../verify-stream-retention/SKILL.md): it checks reads and marker queries against a complete event log on bounded inputs.
+Replaying the wrong bytes or missing a resize can corrupt a returning viewer’s terminal. Check that a cursor passes both retention checks exactly when the stream can supply every missing byte and marker. Compare the two reads with arbitrary finite histories of successful calls. Then check how one turn of the attachment loop orders the frames. Also run [the Rust history oracle](../verify-stream-retention/SKILL.md): it checks reads and marker queries against a complete event log on bounded inputs.
 
 ## Run from the repository root
 
-Use Linux x86-64 with Bash, rustup, Cargo, a C toolchain, curl, GNU tar, zstd, jq, ripgrep and 10 GiB free. [Setup](setup.sh) downloads the proof tools once per checkout. It verifies the Lean and Aeneas release archives by SHA-256 and uses upstream packages and binary caches. Nothing is added to the default Rust build or CI.
+Use Linux x86-64 with Bash, rustup, Cargo, a C toolchain, curl, GNU tar, zstd, jq, Python 3, ripgrep and 10 GiB free. [Setup](setup.sh) downloads the proof tools once per checkout. It verifies the Lean and Aeneas release archives by SHA-256 and uses upstream packages and binary caches. Nothing is added to the default Rust build or CI.
 
 ```bash
 .agents/skills/verify-clankermux-rust/setup.sh
@@ -21,13 +21,13 @@ On each change run:
 .agents/skills/verify-clankermux-rust/check.sh
 ```
 
-[The check](check.sh) copies stream.rs and limits.rs, builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon, runs Charon and Aeneas, then checks [Proof.lean](Proof.lean). It prints the fresh working directory and both source hashes. The limits.rs hash is part of the proto build key so a copy with an old modification time cannot reuse a different conversion.
+[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment and protocol sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean) and [frame ordering](Frames.lean).
 
 Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and extraction.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
 ## Coverage
 
-Last verified source: `dd3d5963aa20fcafa62499ca2bccea66beaf44bc`. Compare [Stream](../../../crates/server/src/stream.rs), [proto::cap](../../../crates/proto/src/limits.rs) and [the protocol](../../../PROTOCOL.md#stream-offsets-and-markers) with that revision. Check [registry creation](../../../crates/server/src/registry.rs), [session updates](../../../crates/server/src/session.rs), [wait cursors](../../../crates/server/src/wait.rs), [attachment replay](../../../crates/server/src/attach.rs) and [tail reads](../../../crates/server/src/read.rs). Look for new writers, not only edits to the methods below. [entry.rs](entry.rs) selects the methods for translation. Its sample arguments don't constrain the theorems.
+Last verified source: `15dc568f462428e8a2086243705c7c8258b77a8f`. Compare [Stream](../../../crates/server/src/stream.rs), [proto::cap](../../../crates/proto/src/limits.rs) and [the protocol](../../../PROTOCOL.md#stream-offsets-and-markers) with that revision. Check [registry creation](../../../crates/server/src/registry.rs), [session updates](../../../crates/server/src/session.rs), [wait cursors](../../../crates/server/src/wait.rs), [attachment replay](../../../crates/server/src/attach.rs) and [tail reads](../../../crates/server/src/read.rs). Look for new writers, not only edits to the methods below. [entry.rs](entry.rs) selects the methods for translation. Its sample arguments don't constrain the theorems.
 
 Review `Reachable` in [Proof.lean](Proof.lean). It tracks the original limits, all appended bytes and all marker additions, including evicted entries. The expected sequence is the number of earlier additions plus one. The offset is the number of bytes appended so far. Neither comes from the stored marker. Keep every successful writer in the history, without assuming what it should store.
 
@@ -36,7 +36,7 @@ Review `Reachable` in [Proof.lean](Proof.lean). It tracks the original limits, a
 | `historyBytes` | Concatenate all appended chunks from construction, ignoring marker additions. The ring holds exactly the final bytes that fit the original byte limit, in order. The limit stays fixed. |
 | `byteCursors` | `retained_start` returns the total byte count minus the byte limit, floored at zero. `offset` returns the total count if it fits a u64 and reports overflow in the model otherwise. |
 | `ringSplit` | The model exposes every split of a representable ring: the first slice has the requested length up to the ring length, and the two slices together contain the original bytes in order. |
-| `readSlices` | When the total fits a u64, `read_slices` succeeds for every u64 start and end and every split of the ring. It returns `None` exactly for starts before the retained range or past the total. Otherwise the two slices together equal the complete output from start up to but excluding end, stopping at the total. For a valid cursor, starting at the total or asking for an end before the start gives an empty read. |
+| `readSlices` | When the total fits a u64, `read_slices` succeeds for every u64 start and end and every split of the ring. It returns `None` exactly for starts before the retained range or past the total. Otherwise the two slices together equal the complete output from start up to but excluding end, stopping at the total. The first slice ends at the ring split or sooner. Starting at the total or asking for an end before a valid start gives an empty read. |
 | `initGood`, `addGood`, `historyGood` | The constructor sets the requested marker limit and starts at sequence zero. After any finite history of successful additions and appends, the queue fits its limit. Its numbers form a consecutive suffix ending at the latest, possibly empty. |
 | `addMarkers` | On a queue within its limit, each successful add_marker preserves the limit, advances the sequence by one and keeps exactly the newest entries that fit. This includes the new marker with the supplied kind and current Stream offset if the limit is positive. The full ordered marker records are compared, not just their numbers. |
 | `appendMarkers` | Each successful append preserves the marker limit and latest number and removes exactly the leading markers strictly before the resulting ring start. A marker at the start stays. |
@@ -59,11 +59,35 @@ Review `Reachable` in [Proof.lean](Proof.lean). It tracks the original limits, a
 
 The replay theorem combines the extracted stream methods at one state. It checks neither the caller’s branching nor whether the client really observed that cursor. It does not cover incarnation checks, snapshot choice or how the server interleaves markers and bytes on the wire.
 
+### Frame ordering
+
+Check [Task::pull](../../../crates/server/src/attach.rs) against [stream frames](../../../PROTOCOL.md#stream-frames). Both [native](../../../crates/client/src/attachment.rs) and [web](../../../web/packages/clankermux/src/client/attachment.ts) clients require each marker at the current byte and in sequence. A retained cursor need not be aligned. After `A`, resize, `B`, cursor (2,0) can pass retention even though the unseen resize is already a byte late.
+
+| Audited claim | What it checks |
+| --- | --- |
+| `frameLimits` | The pull budget starts at 65,536 bytes. The [offset](../../../crates/proto/src/frame.rs) consumes eight bytes of the output payload limit. |
+| `iteratorView`, `iteratorTake` | Wrapping and peeking preserve the remaining marker list. Conditional removal takes the head exactly when its offset is at or before the cursor. |
+| `peekOffset`, `exitCopies` | The extracted mapping gets the next marker offset, defaulting to the end. The modeled clones preserve exit status and the complete exit record. |
+| `drainMarkers` | The inner loop appends every due resize or exit in order, with channel, tag and full payload. It advances the marker cursor and leaves future markers untouched. |
+| `pullOutput` | A continuing turn appends one nonempty output at the current offset. Its two pieces join to the original bytes up to the nearest of the stream end, next marker, frame limit and budget. The cursor and budget change by exactly that length. |
+| `frameStep` | For any ring split, start with the actual marker suffix. Preserve the frame prefix, drain due markers, then stop exactly at the end or zero budget. Otherwise advance. The new cursor remains aligned and retained. The remaining iterator matches a fresh query at that cursor. |
+| `FrameExample.linkedSteps`, `FrameExample.exitStep` | Apply the theorem twice. Carry the prefix, iterator, cursor and budget forward after a three-byte slice and a two-byte slice. Also check an exit with status 7 at the end. |
+
+`Ready` requires retention, a marker cursor no later than the latest, and alignment: seen markers lie at or before the next byte, unseen ones at or after it. The theorem allows any remaining usize budget. The payload limit must exceed eight. The byte total and the cursor plus the smaller of the chunk limit and budget must fit u64. Rust adds before clamping. The vector must have room in usize for the prefix, all unseen markers and one output. Recheck those bounds for each turn.
+
+[The adapter](entry.rs) observes the frame vector before serialization. Check generated turn.rs against attach.rs. [turn.py](turn.py) takes the end and chunk calculations and the loop body from the source. An original break returns stop. The inserted return sits outside the body’s scope so it observes the bindings that would start another turn. If the context hash changes, review the entire pull method before updating the hash, especially the initial frame list, marker query, coalescing peek and budget. Check the generated `Task.pull`, `Task.pull_loop.body`, both closures and `proto.frame.OUTPUT_OFFSET_LEN`.
+
+The pinned Aeneas cannot translate the nested borrows across the outer loop or the recursive Serde traits. The adapter substitutes typed frame descriptions for encoder results. It preserves the tag separately from the body and keeps both byte slices. The proof covers the ordered vector, not discarded calls, serialization, the outer loop, coalescing or delivery. For those boundaries run [the attachment checks](../verify-clankermux/features/attachments.md).
+
+### Assumptions
+
 The protocol promises at least the configured byte tail. The proof checks the stronger rule used by Stream and the Rust oracle. Each operation is one exclusive call. Success means the extracted model returns `ok` with checked arithmetic. This excludes failures and wrapping release executions. Extraction uses Charon 0.1.322, [Aeneas 2e3d448](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.11.23-2e3d448) and Lean 4.36.0. It uses Rust nightly-2026-09-17 with rustc-dev and ignores the workspace minimum Rust version only for this build.
 
 Trust the translation and review the handwritten [deque type](Model/TypesExternal.lean) and [operations](Model/FunsExternal.lean). Lists model successful queue operations, prefix drain and slice extension, not allocation. For `as_slices` we trust that the two pieces concatenate in order. The model uses a prefix and remainder. Writers preserve a placeholder split, not the physical layout. Check that no writer has started inspecting the split. The read theorem varies it independently after every history, so it also covers layouts those writers never produce.
 
 The deque model checks that the predicate succeeds and gives a prefix of true results followed by false results. It rejects a false followed by a true instead of guessing how Rust searches unordered data. Rust can probe in any order, so require `seqPredicate` for the actual closure passed to `partition_point`. For `range(start..)` the model checks the index and represents the iterator by its ordered suffix. It trusts the library contracts, not a particular search algorithm or iterator layout.
+
+For the finite deque iterator, `next` yields the head and tail. A peek, including the coalescing peek before the loop, preserves the logical suffix. On a false predicate `next_if` keeps that suffix too. This assumes a stable deque, not an arbitrary iterator with side effects. Aeneas filters trait fields absent from its iterator model. Check that the generated code still calls the modeled peekable operations with the concrete deque iterator, and that the [external definitions](Model/FunsExternal.lean) evaluate the supplied closures and copy exit values unchanged.
 
 The extracted `index` uses Aeneas’s checked u64-to-usize conversion. Its `expect` ignores the error formatter, modeled with the unit formatter. The proof establishes that in-range reads need no error path. It does not cover the separate concatenation in `Stream::read`, absence of overflow, replay delivery or scheduling. For a real reconnect use [attach-resume](../verify-clankermux/features/attachments.md).
 
@@ -71,7 +95,7 @@ The extracted `index` uses Aeneas’s checked u64-to-usize conversion. Its `expe
 
 Challenge the model separately. In `as_slices`, replace both uses of `q.splitAt` with `(min q.splitAt 1)`. The pieces still join correctly and the two-byte example still works, but `ringSplit` must fail: a three-byte ring can no longer split after its second byte. Restore the model.
 
-In a disposable checkout change one thing at a time in stream.rs or limits.rs. Re-extract with the check above. Confirm the corresponding failure against Rust, then restore and rerun both checks.
+In a disposable checkout change one thing at a time in stream.rs, limits.rs or attach.rs. Re-extract with the check above. Confirm the corresponding failure against Rust, then restore and rerun both checks.
 
 - With one byte of space append `AB`. Keep the prefix instead of the suffix: the cursors still look right, but reading at 1 gives `A` instead of `B`. Separately, ignore the discarded byte when advancing the start, return zero from `retained_start`, or omit the start from `offset`. The expected start is 1 and offset is 2.
 - Return early from append at zero capacity. One byte must still advance both cursors to 1. Also try advancing the start on a resize: with no output, both cursors must stay at zero.
@@ -90,5 +114,12 @@ With byte limit 3 and marker limit 2, append one byte, resize to 80 columns, app
 - Treat a future cursor as zero. Query u64::MAX directly: it must yield nothing. The bounded Rust oracle only queries up to the latest sequence.
 
 To challenge replay, use byte limit 8 and marker limit 2. Append `abcde`, resize to 80 then 90 columns, append `fgh`, resize to 100, then append `ijklm`. Cursor (5,1) must get `fghijklm` and resizes 2 and 3. Cursor (5,0) must fail the marker check. Return the retained count from `latest_seq()` instead of the total: it gives 2 instead of 3. After restoring the getter, append `n`. Byte eviction and marker capacity now overlap: two markers are gone, not three. Cursor (6,2) must get `ghijklmn` and resize 3.
+
+For frame ordering use byte capacity 8 and marker capacity 4. Append `abcde`, resize to 80 then 90 columns, append `fghij`, resize to 100, append `klm` and exit with code 7. Start at (5,0) with five bytes of budget and an ample frame limit. Expect both resizes, output `fgh` + `ij` across the wrap, then resize 3 on the next turn despite zero budget. Stop at (10,3) with the exit still pending.
+
+- In attach.rs swap the output slices, pass the wrong offset or channel, or advance the cursor without debiting the budget. Check the frames and the next state. Move the stop before the marker loop to lose resize 3.
+- With eight bytes of budget, ignore the next marker to get `fghijklm` instead of `fghij`. With a ten-byte payload limit, ignoring the offset overhead can send more than `fg`. These small limits exercise the turn in isolation, not a working connection.
+- Shadow the remaining budget with `let budget = budget - len;` instead of updating it. The next turn still has the old allowance. Require `pullOutput` to fail.
+- Separately make the model’s peek consume the head. `iteratorView` must fail. Change the initial marker query outside the extracted loop: the context check must stop extraction.
 
 A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and advance the sync revision only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.
