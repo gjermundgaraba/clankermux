@@ -3,7 +3,10 @@ import { fileURLToPath } from "node:url";
 
 import { beforeAll, expect, test } from "vitest";
 
+import finality from "../../../../../spec/V2/finality.json";
+import type { Action } from "../../src/client/attachment.ts";
 import { Attachment } from "../../src/client/attachment.ts";
+import { ClientError } from "../../src/client/connection.ts";
 import { Engine, readyEnd } from "../../src/engine/index.ts";
 import { FrameType } from "../../src/proto/index.ts";
 import type { Attached, ErrorMessage, Frame } from "../../src/proto/index.ts";
@@ -26,13 +29,18 @@ function json(type: FrameType, body: unknown): Frame {
 const outputFrame = (offset: number, text: string) =>
   frame(FrameType.Output, output(offset, text));
 
-function attached(offset: number, marker: number, bytes: Uint8Array): Frame {
+function attached(
+  offset: number,
+  marker: number,
+  bytes: Uint8Array,
+  id = "s"
+): Frame {
   const body: Attached = {
     offset,
     marker,
     cols: 10,
     rows: 3,
-    session: session("s"),
+    session: session(id),
     snapshot_bytes: bytes.length,
   };
   return json(FrameType.Attached, body);
@@ -244,3 +252,164 @@ test("held bootstrap overflow ends without a resume and allows a fresh open", ()
   expect(a.resume()!.offset).toBe(200);
   a.free();
 });
+
+interface Observation {
+  kind: string;
+  text?: string;
+  cols?: number;
+  rows?: number;
+  code?: number;
+}
+
+function openViewer(channel: number, bootstrap: boolean, id: string) {
+  const bytes = snapshotOf("");
+  const ready = readyEnd(bytes)!;
+  const a = new Attachment(engine);
+  const send = (message: Frame) => {
+    message.header.channel = channel;
+    return a.handle(message);
+  };
+  a.open(welcome("inc"));
+  send(attached(0, 0, bytes, id));
+  send(frame(FrameType.Snapshot, bytes.subarray(0, ready)));
+  send(frame(FrameType.SnapshotReady, new Uint8Array()));
+  const tail = bytes.subarray(ready);
+  if (!bootstrap) {
+    send(frame(FrameType.Snapshot, tail));
+    send(frame(FrameType.SnapshotEnd, new Uint8Array()));
+  }
+  return {
+    a,
+    send,
+    tail,
+    bootstrap,
+    text: "",
+    cols: 10,
+    rows: 3,
+    marker: 0,
+    pending: [] as Action[],
+  };
+}
+
+function receive(
+  view: ReturnType<typeof openViewer>,
+  step: Observation,
+  bad: boolean
+) {
+  const { a } = view;
+  const offset = new TextEncoder().encode(view.text).length;
+  const expected: Action[] = [];
+  let message: Frame;
+  switch (step.kind) {
+    case "output": {
+      const text = step.text!;
+      message = outputFrame(offset, text);
+      if (!bad) {
+        view.text += text;
+        expected.push({
+          type: "output",
+          bytes: new TextEncoder().encode(text),
+        });
+      }
+      break;
+    }
+    case "resized": {
+      const cols = step.cols!;
+      const rows = step.rows!;
+      message = json(FrameType.Resized, {
+        offset,
+        seq: ++view.marker,
+        cols,
+        rows,
+      });
+      if (!bad) {
+        view.cols = cols;
+        view.rows = rows;
+        expected.push({ type: "resized", cols, rows });
+      }
+      break;
+    }
+    case "exited": {
+      const exit = { code: step.code! };
+      message = json(FrameType.Exited, { offset, seq: ++view.marker, exit });
+      if (!bad) {
+        (view.bootstrap ? view.pending : expected).push({
+          type: "exited",
+          exit,
+        });
+      }
+      break;
+    }
+    case "snapshot": {
+      message = frame(FrameType.Snapshot, view.tail);
+      break;
+    }
+    case "snapshot_end": {
+      message = frame(FrameType.SnapshotEnd, new Uint8Array());
+      view.bootstrap = false;
+      expected.push(...view.pending);
+      break;
+    }
+    case "closed": {
+      message = json(FrameType.Closed, { reason: "closed" });
+      expected.push({ type: "closed", reason: "closed" });
+      break;
+    }
+    default: {
+      throw new Error(step.kind);
+    }
+  }
+  let actions: Action[] | undefined;
+  try {
+    actions = view.send(message);
+  } catch (error) {
+    if (!bad || !(error instanceof ClientError) || error.kind !== "protocol") {
+      throw error;
+    }
+  }
+  if (actions) {
+    expect(actions).toEqual(expected);
+  }
+  const last = expected.at(-1)?.type;
+  expect(a.ended()).toBe(
+    !view.bootstrap && (bad || last === "exited" || last === "closed")
+  );
+  expect(a.term()!.formatPlain().trimEnd()).toBe(view.text);
+  expect([a.term()!.cols, a.term()!.rows]).toEqual([view.cols, view.rows]);
+}
+
+test.each(finality.examples)(
+  "stream finality: $name",
+  ({ batches, firstBad }) => {
+    const viewers = new Map<string, ReturnType<typeof openViewer>>();
+    try {
+      for (const [index, step] of batches.flat().entries()) {
+        const key = `${step.connection}:${step.channel}`;
+        if (step.kind === "open") {
+          viewers.get(key)?.a.free();
+          viewers.set(
+            key,
+            openViewer(
+              step.channel,
+              "mode" in step && step.mode === "bootstrap",
+              String(index)
+            )
+          );
+        } else {
+          receive(
+            viewers.get(key)!,
+            step,
+            firstBad === index ||
+              (step.kind === "snapshot_end" &&
+                firstBad !== null &&
+                index > firstBad)
+          );
+        }
+      }
+    } finally {
+      for (const { a } of viewers.values()) {
+        a.free();
+      }
+    }
+  }
+);
