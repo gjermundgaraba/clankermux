@@ -36,7 +36,7 @@ private theorem addVal {ty} {x y z : UScalar ty} (h : x + y = ok z) : z.val = x.
   rw [h, Result.match.ok] at v
   exact v.2.1
 
-private theorem subVal {x y z : Std.Usize} (h : x - y = ok z) : z.val = x.val - y.val := by
+private theorem subVal {ty} {x y z : UScalar ty} (h : x - y = ok z) : z.val = x.val - y.val := by
   have v := UScalar.sub_equiv x y
   rw [h, Result.match.ok] at v
   omega
@@ -102,8 +102,8 @@ theorem addGood {s t : entry.stream.Stream} {k : MarkerKind}
 def surviving (i : Std.U64) (xs : List Marker) :=
   xs.dropWhile (fun m => decide (m.offset.val < i.val))
 
-theorem evictExact (i : Std.U64) (xs : List Marker) :
-    entry.stream.Stream.append_loop i ⟨xs⟩ = ok ⟨surviving i xs⟩ := by
+theorem evictExact (i : Std.U64) (xs : List Marker) (cut : Nat) :
+    entry.stream.Stream.append_loop i ⟨xs, cut⟩ = ok ⟨surviving i xs, cut⟩ := by
   unfold entry.stream.Stream.append_loop
   induction xs with
   | nil =>
@@ -248,6 +248,104 @@ theorem byteCursors {s c xs} (r : Reachable c xs s) :
   simp only [Result.ofOption, lift, bind_ok, checkedAdd, castVal, UScalar.ofNatCore_val_eq]
   rw [st, ring, List.length_drop, Nat.add_sub_of_le (Nat.sub_le ..)]
 
+private theorem readIndex (s : entry.stream.Stream) (atByte : Std.U64)
+    (lo : s.start.val ≤ atByte.val) (hi : atByte.val - s.start.val ≤ Std.Usize.max) :
+    ∃ i, s.index atByte = ok i ∧ i.val = atByte.val - s.start.val := by
+  obtain ⟨d, diff⟩ : ∃ d, atByte - s.start = ok d := by
+    change ∃ d, UScalar.sub atByte s.start = ok d
+    simp [UScalar.sub, not_lt.mpr lo]
+  have v := subVal diff
+  have fits : d.val ≤ UScalar.max .Usize := by rw [UScalar.max_USize_eq]; omega
+  have value := UScalar.cast_inBounds_spec .Usize d fits
+  simp only [lift, WP.spec_ok] at value
+  simp [entry.stream.Stream.index, diff, Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from,
+    core.num.tryFromUScalar, fits, core.result.Result.expect, value]
+  omega
+
+private theorem sliceAppend (a b : List Std.U8) (i j : Nat) (le : i ≤ j) :
+    a.slice (min i a.length) (min j a.length) ++ b.slice (i - a.length) (j - a.length) =
+      (a ++ b).slice i j := by
+  simp only [List.slice, ← List.drop_take]
+  rw [List.take_append, List.drop_append, List.length_take, ← List.take_eq_take_min]
+  rw [List.drop_eq_drop_min (l := a.take j) (i := i), List.length_take]
+  rw [show min i (min j a.length) = min i a.length by omega,
+    show i - min j a.length = i - a.length by omega]
+
+private theorem subrange (s : Slice Std.U8) (i j : Std.Usize)
+    (lo : i.val ≤ j.val) (hi : j.val ≤ s.val.length) :
+    ∃ r, core.slice.index.SliceIndexRangeUsizeSlice.index { start := i, «end» := j } s = ok r ∧
+      r.val = s.val.slice i.val j.val := by
+  simp [core.slice.index.SliceIndexRangeUsizeSlice.index, lo, hi]
+
+private theorem clamped (e i j : Std.U64) (h : i.val ≤ j.val) :
+    ∃ k, core.cmp.impls.OrdU64.clamp e i j = ok k ∧
+      k.val = min (max i.val e.val) j.val := by
+  simp [core.cmp.impls.OrdU64.clamp, UScalar.clamp, massert, h]
+  split_ifs <;> simp <;> omega
+
+def withSplit (s : entry.stream.Stream) (cut : Nat) :=
+  { s with ring := { s.ring with splitAt := cut } }
+
+theorem ringSplit (s : entry.stream.Stream) (cut : Nat)
+    (fits : s.ring.items.length ≤ Std.Usize.max) :
+    ∃ a b, (withSplit s cut).ring.as_slices = ok (a, b) ∧
+      a.val ++ b.val = s.ring.items ∧ a.val.length = min cut s.ring.items.length := by
+  simp [withSplit, VecDeque.as_slices, fits]
+
+private theorem readInside (s : entry.stream.Stream) (atByte e stop : Std.U64)
+    (count : s.offset = ok stop) (len : s.start.val + s.ring.items.length = stop.val)
+    (fits : s.ring.items.length ≤ Std.Usize.max)
+    (lo : s.start.val ≤ atByte.val) (hi : atByte.val ≤ stop.val) :
+    ∃ a b, s.read_slices atByte e = ok (some (a, b)) ∧
+      a.val ++ b.val = (s.ring.items.drop (atByte.val - s.start.val)).take (e.val - atByte.val) := by
+  obtain ⟨limit, clamp, endval⟩ := clamped e atByte stop hi
+  obtain ⟨i, skip, iv⟩ := readIndex s atByte lo (by omega)
+  obtain ⟨j, finish, jv⟩ := readIndex s limit (by omega) (by omega)
+  obtain ⟨l, r, slices, join, _⟩ := ringSplit s s.ring.splitAt fits
+  change s.ring.as_slices = ok (l, r) at slices
+  have lengths := congrArg List.length join
+  rw [List.length_append] at lengths
+  obtain ⟨a, ha, av⟩ := subrange l (core.cmp.impls.OrdUsize.min i l.len)
+    (core.cmp.impls.OrdUsize.min j l.len) (by simp; omega) (by simp)
+  obtain ⟨b, hb, bv⟩ := subrange r (core.num.Usize.saturating_sub i l.len)
+    (core.num.Usize.saturating_sub j l.len) (by simp [satVal]; omega) (by simp [satVal]; omega)
+  refine ⟨a, b, ?_, ?_⟩
+  · simp [entry.stream.Stream.read_slices, not_lt.mpr lo, not_lt.mpr hi, count, skip,
+      clamp, finish, slices, lift, ha, hb]
+  · simp only [av, bv, satVal, core.cmp.impls.OrdUsize.min_val, Slice.len_val, Slice.length]
+    rw [sliceAppend l.val r.val i.val j.val (by omega), join, List.slice, iv]
+    rw [List.take_eq_take_min, List.take_eq_take_min (i := e.val - atByte.val), List.length_drop]
+    congr 1
+    omega
+
+theorem readSlices {s c xs} (r : Reachable c xs s) (fits : UScalar.inBounds .U64 xs.length)
+    (cut : Nat) (atByte e : Std.U64) :
+    let read := (withSplit s cut).read_slices atByte e
+    if atByte.val < xs.length - c.val ∨ xs.length < atByte.val then read = ok none
+    else ∃ a b, read = ok (some (a, b)) ∧
+      a.val ++ b.val = (xs.drop atByte.val).take (e.val - atByte.val) := by
+  obtain ⟨_, st, ring⟩ := historyBytes r
+  let stop := UScalar.ofNatCore xs.length fits
+  have size : stop.val = xs.length := UScalar.ofNatCore_val_eq fits
+  have count : (withSplit s cut).offset = ok stop := by
+    change s.offset = ok stop
+    rw [(byteCursors r).2.2, UScalar.tryMk, UScalar.tryMkOpt,
+      dite_eq_left ((UScalar.check_bounds_eq_inBounds ..).mpr fits)]
+    rfl
+  have hstart : (withSplit s cut).start.val = xs.length - c.val := st
+  have items : (withSplit s cut).ring.items = xs.drop (xs.length - c.val) := ring
+  split
+  · unfold entry.stream.Stream.read_slices
+    split
+    · rfl
+    · rw [count, bind_ok, ite_eq_left (by scalar_tac)]
+  · have len := congrArg List.length items
+    rw [List.length_drop] at len
+    obtain ⟨a, b, h, eq⟩ := readInside (withSplit s cut) atByte e stop count
+      (by omega) (by scalar_tac) (by omega) (by omega)
+    refine ⟨a, b, h, ?_⟩
+    rw [eq, items, List.drop_drop, hstart, Nat.add_sub_of_le (by omega)]
+
 section Witnesses
 
 private theorem twoFits : 2 < 2 ^ System.Platform.numBits := by
@@ -304,5 +402,24 @@ theorem capacityWitness :
       t.markers.items.map (fun m => m.offset.val) = [0] ∧
       u.markers.items.map (fun m => (m.seq.val, m.offset.val)) = [(2, 0)]) := by
   simp [VecDeque.pop_front, NeZero.ne System.Platform.numBits]
+
+theorem readWitness :
+    ∃ s t a b, entry.stream.Stream.new (2#usize) (0#usize) = ok s ∧
+      s.append (Slice.from [65#u8, 66#u8] (by scalar_tac)) = ok t ∧
+      (withSplit t 1).read_slices (0#u64) (2#u64) = ok (some (a, b)) ∧
+      a.val = [65#u8] ∧ b.val = [66#u8] ∧
+      (withSplit t 1).read_slices (3#u64) (3#u64) = ok none ∧
+      ∃ l r, (withSplit t 1).read_slices (1#u64) (0#u64) = ok (some (l, r)) ∧
+        l.val ++ r.val = [] := by
+  have val64 (n : Nat) : (⟨BitVec.ofNat 64 n⟩ : Std.U64).val = n % (2 ^ 64) := by simp [UScalar.val]
+  have vals (n : Nat) : (⟨BitVec.ofNat System.Platform.numBits n⟩ : Std.Usize).val =
+      n % (2 ^ System.Platform.numBits) := by simp [UScalar.val]
+  have twoBytes : 2 ≤ Std.Usize.max := by scalar_tac
+  have oneByte : 1 ≤ Std.Usize.max := by omega
+  simp [withSplit, entry.stream.Stream.read_slices, entry.stream.Stream.index,
+    core.cmp.impls.OrdU64.clamp, UScalar.clamp, massert,
+    VecDeque.as_slices, core.slice.index.SliceIndexRangeUsizeSlice.index,
+    Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from, core.num.tryFromUScalar,
+    core.result.Result.expect, List.slice, UScalar.max_USize_eq, twoBytes, oneByte, val64, vals]
 
 end Witnesses

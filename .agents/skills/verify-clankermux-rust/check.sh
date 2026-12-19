@@ -40,7 +40,8 @@ for name in TypesExternal Types FunsExternal Funs; do
   lean -DwarningAsError=true -o "Model/$name.olean" "Model/$name.lean"
 done
 
-for claim in initGood addMarkers addGood historyGood appendMarkers retained historyBytes byteCursors byteWitness resizeWitness capacityWitness; do
+for claim in initGood addMarkers addGood historyGood appendMarkers retained \
+  historyBytes byteCursors byteWitness resizeWitness capacityWitness ringSplit readSlices readWitness; do
   echo "#print axioms $claim" >> Proof.lean
   echo "'$claim' depends on axioms: [propext, Classical.choice, Quot.sound]" >> expected
 done
