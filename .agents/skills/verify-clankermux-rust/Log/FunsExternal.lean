@@ -13,11 +13,6 @@ def Str.Insts.CoreFmtDisplay.fmt (_ : Str) (f : core.fmt.Formatter) :
 def core.hint.must_use {T : Type} (x : T) := ok x
 
 def core.option.Option.as_ref {T : Type} (x : Option T) := ok x
-def core.result.Result.is_err {T E : Type} (r : core.result.Result T E) : Result Bool :=
-  match r with
-  | .Ok _ => ok false
-  | .Err _ => ok true
-
 def std.fs.File.metadata (f : std.fs.File) := ok f.stat
 def std.fs.Metadata.len (n : std.fs.Metadata) := ok n
 

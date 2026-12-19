@@ -3,6 +3,7 @@ mod journal;
 mod plain;
 mod read;
 mod reconnect;
+mod resize;
 mod size;
 pub mod stream;
 mod vt;
@@ -82,4 +83,12 @@ fn encode_json_frame<T: Report>(ty: FrameType, ch: u32, body: &T) -> Trace {
 }
 fn encode_output_frame(ch: u32, offset: u64, first: &[u8], second: &[u8]) -> Trace {
     Trace::Output(ch, offset, first.to_vec(), second.to_vec())
+}
+
+use ioctl as pty;
+
+mod ioctl {
+    pub fn set_size(fail: &bool, _: u16, _: u16) -> Result<(), ()> {
+        if *fail { Err(()) } else { Ok(()) }
+    }
 }

@@ -963,3 +963,13 @@ theorem pageWitness :
   have read := byteBefore (r.add marker) u.ring.splitAt
   exact ⟨s, t, u, start, write, marker, read (1#u64) (by simp) (by simp),
     read (2#u64) (by simp) (by simp), read (3#u64) (by simp) (by simp)⟩
+
+theorem filterOk {T : Type} (rs : List T) (p : T → Bool) :
+    rs.filterM (fun r => ok (p r)) = ok (rs.filter p) := by
+  have aux (acc : List T) :
+      List.filterAuxM (fun r => ok (p r)) rs acc = ok ((rs.filter p).reverse ++ acc) := by
+    induction rs generalizing acc with
+    | nil => rfl
+    | cons r rs ih => cases h : p r <;> simp [h, ih]
+  simp only [List.filterM, aux, List.append_nil, bind_tc_eq, bind_ok, List.reverse_reverse]
+  rfl

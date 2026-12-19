@@ -113,11 +113,11 @@ theorem chooseSize (s : Session) (current : proto.message.Size)
   cases source with
   | Resize => exact ⟨_, _, rfl, rfl, rfl⟩
   | Attachment id =>
-    obtain ⟨attached, policy, owner⟩ := s
+    obtain ⟨trace, exited, body, attached, policy, owner⟩ := s
     cases policy with
     | Fixed => exact ⟨_, _, rfl, rfl, rfl⟩
     | Smallest =>
-      obtain ⟨size, hs, hmin⟩ := smallest ⟨attached, .Smallest, owner⟩
+      obtain ⟨size, hs, hmin⟩ := smallest ⟨trace, exited, body, attached, .Smallest, owner⟩
       refine ⟨_, _, ?_, rfl, size, hmin, rfl⟩
       cases size <;> simp [Session.decide, hs, core.option.Option.unwrap_or]
     | Latest =>
@@ -133,10 +133,13 @@ namespace Example
 private def current : proto.message.Size := ⟨100#u16, 30#u16, none, none⟩
 
 private def viewers (policy : proto.message.SizePolicy) : Session :=
-  ⟨.from [⟨1#u64, none⟩, ⟨2#u64, some ⟨100#u16, 30#u16⟩⟩, ⟨3#u64, none⟩,
+  ⟨⟨current, none, none, false, false⟩, none, .Live ⟨none, false⟩,
+    .from [⟨1#u64, none⟩, ⟨2#u64, some ⟨100#u16, 30#u16⟩⟩, ⟨3#u64, none⟩,
     ⟨4#u64, some ⟨80#u16, 40#u16⟩⟩] (by scalar_tac), policy, match policy with | .Latest => some 4#u64 | _ => none⟩
 
-private def absent : Session := ⟨.from [⟨4#u64, none⟩] (by scalar_tac), .Smallest, none⟩
+private def absent : Session :=
+  ⟨⟨current, none, none, false, false⟩, none, .Live ⟨none, false⟩,
+    .from [⟨4#u64, none⟩] (by scalar_tac), .Smallest, none⟩
 
 theorem reports :
     (viewers .Smallest).decide current 80#u16 40#u16 (.Attachment 4#u64) =
