@@ -1,20 +1,36 @@
 import Wire.Funs
 open Aeneas Aeneas.Std Result proto.frame
 
-def tag (t : FrameType) : Std.U8 := read_discriminant t
-
-private theorem lookupTag (t : FrameType) : tagType (tag t) = some t := by
-  cases t <;> rfl
-
 theorem listedTags (t : FrameType) : t ∈ FrameType.ALL.val ∧ FrameType.ALL.val.length = 19 := by
   cases t <;> simp [FrameType.ALL]
 
-theorem protocolTags (b : Std.U8) (t : FrameType) : tagType b = some t ↔ tag t = b := by
-  constructor
-  · unfold tagType
-    split <;> intro eq <;> cases eq
-    all_goals apply UScalar.eq_of_val_eq; exact (by assumption : b.val = _).symm
-  · rintro rfl; exact lookupTag t
+def sentByServer : FrameType → Bool
+  | .Hello | .Request | .Open | .Input | .Viewport | .Close => false
+  | _ => true
+
+def permitsChannel (t : FrameType) (c : Std.U32) : Bool :=
+  match t with
+  | .Hello | .Request | .Welcome | .Reply | .Event => c = 0#u32
+  | .Error => true
+  | _ => c != 0#u32
+
+def payloadFormat : FrameType → Payload
+  | .Input | .Snapshot | .Output => .Raw
+  | .Close | .SnapshotReady | .SnapshotEnd => .Empty
+  | _ => .Json
+
+theorem frameDirection (t : FrameType) : t.is_server = ok (sentByServer t) := by
+  cases t <;> simp [FrameType.is_server, sentByServer, lift, UScalar.cast] <;> decide +kernel
+
+theorem frameChannel (t : FrameType) (c : Std.U32) :
+    t.allowed_on c = ok (permitsChannel t c) := by
+  cases t <;> simp [FrameType.allowed_on, FrameType.channel_kind, permitsChannel]
+
+theorem frameEncoding (t : FrameType) :
+    t.payload = ok (payloadFormat t) ∧
+    t.is_json = ok (match payloadFormat t with | .Json => true | _ => false) := by
+  cases t <;> simp [FrameType.payload, payloadFormat, FrameType.is_json,
+    Payload.Insts.CoreCmpPartialEqPayload.eq, Payload.read_discriminant]
 
 theorem encodeHeader (t : FrameType) (channel length : Std.U32) :
     encode_header t channel length = ok (.from

@@ -133,23 +133,40 @@ audit Journal Journal.evict Journal.nextLeast Journal.nextNumbers Journal.initia
 for dep in schemars serde serde_json; do
   externs+=(--extern "$dep=$(metadata "$dep")")
 done
+mkdir -p lookup/Wire
+cp "$skill"/Lookup/FunsExternal.lean "$skill"/Wire/TagTable.lean lookup/Wire/
+cp "$skill"/Lookup.lean lookup/
+charon rustc --preset aeneas --sysroot default --dest-file lookup/Wire.llbc \
+  --start-from crate::frame::_::from_u8 --mir optimized --rustc-arg=-Zinline-mir=yes \
+  --rustc-arg=-Zinline-mir-hint-threshold=4 --include core::iter::adapters::copied::Copied \
+  --exclude core::slice::iter::_::find --include core::iter::adapters::copied::_::next -- \
+  --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
+(
+  cd lookup
+  export LEAN_PATH="$PWD:${LEAN_PATH#*:}"
+  translate Wire Types FunsExternal Funs TagTable
+  audit Lookup Lookup.lookupByte
+)
+
 mkdir Wire
 cp "$skill"/Wire/{TypesExternal,FunsExternal}.lean Wire/
+cp lookup/Wire/TagTable.lean Wire/
 cp "$skill"/{Protocol,Decoder}.lean .
 charon rustc --preset aeneas --sysroot default --dest-file Wire.llbc \
   --start-from crate::frame::encode_header --start-from crate::frame::FrameType::ALL \
   --start-from crate::frame::parse_frame --start-from crate::frame::parse_output \
   --start-from crate::frame::_::push --start-from crate::frame::_::next_frame \
-  --opaque crate::frame::_::from_u8 --include core::option::_::branch -- \
+  --start-from crate::frame::_::is_server --start-from crate::frame::_::allowed_on \
+  --start-from crate::frame::_::is_json --opaque crate::frame::_::from_u8 --include core::option::_::branch -- \
   --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
-translate Wire TypesExternal Types FunsExternal Funs
+translate Wire TypesExternal Types TagTable FunsExternal Funs
 
 rustc --edition 2024 --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" \
   "${args[@]}" "$skill/verify-wire.rs" -o verify-wire
 ./verify-wire
 lean -DwarningAsError=true -o Protocol.olean Protocol.lean
 audit Decoder BitVec.toLEBytes_getElem_testBit BitVec.fromLEBytes_getElem listedTags protocolTags \
-  encodeHeader parseHeader headerRoundTrip parseFrame parseOutput \
+  frameDirection frameChannel frameEncoding encodeHeader parseHeader headerRoundTrip parseFrame parseOutput \
   outputExample missingOffset pushBytes needHeader headerError nextBody splitFrame decoderExample
 
 mkdir History
