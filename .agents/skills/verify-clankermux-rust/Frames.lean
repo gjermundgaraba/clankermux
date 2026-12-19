@@ -48,7 +48,7 @@ private theorem specResult {α : Type} {r : Result α} {p : α → Prop} (h : WP
   cases r <;> simp_all
 
 theorem drainMarkers (b a : Std.U64) (ch : Std.U32) (frames : alloc.vec.Vec entry.Trace)
-    (due later : List Marker) (ties : ∀ m ∈ due, m.offset.val = b.val)
+    (due later : List Marker) (dueByCursor : ∀ m ∈ due, m.offset.val ≤ b.val)
     (future : ∀ m ∈ later, b.val < m.offset.val)
     (chain : Chain (a.val + (due ++ later).length) (due ++ later))
     (space : frames.val.length + due.length ≤ Std.Usize.max) :
@@ -67,13 +67,13 @@ theorem drainMarkers (b a : Std.U64) (ch : Std.U32) (frames : alloc.vec.Vec entr
     have next : m.seq.val = a.val + 1 := by omega
     obtain ⟨more, push, appended⟩ := specResult (frames.push_spec (descriptor ch m) (by omega))
     obtain ⟨seq, out, rest, count, contents⟩ := ih m.seq more
-      (fun x hx => ties x (List.mem_cons_of_mem _ hx))
+      (fun x hx => dueByCursor x (List.mem_cons_of_mem _ hx))
       (by rw [next, Nat.add_right_comm]; exact chain.2)
       (by simp [appended]; omega)
     refine ⟨seq, out, ?_, by simp; omega, by simp [contents, appended]⟩
     have step : entry.Task.pull_loop.body markerIter ch ⟨b, a⟩ frames (m :: (ms ++ later)) =
         ok (.cont (⟨b, m.seq⟩, more, ms ++ later)) := by
-      simp [entry.Task.pull_loop.body, iteratorTake, ties m (by simp)]
+      simp [entry.Task.pull_loop.body, iteratorTake, dueByCursor m (by simp)]
       refine success.mpr ⟨descriptor ch m, ?_, success.mpr ⟨more, push, rfl⟩⟩
       cases kind : m.kind <;> simp [descriptor, kind, entry.encode_json_frame,
         entry.proto.message.Resized.Insts.EntryReport.observe,
@@ -181,8 +181,17 @@ structure Ready (c l : Std.Usize) (xs : List Std.U8) (ms : List Recorded) (b a :
   lo : xs.length - c.val ≤ b
   kept : expired (xs.length - c.val) l.val ms ≤ a
 
-theorem pendingMarkers {s c l xs ms} (r : Reachable c l xs ms s) (cut : Nat)
-    (b a : Std.U64) (ready : Ready c l xs ms b.val a.val) :
+structure Retained (c l : Std.Usize) (xs : List Std.U8) (ms : List Recorded) (b a : Nat) : Prop where
+  hi : b ≤ xs.length
+  valid : a ≤ ms.length
+  lo : xs.length - c.val ≤ b
+  kept : expired (xs.length - c.val) l.val ms ≤ a
+
+theorem Ready.retained {c l xs ms b a} (h : Ready c l xs ms b a) : Retained c l xs ms b a :=
+  ⟨h.hi, h.valid, h.lo, h.kept⟩
+
+theorem retainedMarkers {s c l xs ms} (r : Reachable c l xs ms s) (cut : Nat)
+    (b a : Std.U64) (ready : Retained c l xs ms b.val a.val) :
     ∃ pending : List Marker, (withSplit s cut).markers_retained_after a = ok true ∧
       (withSplit s cut).markers_after a = ok pending ∧ pending.map record = ms.drop a.val ∧
       OrderedOffsets pending ∧ Chain (a.val + pending.length) pending := by
@@ -201,23 +210,28 @@ theorem pendingMarkers {s c l xs ms} (r : Reachable c l xs ms s) (cut : Nat)
     rw [← ok_injective read]
     exact chainSuffix g (List.drop_suffix ..)
 
-private theorem splitPending (pending : List Marker) (b : Nat) (order : OrderedOffsets pending)
-    (unseen : ∀ m ∈ pending, b ≤ m.offset.val) :
-    ∃ due later, pending = due ++ later ∧ (∀ m ∈ due, m.offset.val = b) ∧
+theorem pendingMarkers {s c l xs ms} (r : Reachable c l xs ms s) (cut : Nat)
+    (b a : Std.U64) (ready : Ready c l xs ms b.val a.val) :
+    ∃ pending : List Marker, (withSplit s cut).markers_retained_after a = ok true ∧
+      (withSplit s cut).markers_after a = ok pending ∧ pending.map record = ms.drop a.val ∧
+      OrderedOffsets pending ∧ Chain (a.val + pending.length) pending :=
+  retainedMarkers r cut b a ready.retained
+
+private theorem splitPending (pending : List Marker) (b : Nat) (order : OrderedOffsets pending) :
+    ∃ due later, pending = due ++ later ∧ (∀ m ∈ due, m.offset.val ≤ b) ∧
       ∀ m ∈ later, b < m.offset.val := by
   induction pending with
   | nil => exact ⟨[], [], rfl, by simp, by simp⟩
   | cons m ms ih =>
     obtain ⟨le, sorted⟩ := List.pairwise_cons.mp order
-    by_cases h : m.offset.val = b
-    · obtain ⟨due, later, rest, ties, future⟩ :=
-        ih sorted fun x hx => unseen x (List.mem_cons_of_mem _ hx)
-      exact ⟨m :: due, later, by rw [rest, List.cons_append], by simpa [h] using ties, future⟩
+    by_cases h : m.offset.val ≤ b
+    · obtain ⟨due, later, rest, dueByCursor, future⟩ := ih sorted
+      exact ⟨m :: due, later, by rw [rest, List.cons_append], by simpa [h] using dueByCursor, future⟩
     · refine ⟨[], m :: ms, rfl, by simp, ?_⟩
-      have lt := lt_of_le_of_ne (unseen m (by simp)) (Ne.symm h)
+      have lt := Nat.lt_of_not_le h
       exact List.forall_mem_cons.mpr ⟨lt, fun x hx => lt_of_lt_of_le lt (le x hx)⟩
 
-private theorem recordInjective : Function.Injective record := by
+theorem recordInjective : Function.Injective record := by
   rintro ⟨a, b, k⟩ ⟨c, d, j⟩ h
   simp only [record, Recorded.mk.injEq] at h
   rw [UScalar.eq_of_val_eq h.1, UScalar.eq_of_val_eq h.2.1, h.2.2]
@@ -271,6 +285,70 @@ def frameInput (s : entry.stream.Stream) (a : Std.U64) := do
   let markers ← s.markers_after a
   core.iter.traits.iterator.Iterator.peekable.default markerIter markers
 
+theorem retainedTurn {s c l xs ms} (r : Reachable c l xs ms s)
+    (fits : UScalar.inBounds .U64 xs.length) (cut : Nat) (t : entry.Task)
+    (budget : Std.Usize) (frames : alloc.vec.Vec entry.Trace)
+    (ready : Retained c l xs ms t.cursor.offset.val t.cursor.marker.val)
+    (frame : 8 < t.max_frame.val)
+    (room : UScalar.inBounds .U64 (t.cursor.offset.val + min (t.max_frame.val - 8) budget.val))
+    (space : frames.val.length + (ms.length - t.cursor.marker.val) < Std.Usize.max) :
+    let b := t.cursor.offset
+    let a := t.cursor.marker
+    let stream := withSplit s cut
+    ∃ due later more fs left pos seq extra,
+      frameInput stream a = ok (due ++ later) ∧ (due ++ later).map record = ms.drop a.val ∧
+      (∀ m ∈ due, m.offset.val ≤ b.val) ∧ (∀ m ∈ later, b.val < m.offset.val) ∧
+      entry.Task.pull markerIter t stream frames (due ++ later) budget =
+        ok ((more, fs, left, later), {t with cursor := ⟨pos, seq⟩}) ∧
+      fs.val = frames.val ++ due.map (descriptor t.channel) ++ extra ∧
+      seq.val = a.val + due.length ∧ b.val ≤ pos.val ∧ pos.val ≤ min xs.length (nextByte xs.length later) ∧
+      OrderedOffsets later ∧ Chain ms.length (due ++ later) ∧
+      if b.val = xs.length ∨ budget.val = 0 then
+        more = false ∧ pos = b ∧ left = budget ∧ extra = []
+      else
+        let d := byteCount xs.length b.val t.max_frame.val budget.val later
+        more = true ∧ 0 < d ∧ pos.val = b.val + d ∧ left.val = budget.val - d ∧
+          OutputFrames t.channel b ((xs.drop b.val).take d) (beforeWrap xs.length c.val cut b.val) extra := by
+  let b := t.cursor.offset
+  let a := t.cursor.marker
+  change frames.val.length + (ms.length - a.val) < Std.Usize.max at space
+  obtain ⟨pending, _, input, history, sorted, chain⟩ := retainedMarkers r cut b a ready
+  obtain ⟨due, later, rfl, dueByCursor, future⟩ := splitPending pending b.val sorted
+  have order := (List.pairwise_append.mp sorted).2.1
+  have len := congrArg List.length history
+  rw [List.length_map, List.length_append, List.length_drop] at len
+  obtain ⟨seq, out, drain, number, written⟩ :=
+    drainMarkers b a t.channel frames due later dueByCursor future chain (by omega)
+  have valid : a.val ≤ ms.length := ready.valid
+  rw [show a.val + (due ++ later).length = ms.length by rw [List.length_append]; omega] at chain
+  have start : frameInput (withSplit s cut) a = ok (due ++ later) := by
+    simp [frameInput, input, (iteratorView _).1]
+  have within : t.cursor.offset.val ≤ min xs.length (nextByte xs.length later) := by
+    apply le_min ready.hi
+    cases later with
+    | nil => exact ready.hi
+    | cons m ms => exact (future m (by simp)).le
+  dsimp only
+  by_cases stop : t.cursor.offset.val = xs.length ∨ budget.val = 0
+  · refine ⟨due, later, false, out, budget, b, seq, [], start, history, dueByCursor, future,
+      pullStop r fits cut t budget frames out seq _ later drain stop frame, by simpa using written,
+      number, le_rfl, within, order, chain, ?_⟩
+    rw [ite_eq_left stop]
+    exact ⟨rfl, rfl, rfl, rfl⟩
+  · have outSize : out.val.length < Std.Usize.max := by
+      rw [written, List.length_append, List.length_map]
+      omega
+    obtain ⟨positive, pos, fs, left, extra, pull, moved, debit, contents, output⟩ :=
+      pullOutput r fits cut t budget frames out seq _ later drain ready.lo (by omega)
+        future (by omega) frame room outSize
+    have bound : pos.val ≤ min xs.length (nextByte xs.length later) := by
+      unfold byteCount at moved
+      omega
+    refine ⟨due, later, true, fs, left, pos, seq, extra, start, history, dueByCursor, future,
+      pull, by rw [contents, written], number, (by omega), bound, order, chain, ?_⟩
+    rw [ite_eq_right stop]
+    exact ⟨rfl, positive, moved, debit, output⟩
+
 theorem frameStep {s c l xs ms} (r : Reachable c l xs ms s)
     (fits : UScalar.inBounds .U64 xs.length) (cut : Nat) (t : entry.Task)
     (budget : Std.Usize) (frames : alloc.vec.Vec entry.Trace)
@@ -295,56 +373,19 @@ theorem frameStep {s c l xs ms} (r : Reachable c l xs ms s)
         let d := byteCount xs.length b.val t.max_frame.val budget.val later
         more = true ∧ 0 < d ∧ pos.val = b.val + d ∧ left.val = budget.val - d ∧
           OutputFrames t.channel b ((xs.drop b.val).take d) (beforeWrap xs.length c.val cut b.val) extra := by
-  let b := t.cursor.offset
-  let a := t.cursor.marker
-  change frames.val.length + (ms.length - a.val) < Std.Usize.max at space
-  obtain ⟨pending, _, input, history, sorted, chain⟩ := pendingMarkers r cut b a ready
-  have unseen (m : Marker) (hm : m ∈ pending) : b.val ≤ m.offset.val :=
-    ready.unseen (record m) (by rw [← history]; exact List.mem_map_of_mem hm)
-  obtain ⟨due, later, rfl, ties, future⟩ := splitPending pending b.val sorted unseen
-  have len := congrArg List.length history
-  rw [List.length_map, List.length_append, List.length_drop] at len
-  obtain ⟨seq, out, drain, number, written⟩ :=
-    drainMarkers b a t.channel frames due later ties future chain (by omega)
-  have start : frameInput (withSplit s cut) a = ok (due ++ later) := by
-    simp [frameInput, input, (iteratorView _).1]
-  have next (pos : Std.U64) (progress : b.val ≤ pos.val)
-      (bound : pos.val ≤ min xs.length (nextByte xs.length later)) :
-      Ready c l xs ms pos.val seq.val ∧ (withSplit s cut).markers_retained_after seq = ok true ∧
-      (withSplit s cut).markers_after seq = ok later := by
-    have order := (List.pairwise_append.mp sorted).2.1
-    obtain ⟨good, tail⟩ := advanceReady ready history ties order pos.val progress bound
-    rw [← number] at good tail
-    obtain ⟨rest, check, after, exactRest, _⟩ := pendingMarkers r cut pos seq good
-    have eq := List.map_injective_iff.mpr recordInjective (exactRest.trans tail.symm)
-    exact ⟨good, check, eq ▸ after⟩
-  have within : t.cursor.offset.val ≤ min xs.length (nextByte xs.length later) := by
-    apply le_min ready.hi
-    cases later with
-    | nil => exact ready.hi
-    | cons m ms => exact (future m (by simp)).le
-  dsimp only
-  by_cases stop : t.cursor.offset.val = xs.length ∨ budget.val = 0
-  · obtain ⟨good, check, after⟩ := next b le_rfl within
-    refine ⟨due, later, false, out, budget, b, seq, [], start, history, ties, future,
-      pullStop r fits cut t budget frames out seq _ later drain stop frame, by simpa using written,
-      number, good, check, after, ?_⟩
-    rw [ite_eq_left stop]
-    exact ⟨rfl, rfl, rfl, rfl⟩
-  · have outSize : out.val.length < Std.Usize.max := by
-      rw [written, List.length_append, List.length_map]
-      omega
-    obtain ⟨positive, pos, fs, left, extra, pull, moved, debit, contents, output⟩ :=
-      pullOutput r fits cut t budget frames out seq _ later drain ready.lo (by omega)
-        future (by omega) frame room outSize
-    have bound : pos.val ≤ min xs.length (nextByte xs.length later) := by
-      unfold byteCount at moved
-      omega
-    obtain ⟨good, check, after⟩ := next pos (by unfold b; omega) bound
-    refine ⟨due, later, true, fs, left, pos, seq, extra, start, history, ties, future,
-      pull, by rw [contents, written], number, good, check, after, ?_⟩
-    rw [ite_eq_right stop]
-    exact ⟨rfl, positive, moved, debit, output⟩
+  obtain ⟨due, later, more, fs, left, pos, seq, extra, start, history, le, future, step, pushed,
+      number, progress, bound, order, _, result⟩ :=
+    retainedTurn r fits cut t budget frames ready.retained frame room space
+  have ties (m : Marker) (hm : m ∈ due) : m.offset.val = t.cursor.offset.val := by
+    refine le_antisymm (le m hm) (ready.unseen (record m) ?_)
+    rw [← history]
+    exact List.mem_map_of_mem (List.mem_append_left later hm)
+  obtain ⟨good, tail⟩ := advanceReady ready history ties order pos.val progress bound
+  rw [← number] at good tail
+  obtain ⟨rest, check, after, exactRest, _⟩ := pendingMarkers r cut pos seq good
+  have eq := List.map_injective_iff.mpr recordInjective (exactRest.trans tail.symm)
+  exact ⟨due, later, more, fs, left, pos, seq, extra, start, history, ties, future, step, pushed,
+    number, good, check, eq ▸ after, result⟩
 
 namespace FrameExample
 

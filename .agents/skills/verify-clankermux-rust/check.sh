@@ -37,6 +37,7 @@ inputs() (
 )
 inputs > "$out/inputs"
 
+spec/check.sh "$out"
 cp crates/server/src/{stream,attach,wait,vt,registry,session,commands,log,registry/runner}.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/client/src/{attachment,connection}.rs "$out/"
@@ -76,7 +77,7 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Journal.lean,Viewport.lean,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean} .
+cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Journal.lean,Viewport.lean,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean,Finality.lean} .
 extract() {
   local model=$1
   shift
@@ -128,14 +129,17 @@ audit() {
   for claim in "$@"; do
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
-    if [[ $claim == seqPredicate ||
+    if [[ $claim == V2.validStream_of_exitIsFinal ]]; then
+      axioms="propext"
+    elif [[ $claim == V2.exitIsFinal || $claim == V2.run_append ||
+          $claim == seqPredicate ||
           $claim == Wait.runPredicate || $claim == Wait.retainPredicate ||
           $claim == Journal.nextNumbers ]]; then
       axioms="propext, Quot.sound"
     fi
     echo "'$claim' depends on axioms: [$axioms]" >> "$file.expected"
   done
-  lean -DwarningAsError=true "$file.lean" | tee "$file.audit"
+  lean -DwarningAsError=true -o "$file.olean" "$file.lean" | tee "$file.audit"
   diff -u "$file.expected" "$file.audit"
 }
 lean -DwarningAsError=true -o Batch.olean Batch.lean
@@ -153,6 +157,11 @@ audit Native initGood addMarkers addGood historyGood appendMarkers retained \
 
 audit Reconnect Reconnect.liveCursor Reconnect.openGate Reconnect.openWitness Reconnect.growth \
   Reconnect.endReady Reconnect.decisions Reconnect.afterWrites Reconnect.tiedGap
+
+audit Finality V2.run_append V2.exitIsFinal V2.validStream_of_exitIsFinal \
+  retainedTurn Finality.turnFinality Finality.stoppedAtExit Finality.batchFinality \
+  Finality.admitted Finality.noGap Finality.replayFinality Finality.exitIsFinal \
+  Finality.Example.replayWitness Finality.Example.afterGap Finality.Example.overdue
 
 lean -DwarningAsError=true -o Wait.olean Wait.lean
 lean -DwarningAsError=true -o Filter.olean Filter.lean
