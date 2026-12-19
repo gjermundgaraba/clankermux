@@ -45,7 +45,8 @@ done
 
 for claim in initGood addMarkers addGood historyGood appendMarkers retained \
   historyBytes byteCursors byteWitness resizeWitness capacityWitness ringSplit readSlices readWitness \
-  markerOrder seqPredicate markerCap seqAt markersAfter cursorWitness; do
+  markerOrder seqPredicate markerCap seqAt markersAfter cursorWitness \
+  historyMarkers latestSequence replayMarkers replayComplete replayWitness missingByteWitness; do
   echo "#print axioms $claim" >> Proof.lean
   axioms="propext, Classical.choice, Quot.sound"
   if [[ $claim == seqPredicate ]]; then axioms="propext, Quot.sound"; fi

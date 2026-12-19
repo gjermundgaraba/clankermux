@@ -147,18 +147,27 @@ theorem appendGood {s t : entry.stream.Stream} {b : Slice Std.U8}
   have suffix : surviving t.start s.markers.items <:+ s.markers.items := List.dropWhile_suffix _
   exact ⟨chainSuffix g.1 suffix, suffix.length_le.trans g.2⟩
 
-inductive Reachable (c : Std.Usize) : List Std.U8 → entry.stream.Stream → Prop where
-  | start {l s} : entry.stream.Stream.new c l = ok s → Reachable c [] s
-  | add {xs s t k} : Reachable c xs s → s.add_marker k = ok t → Reachable c xs t
-  | append {xs s t b} : Reachable c xs s → s.append b = ok t → Reachable c (xs ++ b.val) t
+structure Recorded where
+  seq : Nat
+  offset : Nat
+  kind : MarkerKind
 
-theorem historyGood {s c xs} (r : Reachable c xs s) : Good s := by
+def record (m : Marker) : Recorded := ⟨m.seq.val, m.offset.val, m.kind⟩
+
+inductive Reachable (c l : Std.Usize) : List Std.U8 → List Recorded → entry.stream.Stream → Prop where
+  | start {s} : entry.stream.Stream.new c l = ok s → Reachable c l [] [] s
+  | add {xs ms s t k} : Reachable c l xs ms s → s.add_marker k = ok t →
+      Reachable c l xs (ms ++ [⟨ms.length + 1, xs.length, k⟩]) t
+  | append {xs ms s t b} : Reachable c l xs ms s → s.append b = ok t →
+      Reachable c l (xs ++ b.val) ms t
+
+theorem historyGood {s c l xs ms} (r : Reachable c l xs ms s) : Good s := by
   induction r with
   | start h => exact (initGood h).2.2
   | add _ h ih => exact addGood ih h
   | append _ h ih => exact appendGood ih h
 
-theorem retained {s : entry.stream.Stream} {c xs} (r : Reachable c xs s) (a : Std.U64) :
+theorem retained {s : entry.stream.Stream} {c l xs ms} (r : Reachable c l xs ms s) (a : Std.U64) :
     s.markers_retained_after a = ok (decide (s.latest_seq.val - a.val ≤ s.markers.items.length)) := by
   unfold entry.stream.Stream.markers_retained_after
   have g := (historyGood r).1
@@ -232,7 +241,7 @@ theorem appendBytes {s t : entry.stream.Stream} {c xs} {b : Slice Std.U8}
     · rw [List.drop_of_length_le (by omega), List.drop_of_length_le (by omega)]
   · congr 1; omega
 
-theorem historyBytes {s c xs} (r : Reachable c xs s) : Bytes c xs s := by
+theorem historyBytes {s c l xs ms} (r : Reachable c l xs ms s) : Bytes c xs s := by
   induction r with
   | start h =>
     simp [entry.stream.Stream.new, VecDequeTGlobal.new] at h
@@ -244,7 +253,7 @@ theorem historyBytes {s c xs} (r : Reachable c xs s) : Bytes c xs s := by
     split at h <;> simp [VecDeque.pop_front] at h <;> subst_vars <;> exact ih
   | append _ h ih => exact appendBytes ih h
 
-theorem byteCursors {s c xs} (r : Reachable c xs s) :
+theorem byteCursors {s c l xs ms} (r : Reachable c l xs ms s) :
     s.retained_start = ok s.start ∧ s.start.val = xs.length - c.val ∧
     s.offset = UScalar.tryMk .U64 xs.length := by
   obtain ⟨_, st, ring⟩ := historyBytes r
@@ -329,7 +338,7 @@ private theorem readInside (s : entry.stream.Stream) (atByte e stop : Std.U64)
     congr 1
     omega
 
-theorem readSlices {s c xs} (r : Reachable c xs s) (fits : UScalar.inBounds .U64 xs.length)
+theorem readSlices {s c l xs ms} (r : Reachable c l xs ms s) (fits : UScalar.inBounds .U64 xs.length)
     (cut : Nat) (atByte e : Std.U64) :
     let read := (withSplit s cut).read_slices atByte e
     if atByte.val < xs.length - c.val ∨ xs.length < atByte.val then read = ok none
@@ -355,39 +364,124 @@ theorem readSlices {s c xs} (r : Reachable c xs s) (fits : UScalar.inBounds .U64
     refine ⟨a, b, h, ?_⟩
     rw [eq, items, List.drop_drop, hstart, Nat.add_sub_of_le (by omega)]
 
-def OrderedOffsets (ms : List Marker) := ms.Pairwise fun a b => a.offset.val ≤ b.offset.val
+private theorem recordedOrder {s c l xs ms} (r : Reachable c l xs ms s) :
+    ms.Pairwise (fun a b => a.offset ≤ b.offset) ∧ ∀ m ∈ ms, m.offset ≤ xs.length := by
+  induction r with
+  | start => simp
+  | add _ _ ih =>
+    rw [List.pairwise_append]
+    refine ⟨⟨ih.1, by simp, by simpa using ih.2⟩, ?_⟩
+    intro m hm
+    rcases List.mem_append.mp hm with h | h
+    · exact ih.2 m h
+    · simp at h; subst m; exact le_rfl
+  | append _ _ ih =>
+    refine ⟨ih.1, fun m hm => ?_⟩
+    rw [List.length_append]
+    exact (ih.2 m hm).trans (Nat.le_add_right ..)
 
-theorem markerOrder {s c xs} (r : Reachable c xs s) :
-    OrderedOffsets s.markers.items ∧ ∀ m ∈ s.markers.items, m.offset.val ≤ xs.length := by
+def earlier (start : Nat) (ms : List Recorded) :=
+  ms.countP (fun m => decide (m.offset < start))
+
+def expired (start limit : Nat) (ms : List Recorded) :=
+  max (earlier start ms) (ms.length - limit)
+
+private theorem expiredLe (start limit : Nat) (ms : List Recorded) :
+    expired start limit ms ≤ ms.length :=
+  max_le List.countP_le_length (Nat.sub_le ..)
+
+private theorem earlierMono {i j : Nat} (le : i ≤ j) (ms : List Recorded) :
+    earlier i ms ≤ earlier j ms := by
+  apply List.countP_mono_left
+  simp only [decide_eq_true_eq]
+  exact fun _ _ h => lt_of_lt_of_le h le
+
+private theorem dropEarlier (ms : List Recorded)
+    (order : ms.Pairwise fun a b => a.offset ≤ b.offset) (start skip : Nat) :
+    (ms.drop skip).dropWhile (fun m => decide (m.offset < start)) =
+      ms.drop (max skip (earlier start ms)) := by
+  induction ms generalizing skip with
+  | nil => simp
+  | cons m ms ih =>
+    obtain ⟨later, rest⟩ := List.pairwise_cons.mp order
+    by_cases h : m.offset < start
+    · have n : earlier start (m :: ms) = earlier start ms + 1 := by simp [earlier, h]
+      rw [n]
+      cases skip with
+      | zero => simpa [h] using ih rest 0
+      | succ k =>
+        rw [List.drop_succ_cons, ih rest, show max (k + 1) (earlier start ms + 1) =
+          max k (earlier start ms) + 1 by omega, List.drop_succ_cons]
+    · have n : earlier start ms = 0 := by
+        apply List.countP_eq_zero.mpr
+        intro x hx
+        simp
+        exact le_trans (Nat.le_of_not_gt h) (later x hx)
+      have none : earlier start (m :: ms) = 0 := by simpa [earlier, h] using n
+      rw [none, max_eq_left (Nat.zero_le _)]
+      cases skip with
+      | zero => simp [h]
+      | succ k => rw [List.drop_succ_cons, ih rest, n, max_eq_left (Nat.zero_le _)]
+
+theorem historyMarkers {s c l xs ms} (r : Reachable c l xs ms s) :
+    s.max_markers = l ∧ s.latest_seq.val = ms.length ∧
+    s.markers.items.map record = ms.drop (expired (xs.length - c.val) l.val ms) := by
   induction r with
   | start h =>
     simp [entry.stream.Stream.new, VecDequeTGlobal.new] at h
     subst_vars
-    simp [OrderedOffsets]
-  | @add xs s t k prev h ih =>
-    obtain ⟨_, _, atByte, offset, items⟩ := addMarkers (historyGood prev).2 h
+    simp
+  | @add xs ms s t k prev h ih =>
+    obtain ⟨limit, seq, pos, offset, items⟩ := addMarkers (historyGood prev).2 h
     rw [(byteCursors prev).2.2] at offset
     have val := UScalar.tryMk_eq .U64 xs.length
     rw [offset, Result.match.ok] at val
+    rw [ih.2.1] at seq
+    refine ⟨limit.trans ih.1, by simpa using seq, ?_⟩
+    let start := xs.length - c.val
+    let x : Recorded := ⟨ms.length + 1, xs.length, k⟩
+    have newRecord : record ⟨t.latest_seq, pos, k⟩ = x := by simp [record, x, seq, val.1]
+    have old : earlier start (ms ++ [x]) = earlier start ms := by
+      simp [earlier, x, start, Nat.not_lt.mpr (Nat.sub_le xs.length c.val)]
+    rw [items, newest, List.map_drop, List.map_append, List.map_singleton, newRecord,
+      ih.2.2, ← List.drop_append_of_le_length (expiredLe ..), List.drop_drop,
+      List.length_append, ← List.length_map (f := record), ih.2.2, List.length_drop, ih.1]
+    apply congrArg (fun n => (ms ++ [x]).drop n)
+    unfold expired
+    rw [old, List.length_append, List.length_singleton, List.length_singleton]
+    have bound : earlier start ms ≤ ms.length := List.countP_le_length
+    unfold start at *
+    omega
+  | @append xs ms s t b prev h ih =>
+    obtain ⟨limit, latest, items⟩ := appendMarkers h
+    refine ⟨limit.trans ih.1, by rw [latest, ih.2.1], ?_⟩
+    have cut := (byteCursors (Reachable.append prev h)).2.1
     rw [items]
-    let next := s.markers.items ++ [Marker.mk t.latest_seq atByte k]
-    have keep : (newest s.max_markers.val next).Sublist next := (List.drop_suffix _ _).sublist
-    constructor
-    · apply List.Pairwise.sublist keep
-      refine List.pairwise_append.mpr ⟨ih.1, by simp, ?_⟩
-      simp [val.1]
-      exact ih.2
-    · intro m hm
-      rcases List.mem_append.mp (keep.subset hm) with h | h
-      · exact ih.2 m h
-      · simp at h; subst m; exact val.1.le
-  | append _ h ih =>
-    obtain ⟨_, _, items⟩ := appendMarkers h
-    rw [items]
-    refine ⟨ih.1.sublist (List.dropWhile_suffix _).sublist, ?_⟩
-    intro m hm
-    rw [List.length_append]
-    exact (ih.2 m ((List.dropWhile_suffix _).sublist.subset hm)).trans (Nat.le_add_right ..)
+    change (s.markers.items.dropWhile
+      ((fun m : Recorded => decide (m.offset < t.start.val)) ∘ record)).map record = _
+    rw [← List.dropWhile_map, ih.2.2, dropEarlier ms (recordedOrder prev).1, cut]
+    have le := earlierMono (show xs.length - c.val ≤ (xs ++ b.val).length - c.val by
+      rw [List.length_append]; omega) ms
+    congr 1
+    unfold expired
+    omega
+
+theorem latestSequence {s c l xs ms} (r : Reachable c l xs ms s) :
+    ∃ n, entry.stream.Stream.impl.latest_seq s = ok n ∧ n.val = ms.length :=
+  ⟨s.latest_seq, rfl, (historyMarkers r).2.1⟩
+
+def OrderedOffsets (ms : List Marker) := ms.Pairwise fun a b => a.offset.val ≤ b.offset.val
+
+theorem markerOrder {s c l xs ms} (r : Reachable c l xs ms s) :
+    OrderedOffsets s.markers.items ∧ ∀ m ∈ s.markers.items, m.offset.val ≤ xs.length := by
+  obtain ⟨order, bound⟩ := recordedOrder r
+  have kept := (historyMarkers r).2.2
+  have sub : (s.markers.items.map record).Sublist ms := kept ▸ List.drop_sublist _ _
+  have sorted := order.sublist sub
+  rw [List.pairwise_map] at sorted
+  refine ⟨sorted, ?_⟩
+  intro m hm
+  exact bound (record m) (sub.subset (List.mem_map_of_mem hm))
 
 theorem seqPredicate (b : Std.U64) (m : Marker) :
     entry.stream.Stream.seq_at.closure.Insts.CoreOpsFunctionFnMutTupleShared1MarkerBool.call_mut b m =
@@ -441,13 +535,13 @@ private theorem chainFilter {n : Nat} {ms : List Marker} (g : Chain n ms) (a : N
     · have skip : ms.length + 1 - (n - a) = ms.length - (n - a) + 1 := by omega
       simp [skip, h, ih g.2]
 
-private theorem markerLen {s c xs} (r : Reachable c xs s) :
+private theorem markerLen {s c l xs ms} (r : Reachable c l xs ms s) :
     ∃ len, s.markers.len = ok len ∧ len.val = s.markers.items.length := by
   have fits : UScalar.inBounds .Usize s.markers.items.length :=
     lt_of_le_of_lt (historyGood r).2 s.max_markers.hBounds
   exact ⟨_, checkedMk fits, UScalar.ofNatCore_val_eq fits⟩
 
-theorem markersAfter {s c xs} (r : Reachable c xs s) (a : Std.U64) :
+theorem markersAfter {s c l xs ms} (r : Reachable c l xs ms s) (a : Std.U64) :
     s.markers_after a = ok (s.markers.items.filter (fun m => decide (a.val < m.seq.val))) := by
   obtain ⟨len, size, count⟩ := markerLen r
   obtain ⟨cap, okCap, val⟩ := markerCap (UScalar.saturating_sub s.latest_seq a)
@@ -459,18 +553,14 @@ theorem markersAfter {s c xs} (r : Reachable c xs s) (a : Std.U64) :
   rw [show s.markers.items.length - min (s.latest_seq.val - a.val) Std.Usize.max =
     s.markers.items.length - (s.latest_seq.val - a.val) by omega]
 
-theorem seqAt {s c xs} (r : Reachable c xs s) (b : Std.U64) :
+theorem seqAt {s c l xs ms} (r : Reachable c l xs ms s) (b : Std.U64) :
     ∃ n, s.seq_at b = ok n ∧ n.val = s.latest_seq.val - s.markers.items.length +
       (s.markers.items.filter (fun m => decide (m.offset.val ≤ b.val))).length := by
   obtain ⟨len, size, count⟩ := markerLen r
   have bound : s.markers.items.length ≤ s.latest_seq.val := by
-    have chain := (historyGood r).1
-    cases e : s.markers.items with
-    | nil => simp
-    | cons m ms =>
-      rw [e, Chain] at chain
-      simp only [List.length_cons]
-      omega
+    obtain ⟨_, latest, kept⟩ := historyMarkers r
+    rw [latest, ← List.length_map (f := record), kept, List.length_drop]
+    exact Nat.sub_le ..
   let hits := (s.markers.items.filter (fun m => decide (m.offset.val ≤ b.val))).length
   have limit : hits ≤ len.val := by rw [count]; exact List.length_filter_le ..
   have fits : UScalar.inBounds .Usize hits := lt_of_le_of_lt limit len.hBounds
@@ -485,6 +575,75 @@ theorem seqAt {s c xs} (r : Reachable c xs s) (b : Std.U64) :
   · rw [castVal] at seqVal
     change n.val = s.latest_seq.val - s.markers.items.length + hits
     omega
+
+theorem replayMarkers {s c l xs ms} (r : Reachable c l xs ms s) (a : Std.U64)
+    (valid : a.val ≤ ms.length) :
+    let lost := expired (xs.length - c.val) l.val ms
+    s.markers_retained_after a = ok (decide (lost ≤ a.val)) ∧
+    ∃ rest, s.markers_after a = ok rest ∧ rest.map record = ms.drop (max a.val lost) ∧
+      (a.val < lost → rest.length < (ms.drop a.val).length) := by
+  obtain ⟨_, latest, kept⟩ := historyMarkers r
+  have count := congrArg List.length kept
+  rw [List.length_map, List.length_drop] at count
+  have bound := expiredLe (xs.length - c.val) l.val ms
+  dsimp only
+  rw [retained r, markersAfter r, ← chainFilter (historyGood r).1, latest, count]
+  constructor
+  · have same : ms.length - a.val ≤ ms.length - expired (xs.length - c.val) l.val ms ↔
+        expired (xs.length - c.val) l.val ms ≤ a.val := by omega
+    simp only [same]
+  refine ⟨_, rfl, ?_, ?_⟩
+  · rw [List.map_drop, kept, List.drop_drop]
+    congr 1
+    omega
+  · intro h
+    rw [List.length_drop, count, List.length_drop]
+    omega
+
+def Complete (s : entry.stream.Stream) (xs : List Std.U8) (ms : List Recorded)
+    (b a stop : Std.U64) :=
+  ∃ left right rest, s.read_slices b stop = ok (some (left, right)) ∧
+    left.val ++ right.val = xs.drop b.val ∧
+    s.markers_after a = ok rest ∧ rest.map record = ms.drop a.val
+
+theorem replayComplete {s c l xs ms} (r : Reachable c l xs ms s)
+    (fits : UScalar.inBounds .U64 xs.length) (cut : Nat) (b a : Std.U64)
+    (valid : a.val ≤ ms.length) :
+    let stream := withSplit s cut
+    ∃ first stop kept, stream.retained_start = ok first ∧ stream.offset = ok stop ∧
+      stream.markers_retained_after a = ok kept ∧
+      first.val = xs.length - c.val ∧ stop.val = xs.length ∧
+      (kept = true ↔ expired (xs.length - c.val) l.val ms ≤ a.val) ∧
+      ((first.val ≤ b.val ∧ b.val ≤ stop.val ∧ kept = true) ↔ Complete stream xs ms b a stop) := by
+  obtain ⟨start, first, endPos⟩ := byteCursors r
+  let stop := UScalar.ofNatCore xs.length fits
+  have total : stop.val = xs.length := UScalar.ofNatCore_val_eq fits
+  obtain ⟨kept, rest, next, records, short⟩ := replayMarkers r a valid
+  let lost := expired (xs.length - c.val) l.val ms
+  refine ⟨s.start, stop, decide (lost ≤ a.val), start,
+    endPos.trans (checkedMk fits), kept, first, total, decide_eq_true_iff, ?_⟩
+  have read := readSlices r fits cut b stop
+  dsimp only at read ⊢
+  rw [first, total, decide_eq_true_iff]
+  change (withSplit s cut).markers_after a = ok rest at next
+  constructor
+  · rintro ⟨lo, hi, pass⟩
+    rw [ite_eq_right (by omega)] at read
+    obtain ⟨left, right, bytes, parts⟩ := read
+    refine ⟨left, right, rest, bytes, ?_, next, ?_⟩
+    · rw [parts, total, ← List.length_drop, List.take_length]
+    · rw [records, max_eq_left pass]
+  · rintro ⟨left, right, more, bytes, _, markers, same⟩
+    rw [bytes] at read
+    split at read
+    · simp at read
+    · have eq := ok_injective (next.symm.trans markers)
+      subst more
+      have len := congrArg List.length same
+      rw [List.length_map] at len
+      by_cases pass : lost ≤ a.val
+      · omega
+      · exact False.elim ((Nat.ne_of_lt (short (Nat.lt_of_not_ge pass))) len)
 
 section Witnesses
 
@@ -582,5 +741,48 @@ theorem cursorWitness :
     core.num.U64.saturating_sub, List.dropWhile, threeFits, UScalar.max_USize_eq, twoBytes, oneByte,
     val64, valSize, NeZero.ne System.Platform.numBits, Nat.mod_eq_of_lt twoFits]
   exact ⟨rfl, rfl⟩
+
+private def tied : List Recorded :=
+  [⟨1, 1, .Resized (80#u16) (24#u16)⟩, ⟨2, 1, .Resized (90#u16) (24#u16)⟩]
+
+private theorem tiedHistory (l : Std.Usize) (limit : l.val = 1 ∨ l.val = 2) :
+    ∃ s, Reachable (1#usize) l [65#u8, 66#u8] tied s := by
+  have run : ∃ s t u v w, entry.stream.Stream.new (1#usize) l = ok s ∧
+      s.append (Slice.from [65#u8] (by scalar_tac)) = ok t ∧
+      t.add_marker (.Resized (80#u16) (24#u16)) = ok u ∧
+      u.add_marker (.Resized (90#u16) (24#u16)) = ok v ∧
+      v.append (Slice.from [66#u8] (by scalar_tac)) = ok w := by
+    rcases limit with h | h <;>
+      simp [h, VecDeque.pop_front, List.dropWhile, valSize, NeZero.ne System.Platform.numBits]
+  obtain ⟨s, t, u, v, w, init, first, left, right, last⟩ := run
+  exact ⟨w, Reachable.append (.add (.add (.append (.start init) first) left) right) last⟩
+
+theorem replayWitness :
+    ∃ s, Reachable (1#usize) (1#usize) [65#u8, 66#u8] tied s ∧
+      Complete (withSplit s 0) [65#u8, 66#u8] tied (1#u64) (1#u64) (2#u64) ∧
+      s.markers_retained_after (0#u64) = ok false ∧
+      ¬Complete (withSplit s 0) [65#u8, 66#u8] tied (1#u64) (0#u64) (2#u64) := by
+  obtain ⟨s, r⟩ := tiedHistory (1#usize) (by simp)
+  have check := replayComplete r (by simp [UScalar.inBounds]) 0 (1#u64)
+  refine ⟨s, r, ?_⟩
+  obtain ⟨_, n, _, _, _, _, lo, hi, pass, good⟩ := check (1#u64) (by simp [tied])
+  obtain ⟨_, n', _, _, _, no, lo', hi', reject, gap⟩ := check (0#u64) (by simp)
+  simp [expired, earlier, tied] at lo hi pass lo' hi' reject
+  rw [show n = 2#u64 by scalar_tac, lo, pass] at good
+  rw [show n' = 2#u64 by scalar_tac, lo', reject] at gap
+  rw [reject] at no
+  exact ⟨good.mp (by simp), no, fun bad => by simpa using gap.mpr bad⟩
+
+theorem missingByteWitness :
+    ∃ s, Reachable (1#usize) (2#usize) [65#u8, 66#u8] tied s ∧
+      s.markers_retained_after (0#u64) = ok true ∧
+      ¬Complete (withSplit s 0) [65#u8, 66#u8] tied (0#u64) (0#u64) (2#u64) := by
+  obtain ⟨s, r⟩ := tiedHistory (2#usize) (by simp)
+  obtain ⟨_, n, _, _, _, ok, lo, hi, pass, gap⟩ :=
+    replayComplete r (by simp [UScalar.inBounds]) 0 (0#u64) (0#u64) (by simp)
+  simp [expired, earlier, tied] at lo hi pass
+  rw [pass] at ok
+  rw [show n = 2#u64 by scalar_tac, lo] at gap
+  exact ⟨s, r, ok, fun bad => by simpa using gap.mpr bad⟩
 
 end Witnesses
