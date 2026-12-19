@@ -160,6 +160,7 @@ audit() {
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
           $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
           $claim == V2.Size.noResize || $claim == V2.Size.coalesce ||
+          $claim == V2.SnapshotTransfer.During.conserves || $claim == SnapshotTransferProof.wireBytes ||
           $claim == V2.StreamExample.skipped || $claim == V2.Journal.restart ||
           $claim == V2.Journal.once || $claim == V2.Journal.boundaries ]]; then
       axioms="propext"
@@ -169,6 +170,7 @@ audit() {
           $claim == V2.wordRoundTrip || $claim == V2.bytesRoundTrip || $claim == seqPredicate ||
           $claim == V2.History.Genuine.mark || $claim == V2.History.Delivers.write ||
           $claim == V2.History.Delivers.mark || $claim == V2.History.Delivers.agree ||
+          $claim == V2.SnapshotTransfer.Started.frontier || $claim == V2.SnapshotTransfer.InFlight.interrupt ||
           $claim == V2.StreamExample.reconnect ||
           $claim == V2.StreamExample.due || $claim == StreamProof.bytes_preserved ||
           $claim == StreamProof.genuine || $claim == StreamProof.observe ||
@@ -412,7 +414,6 @@ audit LogRefinement Follow.sharedExit V2.Log.known V2.Log.interval V2.Log.readab
   V2.Log.noResult V2.Log.invalidFirst V2.Log.zeroBytes V2.Log.unsavedSignal V2.Log.fullWindow
 audit Record Record.completed Record.launch Record.selection Record.Example.crlf \
   Record.Example.overBudget Record.Example.damaged Record.Example.missing
-printf 'import Conn\nimport StreamProof\nimport Record\nimport Payload\nimport Search\nimport Subscription\nimport Reconnect\n' | lean -DwarningAsError=true --stdin
 
 mkdir Plain
 cp "$skill/Plain/FunsExternal.lean" Plain/
@@ -424,6 +425,24 @@ extract Plain \
 translate Plain Types FunsExternal Funs
 audit Snapshot scannerRoom headerLen envelopeLen recordShort recordFull lookFrontier \
   readyFrontier stepFrontier SnapshotExample.lookahead SnapshotExample.firstReady
+
+mkdir SnapshotTransfer
+cp "$skill"/SnapshotTransfer/{TypesExternal,FunsExternal}.lean SnapshotTransfer/
+cp "$skill/SnapshotTransferProof.lean" .
+python3 "$skill/SnapshotTransfer.py"
+extract SnapshotTransfer \
+  --start-from crate::boundary --opaque crate::snapshot::ready_end --start-from crate::advertise --start-from crate::_::delay \
+  --include core::option::_::branch --include core::bool::_::then_some \
+  --start-from crate::_::begin --start-from crate::_::send_snapshot_chunk \
+  --start-from crate::_::charge --start-from crate::_::priority \
+  --opaque crate::_::note_finished --include core::option::_::is_some_and -- \
+  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" transfer.rs
+translate SnapshotTransfer TypesExternal Types FunsExternal Funs
+audit SnapshotTransferProof \
+  V2.SnapshotTransfer.{scanBounds,Started.frontier,During.conserves,Complete.conserves,InFlight.interrupt,Complete.interrupt} \
+  SnapshotTransferProof.{wireBytes,scan,ready,priority,charge,chargedPriority,inactive,delay,boundary,advertise,start,chunk} \
+  SnapshotTransferProof.{liveBatch,Served.follows,progress,complete,Example.history,Example.truncated,Example.urgent}
+printf 'import Conn\nimport StreamProof\nimport Record\nimport Payload\nimport Search\nimport Subscription\nimport Reconnect\nimport SnapshotTransferProof\n' | lean -DwarningAsError=true --stdin
 
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp attachment.rs "$repo/crates/client/src/attachment.rs"

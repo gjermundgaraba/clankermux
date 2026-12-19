@@ -19,6 +19,9 @@ def core.ops.range.RangeInclusive.contains {I U : Type} (_ : core.cmp.PartialOrd
     let lower ← lo.le r.start v
     if lower then hi.le v r.end else ok false
 
+def core.option.Option.as_ref {T : Type} (x : Option T) := ok x
+def core.option.Option.as_mut {T : Type} (x : Option T) := ok (x, id (α := Option T))
+
 def core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
     (T : Type) (_ : Option Never) : Result (Option T) := ok none
 
