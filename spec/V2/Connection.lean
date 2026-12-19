@@ -131,10 +131,20 @@ inductive Poll where
   deriving DecidableEq, Repr
 
 def poll (stage : Stage) (writerClosed overflow shutdown expired ready : Bool) : Poll :=
-  if writerClosed then .stop true
+  if stage == .closed || writerClosed then .stop true
   else if overflow then .stop false
   else if shutdown || (stage == .awaiting && expired) then .stop true
   else if ready then .read else .wait
+
+theorem failedHelloStops (a : Authority) (s : Server) (raw : Option Json) (decoded : Option Hello)
+    (code : ErrorCode) (failure : handshake a s raw decoded = .error code)
+    (writerClosed overflow shutdown expired ready : Bool) :
+    poll (establish a s raw decoded) writerClosed overflow shutdown expired ready = .stop true := by
+  simp [establish, failure, poll]
+
+theorem overflowStops (stage : Stage) (live : stage ≠ .closed) (shutdown expired ready : Bool) :
+    poll stage false true shutdown expired ready = .stop false := by
+  cases stage <;> simp_all [poll]
 
 theorem timeoutFirst (ready : Bool) :
     poll .awaiting false false false true ready = .stop true := by simp [poll]

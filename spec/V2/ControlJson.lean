@@ -10,12 +10,8 @@ def helloObject (h : Connection.Hello) : Json :=
     h.engine.toList.map (fun engine => ("engine", .str engine)) ++
     [("capabilities", .arr (h.capabilities.map .str))])
 
-def limitValues (l : Limits) : List (String × Nat) := [
-  ("max_frame", l.maxFrame), ("control_body", l.controlBody), ("ring", l.ring),
-  ("input_queue", l.inputQueue), ("scrollback", l.scrollback), ("continuation", l.continuation),
-  ("label", l.label), ("text", l.text), ("markers", l.markers), ("records", l.records),
-  ("commands", l.commands), ("page", l.page), ("hello_timeout", l.helloTimeout),
-  ("remove_grace", l.removeGrace), ("events", l.events), ("attachments", l.attachments)]
+def limitValues (l : Limits) : List (String × Nat) :=
+  l.rows.map fun (name, value, _) => (name, value)
 
 def limitsObject (l : Limits) : Json :=
   .obj ((limitValues l).map fun (k, n) => (k, .int n))
@@ -26,6 +22,11 @@ def welcomeFields (w : Connection.Welcome) (limits : Json) : Json :=
     ("capabilities", .arr (w.capabilities.map .str)), ("limits", limits)]
 
 def welcomeObject (w : Connection.Welcome) : Json := welcomeFields w (limitsObject w.limits)
+
+theorem welcomeLimits (w : Connection.Welcome) :
+    (welcomeObject w).field? "limits" = some (limitsObject w.limits) ∧
+      (welcomeObject w).field? "capabilities" = some (.arr (w.capabilities.map .str)) := by
+  simp [welcomeObject, welcomeFields, Json.field?, List.lookup]
 
 def requestObject (id : Int) (method : String) (params : Json) : Json :=
   .obj [("id", .int id), ("method", .str method), ("params", params)]

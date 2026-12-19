@@ -152,7 +152,7 @@ audit() {
           $claim == V2.Log.known || $claim == V2.Log.incompleteRecord || $claim == V2.Log.zeroBytes ||
           $claim == V2.Log.unsavedSignal || $claim == V2.Log.fullWindow || $claim == V2.Log.invalidFirst ||
           $claim == V2.Connection.scopeAdvertised || $claim == V2.Connection.closeDoesNotWrite ||
-          $claim == V2.Connection.timeoutFirst || $claim == V2.Connection.timerDisabled ||
+          $claim == V2.Connection.overflowStops || $claim == V2.Connection.timeoutFirst || $claim == V2.Connection.timerDisabled ||
           $claim == V2.Log.noResult ||
           $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
@@ -339,12 +339,13 @@ audit Access RustString.toStr_inj V2.Method.listed V2.Method.uniqueNames V2.Meth
   Admission.errorName Admission.keep Admission.admit Admission.trace Admission.Example.choices
 audit Conn V2.Connection.scopeAdvertised V2.Connection.versionFirst V2.Connection.accepted \
   V2.Connection.helloOnce V2.Connection.closeDoesNotWrite V2.Connection.timeoutFirst \
+  V2.Connection.overflowStops V2.Connection.failedHelloStops V2.Payload.welcomeLimits \
   V2.Connection.timerDisabled V2.Connection.requestId V2.Connection.fatalEnvelope V2.Payload.survivingSession \
   V2.Payload.requestIdRoundTrip V2.Payload.versionSent V2.Payload.handshake Rendezvous.bytesRoundtrip \
   Rendezvous.initial Rendezvous.unsigned Rendezvous.signed Rendezvous.versionRead Rendezvous.idRead \
   Rendezvous.outcome Rendezvous.envelope Rendezvous.gateFields Rendezvous.close Rendezvous.receive \
   Rendezvous.sameFrame Rendezvous.parsedRoute Rendezvous.decodedRoute Rendezvous.handshakeThenRequest \
-  Rendezvous.requestHead Rendezvous.welcome Rendezvous.deadline Rendezvous.readFrame Rendezvous.startDefaults
+  Rendezvous.Example.helloList Rendezvous.requestHead Rendezvous.welcome Rendezvous.deadline Rendezvous.readFrame Rendezvous.startDefaults
 printf 'import Conn\nimport Reconnect\nimport StreamProof\n' | lean -DwarningAsError=true --stdin
 
 mkdir History

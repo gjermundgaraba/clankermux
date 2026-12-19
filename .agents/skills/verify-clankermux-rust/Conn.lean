@@ -229,14 +229,18 @@ def decodedRequest : Requests → Option V2.Access.RequestHead
 theorem envelope (c : gate.Connection) (raw : Option V2.Json)
     (typed : core.result.Result Admission.Request Unit)
     (b : ∀ r, typed = .Ok r → Admission.bounded c r) :
-    ∃ out, c.envelope typed (rawInput raw) = ok out ∧ requestResult out =
+    ∃ out, c.envelope typed (rawInput raw) = ok out ∧
+      (∀ r, out = .Ok (.Ok r) → typed = .Ok r) ∧ requestResult out =
       onRequest (Admission.authority c.access) (Admission.observed c) raw
         (decodedRequest typed) := by
   cases typed with
   | Ok r =>
-    obtain ⟨out, body, _, result⟩ := Admission.admit c r (b r rfl)
-    refine ⟨.Ok out, ?_, ?_⟩
+    obtain ⟨out, body, forwarded, result⟩ := Admission.admit c r (b r rfl)
+    refine ⟨.Ok out, ?_, ?_, ?_⟩
     · simp [Connection.envelope, body]
+    · intro next same
+      injection same with eq
+      rw [forwarded next eq]
     · simp [requestResult, result, onRequest, decodedRequest]
   | Err e =>
     obtain ⟨id, actual, ids⟩ := idRead raw
@@ -244,7 +248,7 @@ theorem envelope (c : gate.Connection) (raw : Option V2.Json)
     rw [← Aeneas.Std.bind_assoc, actual, bind_ok]
     cases id <;>
       simp only [onRequest, Option.bind_eq_bind, decodedRequest, ← ids] <;>
-      exact ⟨_, rfl, rfl⟩
+      exact ⟨_, rfl, by simp, rfl⟩
 
 private theorem bodyCap (i : Std.U64) :
     ∃ j, gate.proto.limits.cap i = ok j ∧ j.val = V2.cap i.val Std.Usize.max := capV2 i
@@ -478,6 +482,7 @@ theorem handshakeThenRequest (c : gate.Connection) (bytes : Slice Std.U8)
             (dispatch out = .request → (∀ r, req payload = .Ok r → Admission.bounded c r) →
               out = .Ok (.Request payload) ∧
               ∃ result, next.envelope (req payload) (rawInput (raw payload)) = ok result ∧
+                (∀ r, result = .Ok (.Ok r) → req payload = .Ok r) ∧
                 requestResult result = onRequest (Admission.authority c.access)
                   (Admission.observed c) (raw payload) (decodedRequest (req payload))) := by
   intro limit
@@ -587,3 +592,126 @@ theorem startDefaults (access : gate.Access) (version incarnation : String) :
     split at first <;> simp_all
   rw [← fields]
   simp [gate.Connection.deadline, core.time.Duration.from_millis, limits, fresh]
+
+namespace Example
+open V2.Connection
+
+def peer : gate.proto.message.Hello :=
+  ⟨2#u32, ⟨"cli", "2"⟩, none, ⟨Slice.from [] (by simp)⟩⟩
+
+def hi := V2.Payload.helloObject (hello peer)
+def list := V2.Payload.requestObject 7 "list" (.obj [])
+def request : Admission.Request := ⟨7#i64, "list", observe (.obj [])⟩
+
+def utf8 (j : V2.Json) := j.compact.toByteArray.data.toList.map UInt8.toBitVec
+
+def packet (k : V2.FrameKind) (j : V2.Json) (fits : (utf8 j).length ≤ 1024) : Slice Std.U8 :=
+  let h : V2.Header := ⟨k, 0, BitVec.ofNat 32 (utf8 j).length⟩
+  Slice.from ((V2.encodeHeader h ++ utf8 j).map (fun b => ⟨b⟩)) (by
+    simp [V2.headerLength, V2.headerLen]
+    scalar_tac)
+
+private theorem lengths : (utf8 hi).length = 69 ∧ (utf8 list).length = 36 := by
+  simp [utf8, hi, list, V2.Payload.helloObject, V2.Payload.requestObject, V2.Payload.peerObject,
+    hello, peer, V2.Json.compact, V2.protocolVersion, V2.Json.quoted, V2.Json.escaped]
+  decide +kernel
+
+def first := packet .hello hi (by have := lengths; omega)
+def second := packet .request list (by have := lengths; omega)
+def read (bytes : Slice Std.U8) : Option V2.Json :=
+  if bytes.val.map U8.bv == utf8 hi then some hi else if bytes.val.map U8.bv == utf8 list then some list else none
+
+private theorem parsed (k : V2.FrameKind) (j : V2.Json) (fits : (utf8 j).length ≤ 1024) :
+    let h : V2.Header := ⟨k, 0, BitVec.ofNat 32 (utf8 j).length⟩
+    V2.parseFrame ((packet k j fits).val.map U8.bv) V2.Limits.defaults.maxFrame = .ok (h, utf8 j) := by
+  intro h
+  have len : h.length.toNat = (utf8 j).length := by
+    simp [h]; omega
+  have payload : (packet k j fits).val.map U8.bv = V2.encodeHeader h ++ utf8 j := by
+    simp [packet, h, List.map_map, Function.comp_def]
+  rw [payload]
+  exact V2.frameRoundTrip _ _ _ (by rw [len]; simp [V2.Limits.defaults]; omega) len
+
+theorem helloList :
+    ∃ limits c h body g w next h' payload g',
+      _root_.proto.limits.Limits.Insts.CoreDefaultDefault.default = ok limits ∧
+      gate.Connection.start .Control ⟨⟨"2", fromWire limits⟩, "a"⟩ = ok c ∧
+      _root_.proto.frame.parse_frame first limits.max_frame = ok (.Ok (h, body)) ∧
+      header g = headerView h ∧ body.val.map U8.bv = utf8 hi ∧ c.route g body = ok (.Ok (.Hello body)) ∧
+      gate.Connection.impl.hello c (rawInput (read body)) (.Ok peer) (toStr "vt") =
+        ok (.Ok (.Welcome, 0#u32, w), next) ∧
+      V2.Payload.welcomeObject (project w) =
+        V2.Payload.welcomeObject (V2.Connection.welcome .control (server c "vt")) ∧
+      next.hello = some peer ∧
+      _root_.proto.frame.parse_frame second limits.max_frame = ok (.Ok (h', payload)) ∧
+      header g' = headerView h' ∧ payload.val.map U8.bv = utf8 list ∧
+      read payload = some list ∧ next.route g' payload = ok (.Ok (.Request payload)) ∧
+      next.envelope (.Ok request) (rawInput (read payload)) = ok (.Ok (.Ok request)) := by
+  obtain ⟨limits, c, defaults, start, fresh, _, _, access, params, _⟩ := startDefaults .Control "2" "a"
+  have reg : c.registry = ⟨⟨"2", fromWire limits⟩, "a"⟩ := by
+    simp [gate.Connection.start, std.collections.hash.map.HashMapKVRandomStateGlobal.new] at start
+    rw [← start]
+  have sizes : c.registry.config.limits.max_frame.val = V2.Limits.defaults.maxFrame :=
+    congrArg V2.Limits.maxFrame params
+  have control : c.registry.config.limits.control_body.val = V2.Limits.defaults.controlBody :=
+    congrArg V2.Limits.controlBody params
+  have scope : Admission.small (Admission.authority c.access).scope := by
+    simp [access, Admission.authority, V2.Authority.scope, Admission.small]
+  obtain ⟨r, p, eq, routeHello⟩ := handshakeThenRequest c first fresh "vt" (by simp [U32.max_eq]; decide +kernel) scope
+    read (fun _ => .Ok peer) (fun _ => .Ok request)
+  rw [sizes, first, parsed] at eq
+  cases r with
+  | Err _ => contradiction
+  | Ok pair =>
+    rcases pair with ⟨h, body⟩
+    obtain ⟨hh, data⟩ := Prod.mk.inj (Except.ok.inj eq)
+    have accepted : route .awaiting (headerView h) c.registry.config.limits.control_body.val = .hello := by
+      rw [hh, control, lengths.1]
+      rfl
+    obtain ⟨g, response, next, head, routed, called, _, _, follow⟩ := routeHello h body rfl accepted
+    have raw : read body = some hi := by simp [read, data]
+    obtain ⟨_, w, greeted, projected⟩ := welcome c peer rfl "vt" (by simp [U32.max_eq]; decide +kernel) scope
+    rw [raw, hi, greeted, ok.injEq] at called
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj called
+    obtain ⟨_, _, _, more⟩ := follow .Welcome (0#u32) w rfl
+    obtain ⟨r', p', eq', routeList⟩ := more second
+    rw [sizes, second, parsed] at eq'
+    cases r' with
+    | Err _ => contradiction
+    | Ok pair' =>
+      rcases pair' with ⟨h', payload⟩
+      obtain ⟨hh', data'⟩ := Prod.mk.inj (Except.ok.inj eq')
+      obtain ⟨g', out, head', routed', action, _, dispatch⟩ := routeList h' payload rfl
+      rw [hh', control, lengths.2] at action
+      have small : Admission.bounded c request := by
+        refine ⟨by simp [request, U32.max_eq]; decide +kernel, scope, ?_⟩
+        simp [request, observe, Admission.sessionField, Admission.small]
+      obtain ⟨okRoute, result, sent, exactBody, approved⟩ :=
+        dispatch action (by intro q eq; cases eq; exact small)
+      rw [access] at approved projected
+      change requestResult result = .ok (.dispatch 7) at approved
+      have forwarded : result = .Ok (.Ok request) := by
+        rcases result with (x | failure)
+        · rcases x with (value | why)
+          · have same := exactBody value rfl
+            cases same
+            rfl
+          · simp [requestResult, Admission.decision] at approved
+        · contradiction
+      have fits : c.registry.config.limits.max_frame = limits.max_frame := by rw [reg]; rfl
+      rw [fits] at p p'
+      refine ⟨limits, c, h, body, g, w, {c with hello := some peer}, h', payload, g', defaults, start,
+        p, head, data, routed, ?_,
+        congrArg V2.Payload.welcomeObject projected, rfl, p', head', data', ?_, ?_, ?_⟩
+      · rw [raw]
+        exact greeted
+      · have distinct : utf8 list ≠ utf8 hi := by
+          intro same
+          have := congrArg List.length same
+          rw [lengths.1, lengths.2] at this
+          contradiction
+        simp [read, data', distinct]
+      · rw [routed', okRoute]
+      · rw [sent, forwarded]
+
+end Example
