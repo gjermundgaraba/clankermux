@@ -36,7 +36,7 @@ private theorem addVal {ty} {x y z : UScalar ty} (h : x + y = ok z) : z.val = x.
   rw [h, Result.match.ok] at v
   exact v.2.1
 
-private theorem subVal {x y z : Std.Usize} (h : x - y = ok z) : z.val = x.val - y.val := by
+private theorem subVal {ty} {x y z : UScalar ty} (h : x - y = ok z) : z.val = x.val - y.val := by
   have v := UScalar.sub_equiv x y
   rw [h, Result.match.ok] at v
   omega
@@ -254,8 +254,7 @@ private theorem readIndex (s : entry.stream.Stream) (atByte : Std.U64)
   obtain ⟨d, diff⟩ : ∃ d, atByte - s.start = ok d := by
     change ∃ d, UScalar.sub atByte s.start = ok d
     simp [UScalar.sub, not_lt.mpr lo]
-  have v := UScalar.sub_equiv atByte s.start
-  rw [diff, Result.match.ok] at v
+  have v := subVal diff
   have fits : d.val ≤ UScalar.max .Usize := by rw [UScalar.max_USize_eq]; omega
   have value := UScalar.cast_inBounds_spec .Usize d fits
   simp only [lift, WP.spec_ok] at value
