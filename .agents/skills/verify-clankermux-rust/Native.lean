@@ -206,7 +206,7 @@ theorem replay :
     refine ⟨pending, y, n, input, steps, pos, seq, ?_⟩
     simpa [eq, fs] using accepted
   refine ⟨s, r, run 0#u64 8#usize ?_ (by simp), run 1#u64 0#usize ?_ (by simp)⟩
-  all_goals constructor <;> simp [bytes, markers, resizes, record, third, last, expired, earlier]
+  all_goals refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_⟩ <;> simp [bytes, markers, resizes, record, third, last, expired, earlier]
 
 def atMax : Attachment := ⟨⟨"inc", 5#u64, 18446744073709551615#u64⟩⟩
 theorem overflow :

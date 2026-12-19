@@ -1,5 +1,6 @@
 from hashlib import sha256
 from pathlib import Path
+import re
 
 source = Path("session.rs").read_bytes()
 
@@ -21,6 +22,7 @@ session = at(b"pub struct Session {")
 managed = at(b"    pub(crate) managed:")
 attached = at(b"    pub attached: Vec<Attachment>,")
 records = at(b"    pub records: Records,")
+cursor, = re.findall(rb"^            Body::Live\(live\) => (StreamCursor \{\n.*?^            }),$", source, re.M | re.S)
 smallest = at(b"    fn smallest(")
 apply = at(b"    pub fn apply_report(")
 choice = at(b"        let (cols, rows) = match (from,")
@@ -30,11 +32,12 @@ points = [attachment, client, viewport, since, origin, pending, session, managed
 if points != sorted(set(points)):
     raise SystemExit("Review the order of session.rs fields and size decisions")
 context = (source[:attachment] + source[client:viewport] + source[since:origin]
-           + source[pending:session] + source[managed:attached] + source[records:smallest]
+           + source[pending:session] + source[managed:attached] + source[records:smallest].replace(cursor, b"", 1)
            + source[apply:choice] + source[resize:])
-if sha256(context).hexdigest() != "3b2ced3494dafb9fc419ce340be184f4fb8615ff9bdd584a7964e2c7326c5843":
-    raise SystemExit("Review size policy and recorded viewports before updating the digest")
+if sha256(context).hexdigest() != "435d616dbaca626655667edebff8c34304a5d0d2327fd0745c4e7cfec7582f12":
+    raise SystemExit("Review the live cursor, size policy and recorded viewports before updating the digest")
 
+Path("cursor.rs").write_bytes(cursor)
 Path("size.rs").write_bytes(
     b"use proto::{Cells, SizePolicy, Size};\n"
     + source[attachment:client]
