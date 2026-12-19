@@ -6,7 +6,7 @@ use proto::*;
 use serde_json::json;
 use testkit::*;
 use testkit::{ClientWs, connect_ws};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::http::StatusCode;
@@ -32,6 +32,28 @@ async fn unix_bind_replaces_only_a_stale_socket() {
     assert_eq!(std::fs::read_link(&link).unwrap(), socket);
     let _listener = server::bind_unix(&socket).unwrap();
     tokio::net::UnixStream::connect(&socket).await.unwrap();
+}
+
+#[tokio::test]
+async fn client_write_eof_still_delivers_the_last_reply() {
+    let server = start(Limits::default());
+    let mut c = client(&server).await;
+    c.send_json(
+        FrameType::Request,
+        0,
+        &json!({"id": 7, "method": "list", "params": {}}),
+    )
+    .await;
+    c.stream.shutdown().await.unwrap();
+
+    let mut bytes = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), c.stream.read_to_end(&mut bytes))
+        .await
+        .expect("server EOF after the reply")
+        .unwrap();
+    let (header, body) = parse_frame(&bytes, c.max_frame).unwrap();
+    assert_eq!(header.frame_type, FrameType::Reply);
+    assert_eq!(serde_json::from_slice::<Reply>(body).unwrap().id, 7);
 }
 
 async fn full_attach(c: &mut Client) {
