@@ -6,8 +6,20 @@ pin="$root/vendor/pin.json"
 base="https://release.files.ghostty.org/libghostty-vt/$version"
 tarball="libghostty-vt-$version.tar.gz"
 ghostty_release_key=RWQlAjJC23149WL2sEpT/l0QKy7hMIFhYdQOFy0Z7z7PbneUgvlsnYcV
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+
+command -v jq >/dev/null || { echo "jq is required to update $pin" >&2; exit 1; }
+recorded=
+if [ -e "$pin" ]; then
+    recorded=$(jq -ers --arg version "$version" '
+        if length == 1 and (.[0].version | test("\\A[^[:space:]]+\\z"))
+                       and (.[0].sha256 | test("\\A[0-9a-f]{64}\\z"))
+        then .[0] | if .version == $version then .sha256 else "" end
+        else error("invalid vendor/pin.json") end
+    ' "$pin")
+fi
+
+tmp=$(mktemp -d "$root/.pin.XXXXXX")
+trap '[ -e "$tmp/old" ] || rm -rf "$tmp"' EXIT
 
 for f in SHA256SUMS SHA256SUMS.minisig "$tarball"; do
     curl -fsSL -o "$tmp/$f" "$base/$f"
@@ -19,24 +31,37 @@ if [ "$listed" != "$sum" ]; then
     echo "sha256 of $tarball is $sum, signed SHA256SUMS says ${listed:-nothing}" >&2
     exit 1
 fi
-if [ -f "$pin" ] && [ "$(jq -r .version "$pin")" = "$version" ]; then
-    recorded=$(jq -r .sha256 "$pin")
-    if [ "$recorded" != "$sum" ]; then
-        echo "sha256 mismatch for $version: recorded $recorded, downloaded $sum" >&2
-        exit 1
-    fi
+if [ -n "$recorded" ] && [ "$recorded" != "$sum" ]; then
+    echo "sha256 mismatch for $version: recorded $recorded, downloaded $sum" >&2
+    exit 1
 fi
 
 mkdir "$tmp/tree"
 tar -xzf "$tmp/$tarball" -C "$tmp/tree"
-rm -rf "$root/vendor/libghostty-vt"
-mkdir -p "$root/vendor"
-mv "$tmp/tree/libghostty-vt-$version" "$root/vendor/libghostty-vt"
-jq -n --arg version "$version" --arg sha256 "$sum" \
-    --arg lib "$(tr -d '\n' < "$root/vendor/libghostty-vt/LIB_VERSION")" \
-    --arg date "$(date -u +%Y-%m-%d)" \
+tree="$tmp/tree/libghostty-vt-$version"
+lib=$(cat "$tree/LIB_VERSION")
+if [[ -z "$lib" || "$lib" == *[[:space:]]* ]]; then
+    echo "invalid LIB_VERSION in $tarball" >&2
+    exit 1
+fi
+date=$(date -u +%Y-%m-%d)
+jq -n --arg version "$version" --arg sha256 "$sum" --arg lib "$lib" --arg date "$date" \
     '{version: $version, sha256: $sha256, date: $date, engine: ("ghostty-vt@" + $lib)}' \
-    > "$pin"
-jq -r '"export const ENGINE = \(.engine | tojson);"' \
-    "$pin" > "$root/web/packages/clankermux/src/engine/pin.ts"
+    > "$tmp/pin.json"
+jq -er '"export const ENGINE = \(.engine | tojson);"' "$tmp/pin.json" > "$tmp/pin.ts"
+
+vendor="$root/vendor/libghostty-vt"
+mkdir -p "$root/vendor"
+if [ -e "$vendor" ]; then
+    mv "$vendor" "$tmp/old"
+fi
+if ! mv "$tree" "$vendor"; then
+    if [ -e "$tmp/old" ]; then
+        mv "$tmp/old" "$vendor"
+    fi
+    exit 1
+fi
+rm -rf "$tmp/old"
+mv "$tmp/pin.json" "$pin"
+mv "$tmp/pin.ts" "$root/web/packages/clankermux/src/engine/pin.ts"
 cat "$pin"
