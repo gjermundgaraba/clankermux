@@ -16,7 +16,7 @@ out=$(mktemp -d "$tools/check.XXXXXX")
 echo "Checking in $out"
 export LEAN_PATH="$out:$tools/dist/backends/lean/.lake/build/lib/lean:$(cat "$tools/leanpath")"
 
-cp crates/server/src/{stream,attach,wait,vt,registry,session,commands}.rs "$out/"
+cp crates/server/src/{stream,attach,wait,vt,registry,session,commands,log,registry/runner}.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/client/src/{attachment,connection}.rs "$out/"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
@@ -26,13 +26,14 @@ mkdir "$out/vectors"
 cp crates/proto/vectors/messages.json "$out/vectors/"
 (
   cd "$out"
-  sha256sum stream.rs attach.rs wait.rs vt.rs registry.rs session.rs commands.rs server-read.rs proto/{limits,frame,message}.rs
+  sha256sum stream.rs attach.rs wait.rs vt.rs registry.rs session.rs commands.rs log.rs runner.rs server-read.rs proto/{limits,frame,message}.rs
   sha256sum attachment.rs connection.rs
   python3 "$skill/accept.py"
   python3 "$skill/turn.py"
   python3 "$skill/plain.py"
   python3 "$skill/size.py"
   python3 "$skill/history.py"
+  python3 "$skill/log.py"
   python3 "$skill/event.py"
   python3 "$skill/read.py"
 )
@@ -167,6 +168,20 @@ translate History TypesExternal Types FunsExternal Funs
 audit Commands History.current History.currentOutput History.currentNone History.allCommands \
   History.loadCommands History.allAfterLoad History.restoredCurrent History.Example.selection
 
+mkdir Log
+cp "$skill"/Log/{TypesExternal,FunsExternal}.lean Log/
+cp "$skill/Follow.lean" .
+charon rustc --preset aeneas --sysroot default --dest-file Log.llbc \
+  --start-from crate::progress --start-from crate::guard --opaque crate::open \
+  --opaque crate::internal --opaque crate::base64::engine::general_purpose::_::encode \
+  --include core::option::_::is_some_and --include core::option::_::map_or \
+  --include proto::limits::cap --include proto::message::TAIL_MAX_BYTES -- \
+  --crate-name entry --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" follow.rs
+translate Log TypesExternal Types FunsExternal Funs
+audit Follow Follow.parameters Follow.missing Follow.metadata Follow.past Follow.mismatch \
+  Follow.delivery Follow.payloadBytes Follow.Example.lastTwo Follow.Example.failed \
+  Follow.Example.empty Follow.Example.truncated Follow.Example.pastRecorded
+
 mkdir Plain
 cp "$skill/Plain/FunsExternal.lean" Plain/
 cp "$skill/Snapshot.lean" .
@@ -182,6 +197,8 @@ cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp attachment.rs "$repo/crates/client/src/attachment.rs"
 cmp connection.rs "$repo/crates/client/src/connection.rs"
 cmp server-read.rs "$repo/crates/server/src/read.rs"
+cmp log.rs "$repo/crates/server/src/log.rs"
+cmp runner.rs "$repo/crates/server/src/registry/runner.rs"
 cmp commands.rs "$repo/crates/server/src/commands.rs"
 cmp session.rs "$repo/crates/server/src/session.rs"
 cmp registry.rs "$repo/crates/server/src/registry.rs"
