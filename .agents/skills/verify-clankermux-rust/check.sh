@@ -17,6 +17,8 @@ echo "Checking in $out"
 export LEAN_PATH="$out:$tools/dist/backends/lean/.lake/build/lib/lean:$(cat "$tools/leanpath")"
 
 cp crates/server/src/{stream,attach}.rs "$out/"
+cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
+(cd "$out" && python3 "$skill/snapshot.py" && sha256sum native.rs snapshot.rs)
 cp -R crates/proto/src "$out/proto"
 mkdir "$out/vectors"
 cp crates/proto/vectors/messages.json "$out/vectors/"
@@ -102,6 +104,19 @@ lean -DwarningAsError=true -o Protocol.olean Protocol.lean
 audit Decoder BitVec.toLEBytes_getElem_testBit BitVec.fromLEBytes_getElem listedTags protocolTags \
   encodeHeader parseHeader headerRoundTrip parseFrame parseOutput \
   outputExample missingOffset pushBytes needHeader headerError nextBody splitFrame decoderExample
+
+mkdir Plain
+cp "$skill/Plain/FunsExternal.lean" Plain/
+cp "$skill/Snapshot.lean" .
+charon rustc --preset aeneas --sysroot default --dest-file Plain.llbc \
+  --start-from crate::ready_end --start-from crate::step_end \
+  --include core::option::_::branch --include core::bool::_::then_some -- \
+  --crate-type lib --edition 2024 -A dead_code snapshot.rs
+translate Plain Types FunsExternal Funs
+audit Snapshot scannerRoom headerLen envelopeLen recordShort recordFull lookFrontier \
+  readyFrontier stepFrontier SnapshotExample.lookahead SnapshotExample.firstReady
+
+cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp stream.rs "$repo/crates/server/src/stream.rs"
 cmp attach.rs "$repo/crates/server/src/attach.rs"
 diff -qr proto "$repo/crates/proto/src"
