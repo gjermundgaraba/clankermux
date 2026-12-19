@@ -60,8 +60,11 @@ def check_npm(tarball):
             return archive.extractfile(member).read()
 
         require(read("LICENSE") == license_text, "Wrong npm license")
-        notices = shared + Path("licenses/web.txt").read_bytes()
-        require(read("THIRD-PARTY-NOTICES.txt") == notices, "Wrong npm notices")
+        notices = Path("licenses/web.txt").read_bytes()
+        typescript = json.loads(Path("web/node_modules/typescript/package.json").read_bytes())
+        version = typescript["version"]
+        require(f"---- TypeScript {version} ".encode() in notices, "Review TypeScript notices")
+        require(read("THIRD-PARTY-NOTICES.txt") == shared + notices, "Wrong npm notices")
         wasm = "ghostty-vt.wasm"
         require(read(wasm) == (web / wasm).read_bytes(), "Packed WASM differs from the build")
         source = json.loads((web / "package.json").read_bytes())
