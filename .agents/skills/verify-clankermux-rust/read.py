@@ -28,7 +28,7 @@ imports, ran, fields, run, limit, advance, plain, emit, tests = map(
 if not imports < ran < fields < run < limit < advance < plain < emit < tests:
     raise SystemExit("Review the order of read.rs imports, Filter methods and plain call")
 context = source[:fields] + source[run:limit] + source[advance:plain] + source[emit:]
-if sha256(context).hexdigest() != "ee7cdf89929feb72fff52b15f667438c53ac5580bdf96d7f84e16c7b9f4a3e73":
+if sha256(context).hexdigest() != "afc499057f6ad88b9ac7c67db5b6ecaf06fe0a6224641bc5d02d203b11ee540a":
     raise SystemExit("Review read.rs imports, callers and Filter::run before updating the digest")
 
 Path("read.rs").write_bytes(

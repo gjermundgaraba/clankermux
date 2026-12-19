@@ -247,19 +247,25 @@ processed and answered.
   `invalid_request`. The reply covers the stream from `start_offset` to
   `next_offset`, which a client passes as the next `after`; `complete`
   says there is nothing more to read now: `next_offset` is the current
-  offset, or what follows it is a sequence or character the program has
-  not finished. Otherwise the next call returns more. It ends at the first
-  boundary (outside any escape sequence or character) at or past
-  `max_bytes` stream bytes (default 65536, at least 1), so a sequence
-  across the limit is taken whole. At a truncated start the filter finishes
-  skipping the cut line. If a sequence separates CR from LF, the filter
-  consumes the following LF with the sequence. While the stream is live,
-  a trailing sequence after CR stays pending until the next byte settles
-  whether LF follows. The page may end sooner
-  to fit `limits.max_frame`. A single sequence too large for a page
-  returns `limit_exceeded`. A sequence or character still unfinished at the
-  end is left for the next call, unless the stream has ended. Works for
-  every status: an exited session keeps its stream until it is removed;
+  offset, or the rest is pending. Otherwise the next call returns more.
+  The page ends at the first boundary outside a sequence or character
+  at or past `max_bytes` stream bytes (default 65536, at least 1) where
+  the next call can resume without changing the text. At a truncated
+  start the filter finishes skipping the cut line.
+
+  For CR and LF, a text byte is any byte outside escape sequences,
+  even a control the filter later drops, or a CR, LF or TAB executed
+  inside CSI. A CR at the end of a page lets the next call skip
+  a following LF. If instead a sequence ends after a CR, including a CR
+  executed inside CSI, its last byte hides the CR. Keep the sequence
+  pending until the next text byte or stream end. If that byte is LF,
+  consume it with the sequence, even across intervening sequences.
+  An unfinished sequence or character also stays pending until it
+  finishes or the stream ends.
+
+  A page may end sooner to fit `limits.max_frame`. If the first
+  indivisible sequence or group cannot fit, return `limit_exceeded`.
+  Works for every status: an exited session keeps its stream until removal;
   a session loaded from a park file has none, so `text` is empty and
   `start_offset` and `next_offset` are its `offset`. The filter:
   - the bytes are UTF-8; a byte that is not part of a valid character
@@ -275,10 +281,10 @@ processed and answered.
     to BEL or ST (`ESC \`); CAN and SUB end any of them;
   - removed: C0 controls but LF, CR and TAB, DEL, and C1 controls
     (U+0080 to U+009F);
-  - CR becomes LF, and an LF whose previous byte outside any sequence
-    is a CR is removed, so CR LF (with a sequence such as `ESC [ K`
-    between them or not) is one newline, and a progress line redrawn
-    after CR is a line each time; TAB is kept.
+  - CR becomes LF. Drop an LF if the previous text byte was CR.
+    So CR LF (with `ESC [ K` between them or not) is one newline,
+    but CR BEL LF is two.
+    A progress line redrawn after CR is a line each time; TAB is kept.
 - `record` returns a completed session's exit and final stream offset,
   even after removal, while the server retains its log. The `tail` field
   covers the newest `max_bytes` stream bytes after `after` (1 to 65536,
