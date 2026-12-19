@@ -22,6 +22,11 @@ theorem parameters (p : proto.message.FollowParams) :
     alloc.string.String.Insts.CoreConvertFromShared0Str.from]
   all_goals repeat' split_ifs <;> simp_all
 
+theorem exitCopies (status : entry.proto.message.Exit) :
+    entry.proto.message.Exit.Insts.CoreCloneClone.clone status = ok status := by
+  cases status <;> simp [entry.proto.message.Exit.Insts.CoreCloneClone.clone,
+    alloc.string.String.Insts.CoreCloneClone.clone]
+
 def unavailable (c : Option Completion) (after : Std.U64) : Progress :=
   ⟨c.map (·.exit), "", after, after, true, c.any (·.unsaved)⟩
 
@@ -34,7 +39,7 @@ local macro "logSimp" : tactic => `(tactic|
       progress.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CompletionExit.call_once,
       progress.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CompletionBool.call_once,
       progress.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0CompletionU64.call_once,
-      proto.message.Exit.Insts.CoreCloneClone.clone, alloc.string.String.Insts.CoreConvertFromShared0Str.from,
+      exitCopies, alloc.string.String.Insts.CoreConvertFromShared0Str.from,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
       internal, P.Insts.CoreOpsFunctionFnOnceTupleErrorPairErrorCodeString.call_once,
       progress.closure_3.Insts.CoreOpsFunctionFnOnceTupleCompletionBool.call_once,
@@ -177,6 +182,11 @@ theorem lastTwo :
   have startTwo : start = 2#u64 := UScalar.eq_of_val_eq (by scalar_tac)
   rw [h, startTwo]
   rfl
+
+theorem signal :
+    progress (.Err "missing") (toStr "job") (some ⟨.Signal "TERM", 4#u64, false, false⟩) 1#u64 2#u64 =
+      ok (.Ok ⟨some (.Signal "TERM"), "", 1#u64, 1#u64, true, false⟩) :=
+  missing _ _ _ _ _
 
 theorem failed :
     progress (.Ok ⟨.Ok 4#u64, bytes, some (toStr "XY")⟩) (toStr "job") none 2#u64 2#u64 =

@@ -70,7 +70,7 @@ charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
   --start-from crate::journal::init --start-from crate::journal::_::emit \
   --start-from crate::journal::_::subscribe --include core::bool::_::then_some \
   --include core::option::_::default --include core::option::_::branch --include proto::limits::cap \
-  --include proto::frame::OUTPUT_OFFSET_LEN -- \
+  --include proto::frame::OUTPUT_OFFSET_LEN --include proto::message::_::clone -- \
   --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" --extern "memchr=$(metadata memchr)" "${args[@]}" entry.rs
 translate() {
   local model=$1 log=$1.log
@@ -94,7 +94,7 @@ audit() {
   for claim in "$@"; do
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
-    if [[ $claim == seqPredicate || $claim == exitCopies ||
+    if [[ $claim == seqPredicate ||
           $claim == Wait.runPredicate || $claim == Wait.retainPredicate ||
           $claim == Journal.nextNumbers ]]; then
       axioms="propext, Quot.sound"
@@ -109,7 +109,7 @@ audit Native initGood addMarkers addGood historyGood appendMarkers retained \
   historyBytes byteCursors byteWitness resizeWitness capacityWitness ringSplit readSlices readWitness \
   markerOrder seqPredicate markerCap seqAt markersAfter cursorWitness \
   historyMarkers latestSequence replayMarkers replayComplete replayWitness missingByteWitness \
-  frameLimits iteratorView iteratorTake peekOffset exitCopies drainMarkers pullOutput frameStep \
+  frameLimits iteratorView iteratorTake peekOffset exitCopies exitRecordCopies drainMarkers pullOutput frameStep \
   FrameExample.linkedSteps FrameExample.exitStep \
   batchUnique replayBatch FrameExample.batchWitness \
   constructSuccess appendSuccess markerSuccess ownedRead byteBefore copyWitness pageWitness \
@@ -201,11 +201,11 @@ charon rustc --preset aeneas --sysroot default --dest-file Log.llbc \
   --start-from crate::progress --start-from crate::guard --opaque crate::open \
   --opaque crate::internal --opaque crate::base64::engine::general_purpose::_::encode \
   --include core::option::_::is_some_and --include core::option::_::map_or \
-  --include proto::limits::cap --include proto::message::TAIL_MAX_BYTES -- \
+  --include proto::limits::cap --include proto::message::TAIL_MAX_BYTES --include proto::message::_::clone -- \
   --crate-name entry --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" follow.rs
 translate Log TypesExternal Types FunsExternal Funs
-audit Follow Follow.parameters Follow.missing Follow.metadata Follow.past Follow.mismatch \
-  Follow.delivery Follow.payloadBytes Follow.Example.lastTwo Follow.Example.failed \
+audit Follow Follow.parameters Follow.exitCopies Follow.missing Follow.metadata Follow.past Follow.mismatch \
+  Follow.delivery Follow.payloadBytes Follow.Example.lastTwo Follow.Example.signal Follow.Example.failed \
   Follow.Example.empty Follow.Example.truncated Follow.Example.pastRecorded
 
 mkdir Plain

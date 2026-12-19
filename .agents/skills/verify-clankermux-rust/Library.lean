@@ -18,3 +18,4 @@ def Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from (i : Std.U64) :=
   core.num.tryFromUScalar .Usize i
 
 def alloc.string.String.new : Result String := ok ""
+def alloc.string.String.Insts.CoreCloneClone.clone (s : String) : Result String := ok s
