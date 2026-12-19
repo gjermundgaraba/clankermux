@@ -16,7 +16,7 @@ out=$(mktemp -d "$tools/check.XXXXXX")
 echo "Checking in $out"
 export LEAN_PATH="$out:$tools/dist/backends/lean/.lake/build/lib/lean:$(cat "$tools/leanpath")"
 
-cp crates/server/src/{stream,attach,wait,vt,registry,session}.rs "$out/"
+cp crates/server/src/{stream,attach,wait,vt,registry,session,commands}.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/client/src/{attachment,connection}.rs "$out/"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
@@ -26,12 +26,13 @@ mkdir "$out/vectors"
 cp crates/proto/vectors/messages.json "$out/vectors/"
 (
   cd "$out"
-  sha256sum stream.rs attach.rs wait.rs vt.rs registry.rs session.rs server-read.rs proto/{limits,frame,message}.rs
+  sha256sum stream.rs attach.rs wait.rs vt.rs registry.rs session.rs commands.rs server-read.rs proto/{limits,frame,message}.rs
   sha256sum attachment.rs connection.rs
   python3 "$skill/accept.py"
   python3 "$skill/turn.py"
   python3 "$skill/plain.py"
   python3 "$skill/size.py"
+  python3 "$skill/history.py"
   python3 "$skill/event.py"
   python3 "$skill/read.py"
 )
@@ -150,6 +151,22 @@ audit Decoder BitVec.toLEBytes_getElem_testBit BitVec.fromLEBytes_getElem listed
   encodeHeader parseHeader headerRoundTrip parseFrame parseOutput \
   outputExample missingOffset pushBytes needHeader headerError nextBody splitFrame decoderExample
 
+mkdir History
+cp "$skill/History/FunsExternal.lean" History/
+cp Model/TypesExternal.lean History/
+cp "$skill/Commands.lean" .
+echo 'mod history;' > commands-entry.rs
+charon rustc --preset aeneas --sysroot default --dest-file History.llbc \
+  --start-from crate::history::_::all --start-from crate::history::_::current \
+  --start-from crate::history::_::load --mir optimized --rustc-arg=-Zinline-mir=yes \
+  --rustc-arg=-Zinline-mir-hint-threshold=4 --include core::iter::adapters::copied::Copied \
+  --include core::iter::adapters::copied::_::next --include core::iter::adapters::rev::Rev \
+  --include core::option::_::copied --include proto::message::_::clone -- \
+  --crate-name entry --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" commands-entry.rs
+translate History TypesExternal Types FunsExternal Funs
+audit Commands History.current History.currentOutput History.currentNone History.allCommands \
+  History.loadCommands History.allAfterLoad History.restoredCurrent History.Example.selection
+
 mkdir Plain
 cp "$skill/Plain/FunsExternal.lean" Plain/
 cp "$skill/Snapshot.lean" .
@@ -165,6 +182,7 @@ cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp attachment.rs "$repo/crates/client/src/attachment.rs"
 cmp connection.rs "$repo/crates/client/src/connection.rs"
 cmp server-read.rs "$repo/crates/server/src/read.rs"
+cmp commands.rs "$repo/crates/server/src/commands.rs"
 cmp session.rs "$repo/crates/server/src/session.rs"
 cmp registry.rs "$repo/crates/server/src/registry.rs"
 cmp wait.rs "$repo/crates/server/src/wait.rs"
