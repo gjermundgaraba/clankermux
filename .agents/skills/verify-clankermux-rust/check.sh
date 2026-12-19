@@ -85,21 +85,23 @@ for dep in schemars serde serde_json; do
   externs+=(--extern "$dep=$(metadata "$dep")")
 done
 mkdir Wire
-cp "$skill/Wire/FunsExternal.lean" Wire/
-cp "$skill/Protocol.lean" .
+cp "$skill"/Wire/{TypesExternal,FunsExternal}.lean Wire/
+cp "$skill"/{Protocol,Decoder}.lean .
 charon rustc --preset aeneas --sysroot default --dest-file Wire.llbc \
   --start-from crate::frame::encode_header --start-from crate::frame::FrameType::ALL \
   --start-from crate::frame::parse_frame --start-from crate::frame::parse_output \
+  --start-from crate::frame::_::push --start-from crate::frame::_::next_frame \
   --opaque crate::frame::_::from_u8 --include core::option::_::branch -- \
   --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
-translate Wire Types FunsExternal Funs
+translate Wire TypesExternal Types FunsExternal Funs
 
 rustc --edition 2024 --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" \
   "${args[@]}" "$skill/verify-wire.rs" -o verify-wire
 ./verify-wire
-audit Protocol BitVec.toLEBytes_getElem_testBit BitVec.fromLEBytes_getElem listedTags protocolTags \
+lean -DwarningAsError=true -o Protocol.olean Protocol.lean
+audit Decoder BitVec.toLEBytes_getElem_testBit BitVec.fromLEBytes_getElem listedTags protocolTags \
   encodeHeader parseHeader headerRoundTrip parseFrame parseOutput \
-  outputExample missingOffset
+  outputExample missingOffset pushBytes needHeader headerError nextBody splitFrame decoderExample
 cmp stream.rs "$repo/crates/server/src/stream.rs"
 cmp attach.rs "$repo/crates/server/src/attach.rs"
 diff -qr proto "$repo/crates/proto/src"

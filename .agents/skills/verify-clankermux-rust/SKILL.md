@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing or the binary output layout, or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder or the binary output layout, or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -21,13 +21,13 @@ On each change run:
 .agents/skills/verify-clankermux-rust/check.sh
 ```
 
-[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment and protocol sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean) and [binary frames](Protocol.lean). The check also runs a Rust probe of every possible tag and an output frame.
+[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment and protocol sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [binary frames](Protocol.lean) and [incremental decoding](Decoder.lean). The check also runs a Rust probe of every possible tag and an output frame.
 
 Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and Model.log or Wire.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
 ## Coverage
 
-Last verified source: `6b2c4a48fc0ddd1fecec39cfb5043ebadd2ba268`. Compare [Stream](../../../crates/server/src/stream.rs), [proto::cap](../../../crates/proto/src/limits.rs) and [the protocol](../../../PROTOCOL.md#stream-offsets-and-markers) with that revision. Check [registry creation](../../../crates/server/src/registry.rs), [session updates](../../../crates/server/src/session.rs), [wait cursors](../../../crates/server/src/wait.rs), [attachment replay](../../../crates/server/src/attach.rs) and [tail reads](../../../crates/server/src/read.rs). Look for new writers, not only edits to the methods below. [entry.rs](entry.rs) selects the methods for translation. Its sample arguments don't constrain the theorems.
+Last verified source: `dd1ad3ebbb95227b0ba38fa71671de2cfc1ecebc`. Compare [Stream](../../../crates/server/src/stream.rs), [proto::cap](../../../crates/proto/src/limits.rs) and [the protocol](../../../PROTOCOL.md#stream-offsets-and-markers) with that revision. Check [registry creation](../../../crates/server/src/registry.rs), [session updates](../../../crates/server/src/session.rs), [wait cursors](../../../crates/server/src/wait.rs), [attachment replay](../../../crates/server/src/attach.rs) and [tail reads](../../../crates/server/src/read.rs). Look for new writers, not only edits to the methods below. [entry.rs](entry.rs) selects the methods for translation. Its sample arguments don't constrain the theorems.
 
 Review `Reachable` in [Proof.lean](Proof.lean). It tracks the original limits, all appended bytes and all marker additions, including evicted entries. The expected sequence is the number of earlier additions plus one. The offset is the number of bytes appended so far. Neither comes from the stored marker. Keep every successful writer in the history, without assuming what it should store.
 
@@ -118,7 +118,26 @@ The audited Aeneas lemmas `BitVec.toLEBytes_getElem_testBit` and `BitVec.fromLEB
 
 Aeneas cannot translate the lifetime constraints in the iterator search in `FrameType::from_u8`. The parser proofs assume the tag table. [The Rust probe](verify-wire.rs) checks the real lookup against ALL by discriminant for all 256 bytes on each run. Don't accept the Lean results without it. The remaining [external functions](Wire/FunsExternal.lean) model the option residual and a checked split at the supplied index using Aeneas's slice split.
 
-These claims do not check direction, channel policy, incremental decoding, JSON or the complete output writer. Aeneas rejects nested borrows in `encode_parts`. Run `cargo test --locked -p proto` for the [vectors](../../../crates/proto/src/tests.rs) and [properties](../../../crates/proto/src/props.rs). The Rust probe checks a concrete example: channel 0x04030201, offset 0x0807060504030201 and data abcd at three different splits must give `94 00 01 02 03 04 0c 00 00 00 01 02 03 04 05 06 07 08 61 62 63 64` in hex.
+These claims do not check direction, channel policy, JSON or the complete output writer. Aeneas rejects nested borrows in `encode_parts`. Run `cargo test --locked -p proto` for the [vectors](../../../crates/proto/src/tests.rs) and [properties](../../../crates/proto/src/props.rs). The Rust probe checks a concrete example: channel 0x04030201, offset 0x0807060504030201 and data abcd at three different splits must give `94 00 01 02 03 04 0c 00 00 00 01 02 03 04 05 06 07 08 61 62 63 64` in hex.
+
+### Incremental decoding
+
+Stream reads can stop partway through a frame or contain several frames. Compare `FrameDecoder` in [frame.rs](../../../crates/proto/src/frame.rs) with the read loops in the [client](../../../crates/client/src/connection.rs) and [server](../../../crates/server/src/connection.rs). Unlike `parse_frame`, the decoder must leave trailing bytes for the next call. Inspect the generated `push`, `next_frame` and `compact` in Wire/Funs.lean.
+
+Start with any position P within the buffer, including its end. `Buffered` identifies the unread suffix. Require the following sums to fit usize: physical buffer length plus incoming bytes on push, P+10 on a poll and P+10+declared length for a valid header, even if its payload has not arrived. These are per-call conditions. A later call can have a different frame limit.
+
+| Audited claim | What it checks |
+| --- | --- |
+| `pushBytes` | Append the new bytes to both the physical buffer and the unread suffix without moving the cursor. |
+| `needHeader` | With fewer than ten unread bytes, return no frame and keep exactly those bytes at position zero. |
+| `headerError` | A full invalid header gives the exact error immediately, leaving the decoder unchanged. The caller must close. |
+| `nextBody` | On a valid header, keep the entire unread suffix at position zero if the payload is short. Otherwise return exactly one frame and advance past it without changing the buffer. |
+| `splitFrame` | Poll with any proper prefix of a valid frame. Push the rest and arbitrary trailing bytes into the returned decoder. A second poll at the same limit gives the frame and leaves the trailing bytes. |
+| `decoderExample` | Consume an empty CLOSE, wait partway through INPUT, push the rest, return AB and leave the first byte of the next header. |
+
+For `splitFrame`, require P plus the full frame size to fit usize and, separately, the frame size plus trailing bytes to fit. This proves one arbitrary cut, not a history of every possible schedule. It does not check Default, EOF, socket reads or allocation. Keep running the Rust fragmentation property with `CLANKERMUX_FUZZ_CASES=4096 cargo test --locked -p proto`.
+
+The [drain model](Wire/FunsExternal.lean) accepts only an unbounded start and an excluded end within the buffer. It evaluates the supplied range callbacks. It assumes that dropping the unused drain removes the whole prefix. Recheck the [representation](Wire/TypesExternal.lean) if Rust starts using the returned iterator.
 
 ### Assumptions
 
@@ -173,5 +192,9 @@ For the batch, use the same history. With eight bytes of budget and a ten-byte p
 For framing, change one field at a time in frame.rs. Send nonzero flags, swap channel byte order, reject a length equal to the limit or accept a trailing byte. Pass the raw example above to `parse_frame` with limit 12: expect success. Append one byte and repeat: expect `LengthMismatch` with length 12 and payload 13. Parsing the original twelve-byte payload with a big-endian offset returns 0x0102030405060708. Swapping only the two data pieces in the writer gives cdab: the probe must reject it even though the proofs still pass.
 
 Give 0x98 the extra meaning Output in the Lean table. Require `protocolTags` to fail even though every defined tag still works. Restore it and make that change only to the Rust lookup. The Rust probe must reject the alias. Restore and rerun.
+
+For the decoder, poll after each chunk. Send an empty CLOSE, then an INPUT header declaring two bytes followed by A. Expect the CLOSE and then no frame. Push B and the start of another header. Expect AB exactly once. Complete the third frame to check the suffix. Try discarding unread bytes on compaction, keeping consumed bytes or requiring one extra byte before delivery.
+
+With a one-byte limit, feed just the header `98 00 01 00 00 00 02 00 00 00`. Expect `UnknownType(0x98)`. Change only the first byte to 0x11 and expect `TooLong` with length 2 and limit 1. Neither call should wait for a payload.
 
 A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and advance the sync revision only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.
