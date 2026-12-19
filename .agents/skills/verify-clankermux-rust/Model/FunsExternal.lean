@@ -181,3 +181,41 @@ def alloc.string.String.push_str (s : String) (t : Str) : Result String :=
   if bs.all (fun x => x.val < 128) then
     ok (s ++ String.ofList (bs.map fun x => Char.ofNat x.val))
   else fail .panic
+
+open core.slice.iter core.ops.function core.iter.traits.iterator
+
+def seekSlice {T B F : Type} (step : F → T → Result (Option B × F)) :
+    List T → Nat → F → Result (Option B × Nat × F)
+  | [], n, f => ok (none, n, f)
+  | x :: xs, n, f => do
+    let (out, f') ← step f x
+    match out with
+    | some b => ok (some b, n + 1, f')
+    | none => seekSlice step xs (n + 1) f'
+
+def core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
+    {T F : Type} (p : FnMut F T Bool) (it : Iter T) (f : F) :
+    Result (Bool × Iter T) := do
+  let (out, n, _) ← seekSlice (fun c x => do
+    let (yes, c') ← p.call_mut c x
+    ok (if yes then some () else none, c')) (it.slice.val.drop it.i) it.i f
+  ok (out.isSome, {it with i := n})
+
+namespace entry.core.iter.adapters.filter_map.FilterMap.Insts.CoreIterTraitsIteratorIterator
+def next {T B F : Type} (_ : Iterator (Iter T) T) (p : FnMut F T (Option B))
+    (it : FilterMap (Iter T) F) : Result (Option B × FilterMap (Iter T) F) := do
+  let (b, n, f) ← seekSlice p.call_mut (it.iter.slice.val.drop it.iter.i) it.iter.i it.f
+  ok (b, ⟨{it.iter with i := n}, f⟩)
+
+def fold {T B F A G : Type} (_ : Iterator (Iter T) T) (p : FnMut F T (Option B))
+    (g : FnMut G (A × B) A) (it : FilterMap (Iter T) F) (init : A) (c : G) :
+    Result A := do
+  let (acc, _, _) ← (it.iter.slice.val.drop it.iter.i).foldlM (fun (acc, f, c) x => do
+    let (out, f') ← p.call_mut f x
+    match out with
+    | none => ok (acc, f', c)
+    | some b =>
+      let (acc', c') ← g.call_mut c (acc, b)
+      ok (acc', f', c')) (init, it.f, c)
+  ok acc
+end entry.core.iter.adapters.filter_map.FilterMap.Insts.CoreIterTraitsIteratorIterator

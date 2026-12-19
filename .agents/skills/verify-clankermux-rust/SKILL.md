@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull, frame tags, header encoding, frame parsing, FrameDecoder, the binary output layout or any part of crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -21,7 +21,7 @@ On each change run:
 .agents/skills/verify-clankermux-rust/check.sh
 ```
 
-[The check](check.sh) prints its working directory and source hashes. It copies the stream, server and client attachment, connection, wait, VT, registry, reader, protocol and native snapshot sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [plain tail prefixes](Tail.lean), [event replay](Journal.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [native cursor checks](Native.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
+[The check](check.sh) prints its working directory and source hashes. It copies the selected Rust sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [plain tail prefixes](Tail.lean), [viewport decisions](Viewport.lean), [event replay](Journal.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [native cursor checks](Native.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
 
 Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and Model.log, Wire.log or Plain.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
@@ -123,6 +123,17 @@ The [tail and record reader](../../../crates/server/src/read.rs) can copy a bloc
 For a direct plain call require the starting charge plus the accepted length to fit usize. [Shared library contracts](Library.lean) check both range comparisons and propagate Option failure. [The string model](Model/FunsExternal.lean) accepts only ASCII in the conversion and string append, and the proof rules out those model failures. Assume representable UTF-8 string length after appending and successful allocation. The charge alone cannot guarantee either.
 
 Compare the selected fields, constructor, plain method and two statements in [read.py](read.py) against server-read.rs and the generated read.rs. The plain_window adapter returns the count before the caller advances. The digest guards the rest of the reader. This does not prove when the fast path runs, how the slow path handles UTF-8 and controls, rollback, page reassembly or the serialized reply size. Keep the [JSON oracle](../../../crates/proto/src/tests.rs) and real reader tests.
+
+### Viewport decisions
+
+Given the attached viewers at decision time, which column count, row count and owner does the server select? Compare [session.rs](../../../crates/server/src/session.rs) with [size.py](size.py), the generated size.rs and [the proof](Viewport.lean). Review the omitted context before changing its digest. Include how reports reach apply_report, what the vector and current size contain at selection, and what happens after the choice.
+
+| Claim | Result |
+| --- | --- |
+| `Viewport.smallest` | None exactly when there are no reported viewports. Otherwise both dimensions are lower bounds on all reports and each comes from a report. They need not come from the same viewer. |
+| `Viewport.chooseSize` | Explicit resize uses the supplied size and clears the owner under every policy. For a viewer report, Latest uses the supplied size and sets the owner to that ID if still attached, otherwise clears it. Smallest uses the minima or falls back to the current size. Fixed uses the current size. Both preserve the prior owner. All decisions preserve the policy and viewer list. |
+
+The [model](Model/FunsExternal.lean) walks a slice in order, threading the supplied callbacks for any, filter_map next and fold. Check those callbacks and the primitive u16 minimum in the generated model. We assume neither unique IDs nor a present report. This proves selection, not how viewports are recorded, queued or coalesced, whether resize succeeds, or any PTY, pixel size or notification effects. Run `ZIG=$(mise which zig) cargo test --locked -p server --test attachments --test attach` for those paths.
 
 ### Event replay
 
@@ -321,5 +332,7 @@ For `Journal.Example.replay` use count 3 and max_frame 4. Journal inputs of leng
 For `Tail.Example.beforeQuote` pass 16 copies of x followed by a quote with budget 17. Expect 16 bytes and no further fast progress on the quote. Also try a quote then aa with budget 3: the slow path spends two on the quote, leaving room for only one a. Replace `budget - self.json` with `budget` to break that bound.
 
 In `Native.Example.replay` start at (5, 0) with budget 8. Expect (13, 4) after the wrapped output and exit. With zero budget at (5, 1) still accept the tied resize and reach (5, 2). Remove the question mark on either marker call and try a duplicate: the error must propagate. In `Native.Example.overflow` the old marker is u64::MAX. Even the wrong-offset diagnostic evaluates marker + 1, so expect checked overflow, not Desync. This says nothing about release overflow behavior.
+
+In `Viewport.Example.reports`, 100×30 and 80×40, with missing reports interleaved, give 80×30. Without any report keep the current size under Smallest. For Latest, viewer 5 is gone while owner 4 remains. Expect the supplied 81×40 with no owner. Try keeping the old owner, or use a column instead of a row in the fold and reverse the order of the two viewports to expose the difference.
 
 A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and advance the sync revision only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.
