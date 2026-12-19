@@ -1,5 +1,6 @@
 use super::{MarkerKind, Stream};
 use proptest::prelude::*;
+use proto::Resized;
 
 #[derive(Clone, Debug)]
 enum Event {
@@ -18,9 +19,15 @@ fn check_history(trace: &[Event], ring: usize, marker_limit: usize) {
                 bytes.extend_from_slice(chunk);
             }
             Event::Resize => {
-                let cols = 81 + u16::try_from(markers.len()).unwrap();
-                stream.add_marker(MarkerKind::Resized { cols, rows: 24 });
-                markers.push((markers.len() as u64 + 1, bytes.len() as u64));
+                let index = u16::try_from(markers.len()).unwrap();
+                let (cols, rows) = (81 + index, 24 + index);
+                stream.add_marker(MarkerKind::Resized { cols, rows });
+                markers.push(Resized {
+                    seq: markers.len() as u64 + 1,
+                    offset: bytes.len() as u64,
+                    cols,
+                    rows,
+                });
             }
         }
     }
@@ -30,13 +37,10 @@ fn check_history(trace: &[Event], ring: usize, marker_limit: usize) {
     assert_eq!(stream.offset(), bytes.len() as u64, "{}", case());
     assert_eq!(stream.retained_start(), start as u64, "{}", case());
     let expired = markers
-        .partition_point(|&(_, offset)| offset < start as u64)
+        .partition_point(|m| m.offset < start as u64)
         .max(markers.len().saturating_sub(marker_limit));
     for offset in start.saturating_sub(1)..=bytes.len() + 1 {
-        let through = markers
-            .iter()
-            .filter(|&&(_, at)| at <= offset as u64)
-            .count();
+        let through = markers.iter().filter(|m| m.offset <= offset as u64).count();
         assert_eq!(
             stream.seq_at(offset as u64),
             through.max(expired) as u64,
@@ -62,7 +66,17 @@ fn check_history(trace: &[Event], ring: usize, marker_limit: usize) {
         assert_eq!(
             stream
                 .markers_after(after as u64)
-                .map(|m| (m.seq, m.offset))
+                .map(|m| {
+                    let MarkerKind::Resized { cols, rows } = m.kind else {
+                        panic!("expected resize after={after}, {}", case());
+                    };
+                    Resized {
+                        seq: m.seq,
+                        offset: m.offset,
+                        cols,
+                        rows,
+                    }
+                })
                 .collect::<Vec<_>>(),
             markers[after.max(expired)..],
             "after={after}, {}",
