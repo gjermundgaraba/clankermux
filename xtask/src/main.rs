@@ -86,6 +86,8 @@ impl bindgen::callbacks::ParseCallbacks for GhosttyBindings {
 }
 
 const REGIONS: &[&str] = &[
+    "rule header",
+    "rule default-limits",
     "frames",
     "type Hello",
     "type Welcome",
@@ -108,7 +110,11 @@ const REGIONS: &[&str] = &[
     "errors",
 ];
 
-const RULES: &[&str] = &[include_str!("../../spec/V2/finality.json")];
+const RULES: &[&str] = &[
+    include_str!("../../spec/V2/finality.json"),
+    include_str!("../../spec/V2/header.json"),
+    include_str!("../../spec/V2/default-limits.json"),
+];
 
 fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let catalog = proto::catalog::catalog(None);

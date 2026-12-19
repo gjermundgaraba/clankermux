@@ -38,6 +38,14 @@ complete-message parser. Changing a tag changes both the lookup rule and
 the [frame export](V2/frames.json). The [Rust proof](coverage/wire.md)
 checks the implementation against the Lean rules, not the export.
 
+## Defaults and header layout
+
+[Limits.lean](V2/Limits.lean) defines the default limits, protocol version,
+header size, output prefix and tail byte limit. [Wire.lean](V2/Wire.lean)
+gives the header fields in order. The renderer computes their offsets from
+the exported widths and checks the total against Rust. It also compares
+the exported limits with the serialized Rust defaults.
+
 ## Stream finality
 
 [Finality.lean](V2/Finality.lean) defines [stream finality](../PROTOCOL.md#stream-finality).
@@ -62,7 +70,9 @@ Before merging changes to the model, exporter, pin or export, run
 examples against independent expectations and compares a fresh export
 byte for byte. Normal builds and CI use committed JSON, not Lean.
 `cargo xtask protocol --check` requires every [declared region](../xtask/src/main.rs)
-exactly once and checks each rule against its [export](V2/finality.json).
+exactly once and checks the [header](V2/header.json),
+[defaults](V2/default-limits.json) and [finality](V2/finality.json) regions
+against their exports.
 It also compares all 19 [frame rows](V2/frames.json) with the Rust catalog
 by name, byte, sender, channel and payload class, in order. Editing both
 sides together can pass that check. Only `spec/check.sh` checks the exports

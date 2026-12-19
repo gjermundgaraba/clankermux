@@ -92,11 +92,48 @@ def access : Json :=
     ("methods", toJson methods), ("errors", toJson (ErrorCode.all.map ErrorCode.name)),
     ("keepsAttachment", toJson (keeps.map ErrorCode.name))]
 
+def headerRule : Json :=
+  let parts := (headerParts ⟨.hello, 0, 0⟩).map fun (field, bytes) =>
+    let (name, meaning) := match field with
+      | .type => ("type", "Frame type, see below")
+      | .flags => ("flags", "Reserved, send 0, ignore on receipt")
+      | .channel => ("channel", "0 for control; an attachment otherwise")
+      | .length => ("length", "Payload length, at most `limits.max_frame`")
+    Json.mkObj [("name", name), ("size", toJson bytes.length), ("meaning", meaning)]
+  Json.mkObj [("protocol", toJson protocolVersion), ("id", "header"),
+    ("source", "spec/V2/Wire.lean"), ("length", toJson headerLen), ("parts", toJson parts)]
+
+def limitRule : Json :=
+  let limits := Limits.defaults
+  let rows : List (String × Nat × Bool × String) := [
+    ("max_frame", limits.maxFrame, true, "Payload bytes per frame"),
+    ("control_body", limits.controlBody, true, "Client JSON payload bytes"),
+    ("ring", limits.ring, true, "Retained stream bytes per session"),
+    ("input_queue", limits.inputQueue, true, "Pending input bytes per session"),
+    ("scrollback", limits.scrollback, true, "Scrollback per session"),
+    ("continuation", limits.continuation, true, "Continuation tracking per session"),
+    ("label", limits.label, true, "Label bytes"),
+    ("text", limits.text, true, "Bytes per `cwd`, `title`, and `pwd`"),
+    ("markers", limits.markers, false, "Retained markers per session"),
+    ("records", limits.records, false, "Program status records per session"),
+    ("commands", limits.commands, false, "Commands kept per session"),
+    ("page", limits.page, false, "Sessions per `list` or `subscribe` reply"),
+    ("hello_timeout", limits.helloTimeout, false, "Milliseconds allowed for `HELLO`"),
+    ("remove_grace", limits.removeGrace, false, "Milliseconds before `on_exit: remove` removes"),
+    ("events", limits.events, false, "Events retained for `subscribe {after}`"),
+    ("attachments", limits.attachments, false, "Open attachments per session")]
+  let fields := rows.map fun (name, value, bytes, meaning) =>
+    Json.mkObj [("name", name), ("value", toJson value), ("bytes", toJson bytes), ("meaning", meaning)]
+  Json.mkObj [("protocol", toJson protocolVersion), ("id", "default-limits"),
+    ("source", "spec/V2/Limits.lean"), ("limits", toJson fields)]
+
 def main (args : List String) : IO Unit := do
   let [out] := args | throw <| IO.userError "expected an output directory"
   let path := System.FilePath.mk out
   IO.FS.writeFile (path / "frames.json") ((toJson (FrameKind.all.map frameRow)).pretty 110 ++ "\n")
   IO.FS.writeFile (path / "access.json") (access.pretty 110 ++ "\n")
+  IO.FS.writeFile (path / "header.json") (headerRule.pretty 110 ++ "\n")
+  IO.FS.writeFile (path / "default-limits.json") (limitRule.pretty 110 ++ "\n")
   let start := event (.opened .fresh)
   let hello := event (.output "hello")
   let resize := event (.resized 20 5)
@@ -135,7 +172,7 @@ def main (args : List String) : IO Unit := do
     "stream frames in order across batches. Other frames, including snapshot\n" ++
     "data, `GAP` and errors, do not advance or reset this rule."
   let rule := Json.mkObj [
-    ("protocol", 2), ("id", "stream-finality"), ("source", "spec/V2/Finality.lean"),
+    ("protocol", toJson protocolVersion), ("id", "stream-finality"), ("source", "spec/V2/Finality.lean"),
     ("scope", scope),
     ("initial", toJson initial), ("transitions", toJson transitions),
     ("examples", toJson examples), ("projection", toJson projection), ("reconnect", toJson reconnect)]

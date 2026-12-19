@@ -96,8 +96,7 @@ theorem encodeHeaderV2 (t : FrameType) (channel length : Std.U32) :
     ∃ bytes, encode_header t channel length = ok bytes ∧
       bytes.val.map U8.bv = V2.encodeHeader (headerView ⟨t, channel, length⟩) := by
   refine ⟨_, encodeHeader t channel length, ?_⟩
-  have e : (U8.bv ∘ @UScalar.mk UScalarTy.U8) = id := rfl
-  simp [List.map_map, e, V2.encodeHeader, headerView, discriminant, writeWord]
+  simp [V2.encodeHeader, V2.headerParts, headerView, discriminant, writeWord, V2.wordBytes]
 
 theorem readWord (a b c d : Std.U8) :
     (leWord [a, b, c, d]).bv = d.bv ++ c.bv ++ b.bv ++ a.bv := by

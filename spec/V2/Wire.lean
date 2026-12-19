@@ -1,4 +1,5 @@
 module
+public import V2.Limits
 @[expose] public section
 
 namespace V2
@@ -124,8 +125,14 @@ inductive FrameError where
 def wordBytes (x : BitVec 32) : WireBytes :=
   [x.extractLsb' 0 8, x.extractLsb' 8 8, x.extractLsb' 16 8, x.extractLsb' 24 8]
 
-def encodeHeader (h : Header) : WireBytes :=
-  [h.kind.tag, 0] ++ wordBytes h.channel ++ wordBytes h.length
+inductive HeaderField where
+  | type | flags | channel | length
+
+def headerParts (h : Header) : List (HeaderField × WireBytes) :=
+  [(.type, [h.kind.tag]), (.flags, [0]),
+   (.channel, wordBytes h.channel), (.length, wordBytes h.length)]
+
+def encodeHeader (h : Header) : WireBytes := (headerParts h).flatMap Prod.snd
 
 def parseHeader (bytes : WireBytes) (maxFrame : Nat) : Except FrameError Header :=
   match bytes with
@@ -146,7 +153,11 @@ def parseFrame (bytes : WireBytes) (maxFrame : Nat) : Except FrameError (Header 
   if h.length.toNat = payload.length then return (h, payload)
   else throw (.lengthMismatch h.length payload.length)
 
-theorem headerLength (h : Header) : (encodeHeader h).length = 10 := rfl
+theorem headerWidths (h : Header) :
+    (headerParts h).map (fun (field, bytes) => (field, bytes.length)) =
+      [(.type, 1), (.flags, 1), (.channel, 4), (.length, 4)] := rfl
+
+theorem headerLength (h : Header) : (encodeHeader h).length = headerLen := rfl
 
 theorem shortHeader (bytes : WireBytes) (maxFrame : Nat) (h : bytes.length < 10) :
     parseHeader bytes maxFrame = .error .short := by
@@ -176,7 +187,7 @@ theorem bytesRoundTrip (a b c d : BitVec 8) : wordBytes (d ++ c ++ b ++ a) = [a,
 theorem headerRoundTrip (h : Header) (payload : WireBytes) (maxFrame : Nat) :
     parseHeader (encodeHeader h ++ payload) maxFrame =
       if h.length.toNat > maxFrame then .error (.tooLong h.length maxFrame) else .ok h := by
-  simp [encodeHeader, wordBytes, parseHeader, (decodeTag_iff h.kind.tag h.kind).mpr rfl, wordRoundTrip]
+  simp [encodeHeader, headerParts, wordBytes, parseHeader, (decodeTag_iff h.kind.tag h.kind).mpr rfl, wordRoundTrip]
 
 theorem frameRoundTrip (h : Header) (payload : WireBytes) (maxFrame : Nat)
     (fits : h.length.toNat ≤ maxFrame) (size : h.length.toNat = payload.length) :

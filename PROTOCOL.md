@@ -29,16 +29,20 @@ terminal. The server is the only writer to a PTY.
 
 ## Framing
 
-Every frame is a 10-byte header followed by `length` payload bytes.
+<!-- generated: rule header -->
+Every frame is a 10-byte header followed by `length` payload bytes. [Lean rule](spec/V2/Wire.lean)
 
-| Offset | Size | Field     | Meaning                                         |
-| ------ | ---- | --------- | ----------------------------------------------- |
-| 0      | 1    | `type`    | Frame type, see below                           |
-| 1      | 1    | `flags`   | Reserved, send 0, ignore on receipt             |
-| 2      | 4    | `channel` | 0 for control; an attachment otherwise          |
-| 6      | 4    | `length`  | Payload length, at most `limits.max_frame`      |
+| Offset | Size | Field     | Meaning |
+| ------ | ---- | --------- | ------- |
+| 0      | 1    | `type`    | Frame type, see below |
+| 1      | 1    | `flags`   | Reserved, send 0, ignore on receipt |
+| 2      | 4    | `channel` | 0 for control; an attachment otherwise |
+| 6      | 4    | `length`  | Payload length, at most `limits.max_frame` |
+<!-- end generated -->
 
-The high bit of `type` is set on frames the server sends.
+The high bit of `type` is set on frames the server sends. The frame table
+comes from the Rust catalog. `cargo xtask protocol --check` compares it
+with the [Lean frame export](spec/V2/frames.json).
 
 <!-- generated: frames -->
 | Type   | Direction | Channel | Payload | Name |
@@ -1143,24 +1147,28 @@ the defaults for `control_body`, `records`, `text`, `label` and
 `max_frame`, and a `list` or `subscribe` page holds fewer than `page`
 sessions when more would not fit (`next` still names the last one sent).
 
-| Field          | Default    | Meaning                                       |
-| -------------- | ---------- | --------------------------------------------- |
-| `max_frame`    | 1 MiB      | Payload bytes per frame                       |
-| `control_body` | 64 KiB     | Client JSON payload bytes                     |
-| `ring`         | 4 MiB      | Retained stream bytes per session             |
-| `input_queue`  | 1 MiB      | Pending input bytes per session               |
-| `scrollback`   | 10 MiB     | Scrollback per session                        |
-| `continuation` | 8 MiB      | Continuation tracking per session             |
-| `label`        | 256        | Label bytes                                   |
-| `text`         | 2048       | Bytes per `cwd`, `title`, and `pwd`           |
-| `markers`      | 1024       | Retained markers per session                  |
-| `records`      | 187        | Program status records per session            |
-| `commands`     | 64         | Commands kept per session                     |
-| `page`         | 32         | Sessions per `list` or `subscribe` reply      |
-| `hello_timeout`| 10000      | Milliseconds allowed for `HELLO`              |
-| `remove_grace` | 10000      | Milliseconds before `on_exit: remove` removes |
-| `events`       | 4096       | Events retained for `subscribe {after}`       |
-| `attachments`  | 16         | Open attachments per session                  |
+<!-- generated: rule default-limits -->
+[Lean rule](spec/V2/Limits.lean)
+
+| Field           | Default | Meaning |
+| --------------- | ------- | ------- |
+| `max_frame`     | 1 MiB   | Payload bytes per frame |
+| `control_body`  | 64 KiB  | Client JSON payload bytes |
+| `ring`          | 4 MiB   | Retained stream bytes per session |
+| `input_queue`   | 1 MiB   | Pending input bytes per session |
+| `scrollback`    | 10 MiB  | Scrollback per session |
+| `continuation`  | 8 MiB   | Continuation tracking per session |
+| `label`         | 256     | Label bytes |
+| `text`          | 2 KiB   | Bytes per `cwd`, `title`, and `pwd` |
+| `markers`       | 1024    | Retained markers per session |
+| `records`       | 187     | Program status records per session |
+| `commands`      | 64      | Commands kept per session |
+| `page`          | 32      | Sessions per `list` or `subscribe` reply |
+| `hello_timeout` | 10000   | Milliseconds allowed for `HELLO` |
+| `remove_grace`  | 10000   | Milliseconds before `on_exit: remove` removes |
+| `events`        | 4096    | Events retained for `subscribe {after}` |
+| `attachments`   | 16      | Open attachments per session |
+<!-- end generated -->
 
 ## Errors
 
