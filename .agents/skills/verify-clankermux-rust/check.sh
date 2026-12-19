@@ -81,7 +81,7 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Search.lean,Journal.lean,Viewport.lean,Size.lean,Resize.lean,resize.rs,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean,Finality.lean,StreamProof.lean} .
+cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Search.lean,Journal.lean,Subscription.lean,Viewport.lean,Size.lean,Resize.lean,resize.rs,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean,Finality.lean,StreamProof.lean} .
 extract() {
   local model=$1
   shift
@@ -111,6 +111,9 @@ extract Model \
   --start-from crate::size::_::decide --include core::iter::traits::iterator::Iterator::filter_map \
   --include core::iter::adapters::filter_map::FilterMap --include core::iter::adapters::filter_map::_::new \
   --start-from crate::journal::init --start-from crate::journal::_::emit \
+  --start-from crate::journal::_::select --start-from crate::journal::request \
+  --opaque crate::journal::_::clone --opaque crate::journal::_::send \
+  --opaque crate::journal::_::reply --opaque crate::journal::_::reject \
   --start-from crate::journal::_::subscribe --include core::bool::_::then_some \
   --include core::option::_::default --include core::option::_::branch --include proto::limits::cap \
   --include proto::frame::OUTPUT_OFFSET_LEN --include proto::message::_::clone -- \
@@ -156,7 +159,8 @@ audit() {
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
           $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
           $claim == V2.Size.noResize || $claim == V2.Size.coalesce ||
-          $claim == V2.StreamExample.skipped ]]; then
+          $claim == V2.StreamExample.skipped || $claim == V2.Journal.restart ||
+          $claim == V2.Journal.once || $claim == V2.Journal.boundaries ]]; then
       axioms="propext"
     elif [[ $claim == V2.exitIsFinal || $claim == V2.run_append ||
           $claim == V2.Log.noAdvance ||
@@ -169,7 +173,8 @@ audit() {
           $claim == V2.Size.noReports || $claim == Sizing.consume ||
           $claim == V2.Wait.keepsReach || $claim == Wait.byteValue ||
           $claim == Wait.runPredicate || $claim == Wait.retainPredicate ||
-          $claim == Journal.nextNumbers ]]; then
+          $claim == Journal.nextNumbers || $claim == V2.Journal.longest ||
+          $claim == V2.Journal.continuous || $claim == V2.Journal.replayBeforeLive ]]; then
       axioms="propext, Quot.sound"
     fi
     echo "'$claim' depends on axioms: [$axioms]" >> "$file.expected"
@@ -238,6 +243,10 @@ audit Size V2.Size.smallest_iff V2.Size.noReports V2.Size.ownerAfterReport V2.Si
 audit Resize Resize.cellValue Resize.resizeTo Resize.noProcess Resize.marker Resize.reportMarker Resize.closeWake Resize.Example.afterClose
 audit Journal Journal.evict Journal.nextLeast Journal.nextNumbers Journal.initial Journal.emit \
   Journal.retainedSuffix Journal.exactFiltering Journal.cursor Journal.subscribe Journal.Example.replay
+audit Subscription V2.Journal.longest V2.Journal.emptySuffix V2.Journal.continuous \
+  V2.Journal.replayBeforeLive V2.Journal.restart V2.Journal.once V2.Journal.boundaries \
+  Journal.history Journal.refinesCut Journal.replayCalls Journal.selection Journal.dispatch \
+  Journal.Example.replayOrStop
 
 for dep in schemars serde serde_json; do
   externs+=(--extern "$dep=$(metadata "$dep")")

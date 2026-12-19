@@ -26,7 +26,7 @@ On each change run:
 - [Connection permissions and attachment errors](Access.lean).
 - [Stream retention and reads](Proof.lean), [one replay turn](Frames.lean), [batches](Batch.lean), [native cursors](Native.lean) and [reconnect after writes](Reconnect.lean).
 - [Wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [literal matches](Literal.lean) and [wait search](Search.lean).
-- [Plain tail prefixes](Tail.lean), [follow cursors](Follow.lean), [command selection](Commands.lean), [viewport decisions](#viewport-decisions) and [event replay](Journal.lean).
+- [Plain tail prefixes](Tail.lean), [follow cursors](Follow.lean), [command selection](Commands.lean), [viewport decisions](#viewport-decisions) and [event subscriptions](Subscription.lean).
 - [Binary frames](Protocol.lean), [tag lookup](Lookup.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean).
 
 The check also runs a Rust probe of every possible tag, an output frame and the serialized error codes.
@@ -37,11 +37,11 @@ Inspect Model/Types.lean and Model/Funs.lean there, not the unused external temp
 
 Use `passed.txt` in the printed directory. The check writes it only after the Rust probe, all named audits and final input comparisons succeed. Keep it with the `.audit` files for the claim names and axioms. It records the checkout revision and state, input hashes, tool versions, reviewed warnings and audit counts. A dirty or unknown revision is not a sync point. A clean pass records execution, not a review of all writers. Keep [bounded checks](../verify-stream-retention/SKILL.md) separate.
 
-[Diagnostics](diagnostics.py) rejects changes to the expected warnings. Require empty Charon logs, including for Model. Aeneas drops seven iterator fields. Check the named calls in the LLBC **before** filtering against the generated Lean and these assumptions:
+[Diagnostics](diagnostics.py) rejects changes to the expected warnings. Require empty Charon logs, including for Model. Aeneas drops these iterator fields. Check the named calls in the LLBC **before** filtering against the generated Lean and these assumptions:
 
 - `FrameType::from_u8` uses the default `find` on Copied, not the slice override. `Commands::current` uses the default `rfind` on the deque iterator.
 - `Connection::permits` uses the default `any` on HashMap values. [The model](Gate/FunsExternal.lean) threads the predicate through the remaining list and stops at the first match.
-- `roots` wraps a deque iterator in `peekable`. The proof models its logical suffix, not arbitrary side effects.
+- `roots` wraps a deque iterator in `peekable`. The proof models its logical suffix, not arbitrary side effects. The replay loop uses the default `filter` on the deque iterator.
 - `smallest` uses the translated `filter_map` constructor on a slice and a modeled FilterMap fold. `prefix_len` uses the slice fold. `decide` and `apply_report` use slice `any`. Review callback order and state in [the model](Model/FunsExternal.lean) and Model/Funs.lean.
 
 On a mismatch inspect the named `.charon`, `.log` and `.llbc` files before updating expectations. In a disposable copy of a passing directory, remove a warning from History.log or change the rfind call target in History.llbc while leaving the default declaration present. Run `python3 "$skill/diagnostics.py" History` with `skill` set to this skill's absolute path. Require rejection for each change and success after restoration.
@@ -252,7 +252,7 @@ In resize_to.rs inspect the full method against the [terminal observer](resize.r
 
 ### Event replay
 
-A reconnecting subscriber needs every event after its cursor. Getting just the newest events could silently skip a session change. Check [the registry](../../../crates/server/src/registry.rs) against [the protocol](../../../PROTOCOL.md#events) and [the proof](Journal.lean).
+A reconnecting subscriber needs every event after its cursor. Getting just the newest events could silently skip a session change. Check [the registry](../../../crates/server/src/registry.rs) against [the protocol](../../../PROTOCOL.md#events) and [the retention proof](Journal.lean).
 
 Fix the limits and list every accepted frame in one server incarnation. Number them from one. A suffix fits if its count is at most limits.events and the sum of its encoded frame lengths is at most twice limits.max_frame. Let d be the fewest frames we must drop to fit and N the number emitted.
 
@@ -265,7 +265,22 @@ Fix the limits and list every accepted frame in one server incarnation. Number t
 
 For an update require the next sequence and twice max_frame to fit u64. The count and byte sum including the new frame must fit usize **before eviction**. Cursor and subscription require N below u64::MAX. The cursor evaluates N + 1 even when the queue is not empty.
 
-[The adapter](event.py) takes a frame after the event gate and encoding. It extracts the counter update, queue writes, eviction loop, cursor and decision inside the paired subscription arm. Compare journal.rs with the original fields and scopes. Check the [caller](../../../crates/server/src/control.rs) separately: it supplies `!*subscribed` as `first` and remembers success. The proof takes that flag as input. Review any change to the guarded context, especially other writers. Check that Model/Funs.lean contains the replay selector `then_some`. The [model](Model/FunsExternal.lean) trusts an empty default deque and string equality and discards diagnostic text. This does not check the gate, numbering inside the encoded bytes, lock order, session pages, missing parameters or delivery. Run [the event tests](../../../crates/server/tests/events.rs) for the connection behavior.
+[Subscription.lean](Subscription.lean) compares the translated operations with the independent [journal model](../../../spec/V2/Journal.lean). A cut counts **publications**, not edits to the underlying sessions. The first page can already show an edit published after the cut.
+
+| Claim | Result |
+| --- | --- |
+| `V2.Journal.longest`, `emptySuffix`, `continuous` | The model drops the smallest prefix meeting both limits. Oldest equals latest plus one exactly when nothing is retained. A cursor can resume exactly on the first subscription, for this incarnation, through latest, with its whole suffix retained. |
+| `V2.Journal.once`, `restart`, `replayBeforeLive`, `boundaries` | A repeat gets only a page or an error. A fresh incarnation forces a gap. On continuous replay the owed suffix followed by later publications equals the full suffix at the later cut. |
+| `Journal.history`, `refinesCut` | From the translated initializer, any finite list of accepted frames under the bounds below can be emitted. Its retained bytes and oldest number match the model. |
+| `Journal.selection` | With either, both or neither parameter, return the model's error or the exact reply fields and replay selector. The first page is an input, including its next ID. |
+| `Journal.replayCalls`, `dispatch` | Reject or reply to the same ID, then attempt the exact selected frames in order through the first failed send, if any. Install a writer once on fresh success only. The caller keeps any previous subscription. |
+| `Journal.Example.replayOrStop` | After eviction, replay two frames and register. With the same cursor but a failed first send, attempt only one and leave both flag and registry empty. |
+
+For `history` it suffices that N and twice max_frame satisfy the u64 bounds above, limits.events is below usize::MAX and twice max_frame plus each full encoded length fits usize. For dispatch leave room in usize for another subscriber. The caller supplies the existing flag; check [connection creation and forwarding](../../../crates/server/src/connection.rs) separately.
+
+Compare [event.py](event.py) and the generated journal.rs with [subscribe](../../../crates/server/src/registry.rs) and [dispatch](../../../crates/server/src/control.rs). The adapter exposes the protected journal and subscriber vector separately. It supplies the page instead of locking sessions. It lifts the selection and the exact replay loop: Aeneas reports an internal error on the loop with registration still in the same function. The source digest pins the whole subscription. Selection returns the live `first` flag to the registration branch. Check for other bindings used across the split. Check that the only explicit return inside the loop exits subscription with false, and the only writer clone goes into the subscriber vector. Clones share the real queue; calls on a discarded clone would not reach the observer. Charon must resolve the deque filter to the trait default. Check the translated predicate, iterator, vector clone, first-send failure, registration push and caller `|=` in Model/Funs.lean.
+
+[Library models](Model/FunsExternal.lean) assume an empty default deque, ordered iteration, string equality and cloneable writer identity. The filter threads iterator and predicate state. The mutable writer observer records calls instead of sending. Its remaining tokens count successful replay sends before the first refusal. It ignores diagnostic text. This checks neither locking nor delivery. An oversized reply can become an error after the decision without undoing subscription. The gate, numbering inside the encoded frame, page construction and later fan-out are separate obligations. Run [the event tests](../../../crates/server/tests/events.rs) and [status journey](../verify-clankermux/features/status.md) on the real connection.
 
 ### Reconnect after more writes
 
@@ -547,6 +562,10 @@ In `Wait.Example.splitLiteral`, scan pin at raw 100, then g. Expect no match, th
 In `Wait.Example.singleRun`, trim 262,145 copies of x starting at raw offset 100. Expect 131,072 bytes and just one run starting at (0, 131173). Feed nine more bytes without a gap. Expect a prior length of 131,072 and scanned offset 262254. Try retaining starts equal to the cut: a cut exactly on a run must not duplicate its start. For `Wait.Example.gapExample`, scan `ady!ready` from 100 after a gap. Expect new text only, with the match at [4, 9) mapping to raw offsets (104, 109). Skip the reset and try again with old text `re` followed by an unfinished OSC.
 
 For `Journal.Example.replay` use count 3 and max_frame 4. Journal inputs of lengths 2, 2 and 4 fit exactly. Adding 3 leaves just the last two frames, with cursor (3, 4). These are sample byte vectors, not wire frames. After 2 selects replay. After 1 must signal a gap **and** suppress replay. Change `(!gap).then_some(after)` to `(!gap || same).then_some(after)` to break just that second requirement. Also try a duplicate request from another incarnation: it must fail rather than report a gap.
+
+In a disposable checkout, rebind `first` after `state.cursor()` so a request without an `after` gets false. [The Rust replay test](../../../crates/server/tests/events.rs) must miss the first event. The digest must stop extraction. Update the disposable digest and rerun: `selection` must reject the changed flag even though the reply is unchanged. A reply through a cloned writer or a return before registration must also stop extraction.
+
+Restore each change before the next. For a gap, page or filter mutation, check the digest rejects it first. Then update only the disposable digest to challenge the proof. Change the replay filter to `>=`: Rust replays 1 after cursor 1 instead of 2 and `replayLoop` must fail. Drop the page's `next` to break `selection` and the [page size test](../../../crates/server/tests/limits.rs). Replace `|=` with assignment in control.rs. A second cursor request on an active connection must still be rejected after the first duplicate; `dispatch` must fail.
 
 For `Tail.Example.beforeQuote` pass 16 copies of x followed by a quote with budget 17. Expect 16 bytes and no further fast progress on the quote. Also try a quote then aa with budget 3: the slow path spends two on the quote, leaving room for only one a. Replace `budget - self.json` with `budget` to break that bound.
 

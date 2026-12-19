@@ -21,3 +21,5 @@ abbrev core.str.error.Utf8Error := Unit
 
 def alloc.collections.vec_deque.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.next
     {T : Type} (xs : List T) := Aeneas.Std.Result.ok (xs.head?, xs.tail)
+
+abbrev core.iter.adapters.filter.Filter (I P : Type) := I × P

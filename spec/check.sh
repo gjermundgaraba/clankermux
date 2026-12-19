@@ -22,6 +22,7 @@ rules=(
   Finality Limits Wire
   Wait
   Stream
+  Journal
   Errors Access
   Log
   Size

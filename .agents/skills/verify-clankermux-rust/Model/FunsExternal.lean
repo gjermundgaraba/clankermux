@@ -224,3 +224,37 @@ def memchr_1.memmem.find (hay needle : Slice Std.U8) : Result (Option Std.Usize)
   | none => ok none
   | some i => UScalar.tryMk .Usize i >>= fun n => ok (some n)
 notation "size.Attachment" => _root_.entry.size.Attachment
+
+def alloc.collections.vec_deque.VecDeque.iter {T A : Type}
+    (q : alloc.collections.vec_deque.VecDeque T A) := ok q.items
+
+def core.iter.traits.iterator.Iterator.filter.default {I P T : Type}
+    (_ : Iterator I T) (_ : FnMut P T Bool) (it : I) (p : P) := ok (it, p)
+
+def core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.next {I P T : Type}
+    (it : Iterator I T) (test : FnMut P T Bool) (f : I × P) : Result (Option T × I × P) := do
+  let (head, rest) ← it.next f.1
+  match head with
+  | none => ok (none, rest, f.2)
+  | some x =>
+    let (keep, p) ← test.call_mut f.2 x
+    if keep then ok (some x, rest, p) else
+      core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.next it test (rest, p)
+partial_fixpoint
+
+namespace entry.journal.Writer
+def record (w : Writer) (c : Call) : Writer :=
+  {w with trace := {w.trace with items := w.trace.items ++ [c]}}
+
+def reply (w : Writer) (id : Std.I64) (r : proto.message.Subscribed) :=
+  ok (record w (.Reply id r))
+
+def reject (w : Writer) (id : Std.I64) (e : proto.message.ErrorCode × String) :=
+  ok (record w (.Reject id e.1))
+
+def send (w : Writer) (frame : alloc.vec.Vec Std.U8) : Result (Bool × Writer) :=
+  ok (!w.remaining.items.isEmpty,
+    {record w (.Send frame) with remaining := {w.remaining with items := w.remaining.items.tail}})
+
+def Insts.CoreCloneClone.clone (w : Writer) := ok w
+end entry.journal.Writer
