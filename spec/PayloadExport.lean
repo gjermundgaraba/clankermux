@@ -13,6 +13,9 @@ def exampleOf (name : String) (shape : Shape) (input : Json)
   let receive := shape.accepts .receive parsed
   unless send == maySend && receive == output.isSome && output.all (shape.accepts .send) do
     throw <| IO.userError s!"{name}: {input.compact}, send={send}, receive={receive}"
+  if let ("RESIZED", .arr _, some expected) := (name, input, output) then
+    unless parsed.compact == expected.compact do
+      throw <| IO.userError s!"transposed marker in {input.compact}"
   if name == "list" && receive then
     unless listCursor? input == (output.bind (·.field? "after")).bind Json.string? do
       throw <| IO.userError s!"lost cursor in {input.compact}"
