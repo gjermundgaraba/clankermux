@@ -658,6 +658,105 @@ theorem replayComplete {s c l xs ms} (r : Reachable c l xs ms s)
       · omega
       · exact False.elim ((Nat.ne_of_lt (short (Nat.lt_of_not_ge pass))) len)
 
+theorem constructSuccess (c l : Std.Usize) : ∃ s, entry.stream.Stream.new c l = ok s := by
+  simp [entry.stream.Stream.new, VecDequeTGlobal.new]
+
+theorem checkedSum {ty n} (x y : UScalar ty) (fits : UScalar.inBounds ty n)
+    (sum : x.val + y.val = n) : ∃ z, x + y = ok z ∧ z.val = n := by
+  subst n
+  exact ⟨_, (checkedAdd x y).trans (checkedMk fits), UScalar.ofNatCore_val_eq fits⟩
+
+theorem appendSuccess {s c l xs ms} (r : Reachable c l xs ms s) (b : Slice Std.U8)
+    (total : UScalar.inBounds .U64 (xs.length + b.val.length))
+    (room : UScalar.inBounds .Usize (min xs.length c.val + b.val.length)) :
+    ∃ t, s.append b = ok t := by
+  obtain ⟨_, start, ring⟩ := historyBytes r
+  have size : s.ring.items.length = min xs.length c.val := by
+    rw [ring, List.length_drop]; omega
+  have fits : UScalar.inBounds .Usize s.ring.items.length := by
+    unfold UScalar.inBounds at room ⊢; omega
+  let n := UScalar.ofNatCore _ fits
+  have nv : n.val = s.ring.items.length := UScalar.ofNatCore_val_eq fits
+  let keep := core.cmp.impls.OrdUsize.min b.len s.max_ring
+  have kept : keep.val = min b.len.val s.max_ring.val := core.cmp.impls.OrdUsize.min_val ..
+  obtain ⟨space, hs, _⟩ := checkedDiff s.max_ring keep (by omega)
+  let drop := core.num.Usize.saturating_sub n space
+  have drain : drop.val ≤ s.ring.items.length := by
+    rw [← nv]; exact le_trans (satVal n space).le (Nat.sub_le ..)
+  have len : b.len.val = b.val.length := by simp
+  obtain ⟨sum, ha, val⟩ := checkedSum drop b.len (by unfold UScalar.inBounds at room ⊢; omega) rfl
+  obtain ⟨delta, hd, dv⟩ := checkedDiff sum keep (by omega)
+  obtain ⟨next, hn, _⟩ := checkedSum s.start (UScalar.cast .U64 delta) (by
+    rw [castVal]; unfold UScalar.inBounds at total ⊢; omega) rfl
+  obtain ⟨skip, hk, sk⟩ := checkedDiff b.len keep (by omega)
+  have index : skip.val ≤ b.val.length := by omega
+  dsimp only [drop, n, keep] at hs drain ha hd hk
+  simp only [entry.stream.Stream.append, lift, bind_ok, VecDeque.len, checkedMk fits, hs,
+    VecDeque.drain, drain, ↓reduceIte, ha, hd, hn, hk, Slice.index_SliceIndexRangeFromUsizeSliceInst,
+    core.slice.index.SliceIndexRangeFromUsizeSlice.index, Slice.length, index,
+    VecDeque.Insts.CoreIterTraitsCollectExtendSharedAT.extend]
+  simp [evictExact next s.markers.items s.markers.splitAt]
+
+theorem markerSuccess {s c l xs ms} (r : Reachable c l xs ms s) (k : MarkerKind)
+    (total : UScalar.inBounds .U64 xs.length)
+    (seq : UScalar.inBounds .U64 (ms.length + 1))
+    (room : UScalar.inBounds .Usize (ms.length - expired (xs.length - c.val) l.val ms + 1)) :
+    ∃ t, s.add_marker k = ok t := by
+  obtain ⟨_, latest, records⟩ := historyMarkers r
+  obtain ⟨i, hi, _⟩ := checkedSum s.latest_seq (1#u64) (by rw [latest]; exact seq) rfl
+  have count : ({ s with latest_seq := i } : entry.stream.Stream).offset =
+      UScalar.tryMk .U64 xs.length := (byteCursors r).2.2
+  have fits : UScalar.inBounds .Usize (s.markers.items.length + 1) := by
+    rw [← List.length_map (f := record), records, List.length_drop]
+    exact room
+  simp only [entry.stream.Stream.add_marker, hi, bind_ok, count, checkedMk total,
+    VecDeque.push_back, VecDeque.len, List.length_append, List.length_singleton, checkedMk fits]
+  split <;> simp [VecDeque.pop_front]
+
+theorem ownedRead {s c l xs ms} (r : Reachable c l xs ms s) (fits : UScalar.inBounds .U64 xs.length)
+    (cut : Nat) (atByte e : Std.U64) :
+    let read := (withSplit s cut).read atByte e
+    if atByte.val < xs.length - c.val ∨ xs.length < atByte.val then read = ok none
+    else ∃ v, read = ok (some v) ∧ v.val = (xs.drop atByte.val).take (e.val - atByte.val) := by
+  have slices := readSlices r fits cut atByte e
+  split at slices
+  · rw [ite_eq_left (by assumption), entry.stream.Stream.read, slices]
+    simp [lift, entry.core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual]
+  · rw [ite_eq_right (by assumption)]
+    obtain ⟨a, b, read, join, _⟩ := slices
+    have size : a.val.length + b.val.length ≤ Std.Usize.max := by
+      rw [← List.length_append, join, List.length_take, List.length_drop]
+      scalar_tac
+    rw [entry.stream.Stream.read, read]
+    simp [entry.core.option.Option.Insts.CoreOpsTry_traitTry.branch, lift, alloc.slice.Slice.concat,
+      Slice.Insts.AllocSliceConcatTVec.concat,
+      Shared0T.Insts.CoreBorrowBorrow.borrow, pure_tc_eq, size, alloc.vec.Vec.val]
+    exact join
+
+theorem byteBefore {s c l xs ms} (r : Reachable c l xs ms s)
+    (cut : Nat) (p : Std.U64) (lo : xs.length - c.val ≤ p.val) (hi : p.val ≤ xs.length) :
+    (withSplit s cut).byte_before p =
+      ok (if p.val = xs.length - c.val then none else xs[p.val - 1]?) := by
+  obtain ⟨_, st, ring⟩ := historyBytes r
+  change (withSplit s cut).start.val = xs.length - c.val at st
+  obtain ⟨i, idx, iv⟩ := readIndex (withSplit s cut) p (by rwa [st]) (by rw [st]; scalar_tac)
+  rw [st] at iv
+  rw [entry.stream.Stream.byte_before, idx, bind_ok]
+  have sub := Usize.checked_sub_bv_spec i (1#usize)
+  cases eq : Usize.checked_sub i (1#usize) with
+  | none =>
+    simp [eq] at sub
+    rw [ite_eq_left (by omega)]
+    simp [lift, entry.core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual]
+  | some j =>
+    simp [eq] at sub
+    rw [ite_eq_right (by omega)]
+    simp [lift, entry.core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+      VecDeque.get, core.option.OptionShared0T.copied, withSplit]
+    rw [ring, List.getElem?_drop, show xs.length - c.val + j.val = p.val - 1 by omega]
+
 section Witnesses
 
 private theorem threeFits : 3 < 2 ^ System.Platform.numBits := by
@@ -834,3 +933,33 @@ theorem history : ∃ s, Reachable (8#usize) (4#usize) bytes markers s := by
 end FrameExample
 
 end Witnesses
+
+theorem copyWitness :
+    ∃ s v, Reachable (8#usize) (4#usize) FrameExample.bytes FrameExample.markers s ∧
+      (withSplit s 3).read (5#u64) (10#u64) = ok (some v) ∧
+      v.val = [102#u8, 103#u8, 104#u8, 105#u8, 106#u8] ∧
+      (withSplit s 3).read (4#u64) (10#u64) = ok none := by
+  obtain ⟨s, r⟩ := FrameExample.history
+  have fits : UScalar.inBounds .U64 FrameExample.bytes.length := by simp [FrameExample.bytes, UScalar.inBounds]
+  have read := ownedRead r fits 3 (5#u64) (10#u64)
+  have missing := ownedRead r fits 3 (4#u64) (10#u64)
+  simp [FrameExample.bytes] at read missing
+  obtain ⟨v, h, vs⟩ := read
+  exact ⟨s, v, r, h, vs, missing⟩
+
+theorem pageWitness :
+    ∃ s t u, entry.stream.Stream.new (2#usize) (0#usize) = ok s ∧
+      s.append (Slice.from [65#u8, 13#u8, 10#u8] (by scalar_tac)) = ok t ∧
+      t.add_marker (.Resized (80#u16) (24#u16)) = ok u ∧
+      u.byte_before (1#u64) = ok none ∧
+      u.byte_before (2#u64) = ok (some (13#u8)) ∧
+      u.byte_before (3#u64) = ok (some (10#u8)) := by
+  obtain ⟨s, start⟩ := constructSuccess (2#usize) (0#usize)
+  obtain ⟨t, write⟩ := appendSuccess (.start start)
+    (Slice.from [65#u8, 13#u8, 10#u8] (by scalar_tac)) (by simp [UScalar.inBounds]) (by scalar_tac)
+  have r := Reachable.append (.start start) write
+  obtain ⟨u, marker⟩ := markerSuccess r (.Resized (80#u16) (24#u16))
+    (by simp [UScalar.inBounds]) (by simp [UScalar.inBounds]) (by scalar_tac)
+  have read := byteBefore (r.add marker) u.ring.splitAt
+  exact ⟨s, t, u, start, write, marker, read (1#u64) (by simp) (by simp),
+    read (2#u64) (by simp) (by simp), read (3#u64) (by simp) (by simp)⟩

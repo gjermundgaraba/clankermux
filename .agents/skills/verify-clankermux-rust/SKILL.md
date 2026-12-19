@@ -1,11 +1,11 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream byte retention, wrapped reads, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull or OUTPUT_OFFSET_LEN, or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, Task::pull or OUTPUT_OFFSET_LEN, or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
 
-Replaying the wrong bytes or missing a resize can corrupt a returning viewer’s terminal. Check that a cursor passes both retention checks exactly when the stream can supply every missing byte and marker. Compare the two reads with arbitrary finite histories of successful calls. Then check how one turn of the attachment loop orders the frames. Also run [the Rust history oracle](../verify-stream-retention/SKILL.md): it checks reads and marker queries against a complete event log on bounded inputs.
+Replaying the wrong bytes or missing a resize can corrupt a returning viewer’s terminal. Check that a cursor passes both retention checks exactly when the stream can supply every missing byte and marker. Compare reads with the full history and check that writes within bounds succeed. Then check how the attachment loop orders a batch of frames. Also run [the Rust history oracle](../verify-stream-retention/SKILL.md): it checks reads and marker queries against a complete event log on bounded inputs.
 
 ## Run from the repository root
 
@@ -27,16 +27,22 @@ Inspect Model/Types.lean and Model/Funs.lean there, not the unused external temp
 
 ## Coverage
 
-Last verified source: `15dc568f462428e8a2086243705c7c8258b77a8f`. Compare [Stream](../../../crates/server/src/stream.rs), [proto::cap](../../../crates/proto/src/limits.rs) and [the protocol](../../../PROTOCOL.md#stream-offsets-and-markers) with that revision. Check [registry creation](../../../crates/server/src/registry.rs), [session updates](../../../crates/server/src/session.rs), [wait cursors](../../../crates/server/src/wait.rs), [attachment replay](../../../crates/server/src/attach.rs) and [tail reads](../../../crates/server/src/read.rs). Look for new writers, not only edits to the methods below. [entry.rs](entry.rs) selects the methods for translation. Its sample arguments don't constrain the theorems.
+Last verified source: `34476355b1b8a83612144ef176eb040d3e3d8ae0`. Compare [Stream](../../../crates/server/src/stream.rs), [proto::cap](../../../crates/proto/src/limits.rs) and [the protocol](../../../PROTOCOL.md#stream-offsets-and-markers) with that revision. Check [registry creation](../../../crates/server/src/registry.rs), [session updates](../../../crates/server/src/session.rs), [wait cursors](../../../crates/server/src/wait.rs), [attachment replay](../../../crates/server/src/attach.rs) and [tail reads](../../../crates/server/src/read.rs). Look for new writers, not only edits to the methods below. [entry.rs](entry.rs) selects the methods for translation. Its sample arguments don't constrain the theorems.
 
 Review `Reachable` in [Proof.lean](Proof.lean). It tracks the original limits, all appended bytes and all marker additions, including evicted entries. The expected sequence is the number of earlier additions plus one. The offset is the number of bytes appended so far. Neither comes from the stored marker. Keep every successful writer in the history, without assuming what it should store.
 
 | Audited claim | What it checks |
 | --- | --- |
+| `constructSuccess` | The constructor succeeds for every pair of usize limits. |
+| `appendSuccess` | Appending any slice succeeds if the new total byte count fits u64 and the retained byte count plus the slice length fits usize. This covers the temporary sum before subtraction. |
+| `markerSuccess` | Adding any marker succeeds if the total byte count and next sequence fit u64 and the retained marker count plus one fits usize. The push precedes eviction. |
 | `historyBytes` | Concatenate all appended chunks from construction, ignoring marker additions. The ring holds exactly the final bytes that fit the original byte limit, in order. The limit stays fixed. |
 | `byteCursors` | `retained_start` returns the total byte count minus the byte limit, floored at zero. `offset` returns the total count if it fits a u64 and reports overflow in the model otherwise. |
 | `ringSplit` | The model exposes every split of a representable ring: the first slice has the requested length up to the ring length, and the two slices together contain the original bytes in order. |
 | `readSlices` | When the total fits a u64, `read_slices` succeeds for every u64 start and end and every split of the ring. It returns `None` exactly for starts before the retained range or past the total. Otherwise the two slices together equal the complete output from start up to but excluding end, stopping at the total. The first slice ends at the ring split or sooner. Starting at the total or asking for an end before a valid start gives an empty read. |
+| `ownedRead` | Under the same conditions as `readSlices`, the owned read used by wait and last-command output returns the same range from the original history in a single vector. It rejects exactly the same invalid starts. |
+| `byteBefore` | For any ring split and any retained position, including the end, the page context is absent at the retained start and otherwise equals the original byte immediately before that position. Don't call it before the retained start: Rust computes the index first. |
+| `copyWitness`, `pageWitness` | A wrapped copy returns `fghij` but rejects starting one byte earlier. With room for two bytes and no markers, append A, CR and LF in one write and add a resize. The preceding bytes at positions 1, 2 and 3 are absent, CR and LF respectively. |
 | `initGood`, `addGood`, `historyGood` | The constructor sets the requested marker limit and starts at sequence zero. After any finite history of successful additions and appends, the queue fits its limit. Its numbers form a consecutive suffix ending at the latest, possibly empty. |
 | `addMarkers` | On a queue within its limit, each successful add_marker preserves the limit, advances the sequence by one and keeps exactly the newest entries that fit. This includes the new marker with the supplied kind and current Stream offset if the limit is positive. The full ordered marker records are compared, not just their numbers. |
 | `appendMarkers` | Each successful append preserves the marker limit and latest number and removes exactly the leading markers strictly before the resulting ring start. A marker at the start stays. |
@@ -103,7 +109,9 @@ The deque model checks that the predicate succeeds and gives a prefix of true re
 
 For the finite deque iterator, `next` yields the head and tail. A peek, including the coalescing peek before the loop, preserves the logical suffix. On a false predicate `next_if` keeps that suffix too. This assumes a stable deque, not an arbitrary iterator with side effects. Aeneas filters trait fields absent from its iterator model. Check that the generated code still calls the modeled peekable operations with the concrete deque iterator, and that the [external definitions](Model/FunsExternal.lean) evaluate the supplied closures and copy exit values unchanged.
 
-The extracted `index` uses Aeneas’s checked u64-to-usize conversion. Its `expect` ignores the error formatter, modeled with the unit formatter. The proof establishes that in-range reads need no error path. It does not cover the separate concatenation in `Stream::read`, absence of overflow, replay delivery or scheduling. For a real reconnect use [attach-resume](../verify-clankermux/features/attachments.md).
+The extracted `index` uses Aeneas’s checked u64-to-usize conversion. Its `expect` ignores the error formatter, modeled with the unit formatter. The proof establishes that in-range reads need no error path. Check that `Stream.read` still uses the extracted option branch and passes both pieces to concatenation. The model borrows the supplied slices and joins their bytes in order if the length fits usize. It trusts deque lookup by logical index, copying a byte unchanged and propagating an absent value as `None`. These contracts cover the calls here, not arbitrary clone implementations.
+
+Apply the write bounds at every step. The proofs don't establish that callers enforce them or that memory is available. Page context alone doesn't check the tail filter. For a real reconnect use [attach-resume](../verify-clankermux/features/attachments.md).
 
 ## Challenge the claims
 
@@ -114,6 +122,9 @@ In a disposable checkout change one thing at a time in stream.rs, limits.rs or a
 - With one byte of space append `AB`. Keep the prefix instead of the suffix: the cursors still look right, but reading at 1 gives `A` instead of `B`. Separately, ignore the discarded byte when advancing the start, return zero from `retained_start`, or omit the start from `offset`. The expected start is 1 and offset is 2.
 - Return early from append at zero capacity. One byte must still advance both cursors to 1. Also try advancing the start on a resize: with no output, both cursors must stay at zero.
 - With capacity eight append `abcdefgh` then `ijklm`. Run `ZIG=$(mise which zig) cargo test --locked -p server --lib stream::` for the [wrapped frame test](../../../crates/server/src/stream.rs) and history checks. Try rejecting the earliest retained start or swapping the slices: reading 5 to 13 must give `fghijklm`. Returning an empty pair at 14 is wrong: the cursor is invalid. Omitting the second piece loses `i` from 6 to 9. Ignoring the end of [6, 8) returns `ghijklm` instead of `gh`. For a reversed end, check directly that 6 to 5 returns an empty pair, not `None`.
+- With the same wrap, swap only the array passed to concat. The owned read from 5 to 10 gives `ijfgh` instead of `fghij`. Separately clamp the start to the retained range: a read from 4 must give `None`, not `fghij`.
+- With room for two bytes append A, then CR LF. Look up the next index instead: the predecessor at 2 becomes LF instead of CR. Replace checked subtraction with saturating subtraction: position 1 gives CR instead of `None`.
+- Make three separate copies panic on valid calls: create with limits (0,7), append four bytes at byte capacity three, or add a first resize with limits (3,0). Check `constructSuccess`, `appendSuccess` and `markerSuccess` respectively. A proof about the state after a successful call alone would not rule out that panic.
 - Start latest_seq at 1: even the empty history has the wrong count. Advance by 2 instead of 1: two resizes with space for both leave 2 and 4, not consecutive numbers.
 - Pop twice on marker overflow. With both limits one, two resizes at offset zero must leave the second marker and accept cursor 1. An empty queue would still be consecutive. Also try skipping eviction at limit zero and evicting when the count equals the limit. One resize exposes either error.
 - Replace the supplied marker kind with a fixed 80×24 resize. Check a 90×24 resize directly in Rust: the history oracle checks sequence numbers and offsets, not payloads.

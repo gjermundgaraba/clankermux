@@ -80,3 +80,17 @@ def core.option.Option.map_or {T U F : Type} (g : core.ops.function.FnOnce F T U
   | none => ok u
 def proto.message.Exit.Insts.CoreCloneClone.clone (e : proto.message.Exit) := ok e
 def proto.message.Exited.Insts.CoreCloneClone.clone (e : proto.message.Exited) := ok e
+
+def Shared0T.Insts.CoreBorrowBorrow.borrow {T : Type} (x : T) := ok x
+def core.option.OptionShared0T.copied {T : Type} (_ : core.marker.Copy T) (x : Option T) := ok x
+def core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+    (T : Type) (_ : Option Never) : Result (Option T) := ok none
+def alloc.collections.vec_deque.VecDeque.get {T A : Type}
+    (q : alloc.collections.vec_deque.VecDeque T A) (i : Std.Usize) := ok q.items[i.val]?
+def alloc.slice.Slice.concat {T Item Out : Type}
+    (impl : alloc.slice.Concat (Slice T) Item Out) := impl.concat
+def Slice.Insts.AllocSliceConcatTVec.concat {T V : Type} (_ : core.clone.Clone T)
+    (b : core.borrow.Borrow V (Slice T)) (chunks : Slice V) : Result (alloc.vec.Vec T) := do
+  let parts ← chunks.val.mapM b.borrow
+  let xs := parts.flatMap (fun p => p.val)
+  if h : xs.length ≤ Std.Usize.max then ok ⟨Slice.from xs h⟩ else fail .integerOverflow

@@ -34,7 +34,8 @@ cp "$skill"/{entry.rs,Proof.lean,Frames.lean,Batch.lean} .
 mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
 charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
-  --start-from crate::roots --include proto::limits::cap --include proto::frame::OUTPUT_OFFSET_LEN -- \
+  --start-from crate::roots --include core::option::_::branch --include proto::limits::cap \
+  --include proto::frame::OUTPUT_OFFSET_LEN -- \
   --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" entry.rs
 aeneas -filter-trait-methods -backend lean -split-files -dest Model Model.llbc > extraction.log 2>&1 || {
   tail -20 extraction.log
@@ -52,7 +53,8 @@ for claim in initGood addMarkers addGood historyGood appendMarkers retained \
   historyMarkers latestSequence replayMarkers replayComplete replayWitness missingByteWitness \
   frameLimits iteratorView iteratorTake peekOffset exitCopies drainMarkers pullOutput frameStep \
   FrameExample.linkedSteps FrameExample.exitStep \
-  batchUnique replayBatch FrameExample.batchWitness; do
+  batchUnique replayBatch FrameExample.batchWitness \
+  constructSuccess appendSuccess markerSuccess ownedRead byteBefore copyWitness pageWitness; do
   echo "#print axioms $claim" >> Batch.lean
   axioms="propext, Classical.choice, Quot.sound"
   if [[ $claim == seqPredicate || $claim == exitCopies ]]; then axioms="propext, Quot.sound"; fi
