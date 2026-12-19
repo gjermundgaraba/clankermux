@@ -40,12 +40,13 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Proof.lean,Wait.lean,Frames.lean,Batch.lean} .
+cp "$skill"/{entry.rs,Proof.lean,Wait.lean,Filter.lean,Push.lean,Frames.lean,Batch.lean} .
 mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
 charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
   --start-from crate::roots --start-from crate::plain::_::resolve \
-  --include core::option::_::branch --include proto::limits::cap \
+  --start-from crate::plain::_::push --start-from crate::plain::empty \
+  --include core::option::_::default --include core::option::_::branch --include proto::limits::cap \
   --include proto::frame::OUTPUT_OFFSET_LEN -- \
   --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" entry.rs
 translate() {
@@ -84,8 +85,12 @@ audit Batch initGood addMarkers addGood historyGood appendMarkers retained \
   batchUnique replayBatch FrameExample.batchWitness \
   constructSuccess appendSuccess markerSuccess ownedRead byteBefore copyWitness pageWitness
 
-audit Wait Wait.runPredicate Wait.rawOffset Wait.resolveOffsets Wait.resolveLive \
-  Wait.Example.beforeEscape Wait.Example.afterLast
+lean -DwarningAsError=true -o Wait.olean Wait.lean
+lean -DwarningAsError=true -o Filter.olean Filter.lean
+audit Push Wait.runPredicate Wait.rawOffset Wait.resolveOffsets Wait.resolveLive \
+  Wait.Example.beforeEscape Wait.Example.afterLast \
+  Wait.vtFeed Wait.prefixLength Wait.waitPredicate Wait.filteredAppend Wait.extendWriter \
+  Wait.pushTurn Wait.pushText Wait.emptyWriter Wait.combinePush Wait.Example.splitColor
 
 for dep in schemars serde serde_json; do
   externs+=(--extern "$dep=$(metadata "$dep")")

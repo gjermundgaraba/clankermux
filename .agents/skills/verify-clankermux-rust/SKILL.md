@@ -21,7 +21,7 @@ On each change run:
 .agents/skills/verify-clankermux-rust/check.sh
 ```
 
-[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment, wait, VT, protocol and native snapshot sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [wait positions](Wait.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
+[The check](check.sh) prints its working directory and source hashes. It copies the stream, attachment, wait, VT, protocol and native snapshot sources and builds proto from the lockfile with Rust’s intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks [the stream](Proof.lean), [wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [one replay turn](Frames.lean), [a batch of turns](Batch.lean), [binary frames](Protocol.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean). The check also runs a Rust probe of every possible tag and an output frame.
 
 Inspect Model/Types.lean and Model/Funs.lean there, not the unused external templates. Check that `proto.limits.cap` has a body in Funs.lean and that `markers_after` calls it. Look for `stream.Stream.impl.latest_seq` as well as the counter field. Require a zero exit and all named audits with only propext, Classical.choice and Quot.sound. On failure check the tool versions and Model.log, Wire.log or Plain.log before interpreting a proof error. To restart a failed setup, change pins or reclaim space, remove only this checkout's generated `.evidence/verify-clankermux-rust/` when idle. Set up again if the checkout moves.
 
@@ -67,7 +67,7 @@ The replay theorem combines the extracted stream methods at one state. It checks
 
 ### Wait positions
 
-A match in filtered text points back into the raw byte stream. Check [wait.rs](../../../crates/server/src/wait.rs) against [Waited](../../../PROTOCOL.md#control). [The extraction](plain.py) takes the Plain fields, `offset_of` and the two assignments in `Waiter::resolve` verbatim. Inspect plain.rs and Model/Funs.lean. The adapter receives match indices instead of running a search, supplies the next raw offset (`scanned`) and Plain state and returns the two computed offsets. The digest guards the excluded context, including writers, the match consumer and tests. Review those before updating it.
+A match in filtered text points back into the raw byte stream. Check [wait.rs](../../../crates/server/src/wait.rs) against [Waited](../../../PROTOCOL.md#control). [The extraction](plain.py) takes the Plain fields, `push`, `offset_of` and the two assignments in `Waiter::resolve` verbatim. Inspect plain.rs and Model/Funs.lean. The adapter receives match indices instead of running a search, supplies the next raw offset (`scanned`) and Plain state and returns the two computed offsets. The digest guards the excluded context, including trimming, the match consumer and tests. Review those before updating it.
 
 Pair each byte of nonempty plain text with an increasing raw position below `scanned`. Assume ordered runs with a start for the first byte and no starts beyond the last. Within a run starting at plain index i and raw position R, the position of byte j is R + (j − i). Adjacent runs need not have gaps. Empty text has no runs.
 
@@ -78,7 +78,22 @@ Pair each byte of nonempty plain text with an increasing raw position below `sca
 | `Wait.resolveOffsets` | For a nonempty match [i, j), report `raw(i)` and resume at `raw(j − 1) + 1`. Resuming at the next kept byte would skip intervening control bytes. A zero-width match repeats the position twice. On empty text both positions equal `scanned`. |
 | `Wait.resolveLive` | Applying `seq_at` to the resume offset on any reachable live stream gives the evicted count plus all retained markers up to and including that position. |
 
-This checks the mapping given a valid run table, not its construction, trimming or gap reset. It does not verify text or regex matching, conversion to strings, the live or parked branch of `at`, retention at lookup time, timing or notification.
+These claims assume a valid run table. The next checks cover its construction. They do not cover trimming, gap reset, text or regex matching, string conversion, the live or parked branch of `at`, retention at lookup time, timing or notification.
+
+### Filtering output for waits
+
+Compare [vt.rs](../../../crates/server/src/vt.rs) with [Plain::push](../../../crates/server/src/wait.rs). The proof compares the optimized Rust loop with a rule that processes one byte at a time. It keeps a byte and its raw position only when the scanner returns Text and the byte is tab, LF, 32–126 or 128–255. This is a byte rule, not Unicode validation or a claim that the result matches the rendered screen.
+
+| Claim | Result |
+| --- | --- |
+| `Wait.vtFeed` | For each scanner state and byte, the actual call returns the specified classification and next state. This includes reprocessing a byte after ESC inside a control string. |
+| `Wait.prefixLength`, `Wait.waitPredicate` | For any total pure predicate, the two loops return the length of the longest accepted prefix. The wait closure accepts exactly the byte set above. |
+| `Wait.emptyWriter` | The derived default starts in Ground, with empty text, no runs, no next kept position and zero searched bytes. |
+| `Wait.pushTurn`, `Wait.extendWriter` | Each nonempty iteration advances within the input. A kept run preserves the mapping, whether it extends an old run or starts a new one. |
+| `Wait.pushText` | One push appends exactly the scalar result, including raw positions, preserves the mapping and the searched count and leaves the specified scanner state. |
+| `Wait.filteredAppend`, `Wait.combinePush` | Consecutive pushes without trimming compose, including across a partial escape sequence. No claim of identical physical run tables. |
+
+Start at the next raw offset. In addition to the run mapping, require next_kept to be absent on empty text and one past the last kept byte otherwise. The initial byte count plus input length must fit usize and the initial raw offset plus input length must fit u64. The [model](Model/FunsExternal.lean) assumes an empty default vector, successful reservation under the count bound, Option equality via the supplied comparator, complete fixed-size chunks and a left fold that threads closure state. It does not cover allocation, byte capacity or layout limits.
 
 ### Frame ordering
 
@@ -236,5 +251,9 @@ For `SnapshotExample.firstReady`, follow a ten-byte envelope with two empty READ
 For `SnapshotExample.lookahead`, use an empty PAGE, an empty unknown record (11) and a FINISH declaring one byte. Poll from zero. With 29 bytes expect None, with 30 expect 20. Try consuming the lookahead header: 30 is wrong. Change FINISH to placements (10): at 30 bytes expect None, at 31 expect 31. Check both cases directly in Rust.
 
 For the two wait examples, start at 100 and send `a`, ESC, `[31m`, `b`, CR. Match a alone: expect (100, 101), not (100, 106). Use the position of the next kept byte as the resume offset to break `Wait.Example.beforeEscape`. An empty match at the end gives (107, 107), not (108, 108), as in `Wait.Example.afterLast`. Change the partition comparison to strict less-than. Check the second byte at a run boundary and the first byte, where a zero count makes the subtraction fail. With only ESC and `[31m` from 100, expect (105, 105) without a lookup.
+
+In `Wait.Example.splitColor`, split the example above after ESC and the opening bracket. Expect the same bytes and positions. Reset the scanner at the split to break it. Try setting next_kept to the end of the entire chunk. With A and CR at 50 followed by B at 52, B must map to 52, not 51. Test the prefix loops with 64 x bytes and replace the byte at index 16, 17 or 18 with CR. The first x is processed separately. Only the CR should disappear.
+
+Feed two ESC bytes from Ground: expect Escape then Sequence. Return Sequence for the first ESC and check the classification directly. The wait text stays empty either way, but the [tail reader](../../../crates/server/src/read.rs) uses Escape to interrupt pending UTF-8. The bytes C3 1B 5B 6D A9 must not join into é.
 
 A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and advance the sync revision only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.
