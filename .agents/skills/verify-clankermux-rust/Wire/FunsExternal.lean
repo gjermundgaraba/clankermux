@@ -1,0 +1,39 @@
+module
+public import Wire.Types
+@[expose] public section
+open Aeneas Aeneas.Std Result proto
+
+def core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+    (T : Type) (_ : Option Never) : Result (Option T) := ok none
+
+def core.slice.Slice.split_at_checked {T : Type} (s : Slice T) (n : Std.Usize) :
+    Result (Option (Slice T × Slice T)) := do
+  if n.val ≤ s.length then
+    let parts ← core.slice.Slice.split_at s n
+    ok (some parts)
+  else ok none
+
+def tagType (b : Std.U8) : Option frame.FrameType :=
+  match b.val with
+  | 0x01 => some .Hello
+  | 0x02 => some .Request
+  | 0x10 => some .Open
+  | 0x11 => some .Input
+  | 0x12 => some .Viewport
+  | 0x13 => some .Close
+  | 0x81 => some .Welcome
+  | 0x82 => some .Reply
+  | 0x83 => some .Event
+  | 0x8f => some .Error
+  | 0x90 => some .Attached
+  | 0x91 => some .Snapshot
+  | 0x92 => some .SnapshotReady
+  | 0x93 => some .SnapshotEnd
+  | 0x94 => some .Output
+  | 0x95 => some .Resized
+  | 0x96 => some .Exited
+  | 0x97 => some .Gap
+  | 0x99 => some .Closed
+  | _ => none
+
+def frame.FrameType.from_u8 (b : Std.U8) := ok (tagType b)
