@@ -17,12 +17,6 @@ def std.sync.poison.PoisonError.Insts.CoreFmtDebug.fmt := core.fmt.DebugUnit.fmt
 
 def alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq (s : String) (t : Str) :=
   ok (if h : s.toByteArray.size ≤ Std.U32.max then decide (toStr s h = t) else false)
-def core.option.Option.Insts.CoreCmpPartialEqOption.eq {T : Type _}
-    (cmp : core.cmp.PartialEq T T) : Option T → Option T → Result Bool
-  | some a, some b => cmp.eq a b
-  | none, none => ok true
-  | _, _ => ok false
-
 def U32.Insts.CoreHashHash.hash {H : Type} (_ : core.hash.Hasher H) (_ : Std.U32) (_ : H) :
     Result H := fail .undef
 def std.hash.random.DefaultHasher.Insts.CoreHashHasher.finish (_ : Unit) : Result Std.U64 :=

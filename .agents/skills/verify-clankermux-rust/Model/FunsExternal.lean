@@ -116,13 +116,6 @@ def alloc.vec.Vec.reserve {T : Type} (_ : Type) (v : alloc.vec.Vec T) (n : Std.U
     Result (alloc.vec.Vec T) :=
   if v.val.length + n.val ≤ Std.Usize.max then ok v else fail .panic
 
-def core.option.Option.Insts.CoreCmpPartialEqOption.eq
-    {T : Type _} (cmp : core.cmp.PartialEq T T) :
-    Option T → Option T → Result Bool
-  | none, none => ok true
-  | some x, some y => cmp.eq x y
-  | _, _ => ok false
-
 def alloc.vec.Vec.Insts.CoreDefaultDefault.default (T : Type _) :
     Result (alloc.vec.Vec T) := ok (alloc.vec.Vec.new T)
 

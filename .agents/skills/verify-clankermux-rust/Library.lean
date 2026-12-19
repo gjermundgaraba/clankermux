@@ -17,6 +17,13 @@ def core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residu
 def Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from (i : Std.U64) :=
   core.num.tryFromUScalar .Usize i
 
+def core.option.Option.Insts.CoreCmpPartialEqOption.eq
+    {T : Type _} (cmp : core.cmp.PartialEq T T) :
+    Option T → Option T → Result Bool
+  | none, none => ok true
+  | some x, some y => cmp.eq x y
+  | _, _ => ok false
+
 def alloc.string.String.new : Result String := ok ""
 def alloc.string.String.Insts.CoreCloneClone.clone (s : String) : Result String := ok s
 

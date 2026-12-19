@@ -1,4 +1,5 @@
 module
+public import Model.Types
 public import Aeneas
 @[expose] public section
 open Aeneas.Std

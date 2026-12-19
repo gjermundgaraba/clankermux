@@ -269,6 +269,7 @@ audit Access RustString.toStr_inj V2.Method.listed V2.Method.uniqueNames V2.Meth
   V2.ErrorCode.listed V2.ErrorCode.uniqueNames V2.ErrorCode.keeps_iff \
   Admission.minimum Admission.state Admission.permits Admission.localSend Admission.write Admission.opening \
   Admission.errorName Admission.keep Admission.admit Admission.trace Admission.Example.choices
+printf 'import Access\nimport Reconnect\nimport StreamProof\n' | lean -DwarningAsError=true --stdin
 
 mkdir History
 cp "$skill/History/FunsExternal.lean" History/

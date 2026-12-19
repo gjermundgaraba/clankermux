@@ -199,12 +199,12 @@ theorem watchReadOnly (scope : Option String) (s : String) (r effective : Bool)
   unfold openDecision at h
   split at h <;> simp_all
 
-theorem localOnly (scope : Option String) (s : String)
-    (first second : Nat) (other : first ≠ second) (views : Nat → List OpenHandle)
-    (empty : views first = []) (id : Int) :
-    let changed := fun i => if i = second then [OpenHandle.mk (some s) false false false] else views i
-    admit (.interact scope) (changed first) ⟨id, "send", some s⟩ = .reject id .readOnly := by
-  simp [admit, other, empty, sameConnection]
+theorem localOnly (s : String) (id : Int) :
+    let a := Authority.interact (some s)
+    let r := RequestHead.mk id "send" (some s)
+    admit a [] r = .reject id .readOnly ∧
+      admit a [⟨some s, false, false, false⟩] r = .dispatch id := by
+  simp [admit, sameConnection]
 
 end Access
 end V2
