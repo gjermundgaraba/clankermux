@@ -22,6 +22,7 @@ rules=(
   Finality Limits Wire
   Stream
   Errors Access
+  Log
   Size
 )
 for rule in "${rules[@]}"; do

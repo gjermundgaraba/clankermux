@@ -143,11 +143,14 @@ audit() {
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
           $claim == Admission.errorName || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
-          $claim == kindFrameType || $claim == frameTypeKind ]]; then
+          $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
     elif [[ $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
           $claim == V2.ErrorCode.keeps_iff || $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
+          $claim == V2.Log.known || $claim == V2.Log.incompleteRecord || $claim == V2.Log.zeroBytes ||
+          $claim == V2.Log.unsavedSignal || $claim == V2.Log.fullWindow || $claim == V2.Log.invalidFirst ||
+          $claim == V2.Log.noResult ||
           $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
           $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
@@ -155,6 +158,7 @@ audit() {
           $claim == V2.StreamExample.skipped ]]; then
       axioms="propext"
     elif [[ $claim == V2.exitIsFinal || $claim == V2.run_append ||
+          $claim == V2.Log.noAdvance ||
           $claim == V2.wordRoundTrip || $claim == V2.bytesRoundTrip || $claim == seqPredicate ||
           $claim == V2.History.Genuine.mark || $claim == V2.History.Delivers.write ||
           $claim == V2.History.Delivers.mark || $claim == V2.History.Delivers.agree ||
@@ -307,17 +311,28 @@ audit Commands History.current History.currentOutput History.currentNone History
 
 mkdir Log
 cp "$skill"/Log/{TypesExternal,FunsExternal}.lean Log/
-cp "$skill/Follow.lean" .
+cp "$skill"/{Follow,LogRefinement,Record}.lean .
 extract Log \
+  --start-from crate::read::record --opaque crate::log::completion --opaque crate::log::internal \
+  --opaque crate::log::_::join --opaque crate::read::_::new --opaque crate::read::_::run \
+  --start-from crate::read::_::follow --opaque crate::follow::_::has_changed --opaque crate::follow::_::borrow \
+  --include core::option::_::clone \
   --start-from crate::progress --start-from crate::guard --opaque crate::open \
   --opaque crate::internal --opaque crate::base64::engine::general_purpose::_::encode \
   --include core::option::_::is_some_and --include core::option::_::map_or \
   --include proto::limits::cap --include proto::message::TAIL_MAX_BYTES --include proto::message::_::clone -- \
-  --crate-name entry --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" follow.rs
+  --crate-name logcheck --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" follow.rs
 translate Log TypesExternal Types FunsExternal Funs
 audit Follow Follow.parameters Follow.exitCopies Follow.missing Follow.metadata Follow.past Follow.mismatch \
   Follow.delivery Follow.payloadBytes Follow.Example.lastTwo Follow.Example.signal Follow.Example.failed \
   Follow.Example.empty Follow.Example.truncated Follow.Example.pastRecorded
+audit LogRefinement Follow.sharedExit V2.Log.known V2.Log.interval V2.Log.readable V2.Log.suffix V2.Log.noAdvance \
+  V2.Log.incompleteRecord V2.Log.previousByte V2.Log.readBoth Follow.noData Follow.byteValue \
+  Follow.data Follow.result Follow.completionCopies Follow.checked Follow.Example.unsavedSignal \
+  V2.Log.noResult V2.Log.invalidFirst V2.Log.zeroBytes V2.Log.unsavedSignal V2.Log.fullWindow
+audit Record Record.completed Record.launch Record.selection Record.Example.crlf \
+  Record.Example.overBudget Record.Example.damaged Record.Example.missing
+printf 'import Access\nimport StreamProof\nimport Record\n' | lean -DwarningAsError=true --stdin
 
 mkdir Plain
 cp "$skill/Plain/FunsExternal.lean" Plain/

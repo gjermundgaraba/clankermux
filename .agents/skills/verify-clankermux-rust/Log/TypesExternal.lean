@@ -1,7 +1,9 @@
 module
+public import Gate.Types
 public import Aeneas
 @[expose] public section
 open Aeneas Aeneas.Std Result
+namespace logcheck
 
 abbrev core.io.error.Error := String
 abbrev std.fs.Metadata := Std.U64
@@ -11,3 +13,5 @@ structure std.fs.File where
   damaged : Option (Slice Std.U8)
 abbrev std.path.Path := core.result.Result std.fs.File core.io.error.Error
 abbrev std.path.PathBuf := std.path.Path
+
+end logcheck
