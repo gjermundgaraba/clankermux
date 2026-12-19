@@ -509,6 +509,8 @@ Apply the write bounds at every step. The proofs don't establish that callers en
 
 ## Challenge the claims
 
+Passing a projected record unchanged does not prove that its fields match the source. At each conversion, check the original named fields with asymmetric values (81×24, 9×19 cells, distinct profile colors). Change only the projection: swapping the axes in `ResizeControl.pushed` or the colors in `Sizing.profile` must break the corresponding proof.
+
 Challenge the model separately. In `as_slices`, replace both uses of `q.splitAt` with `(min q.splitAt 1)`. The pieces still join correctly and the two-byte example still works, but `ringSplit` must fail: a three-byte ring can no longer split after its second byte. Restore the model.
 
 In a disposable checkout change one thing at a time in stream.rs, limits.rs or attach.rs. Re-extract with the check above. Confirm the corresponding failure against Rust, then restore and rerun both checks.

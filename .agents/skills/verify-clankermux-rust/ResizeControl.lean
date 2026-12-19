@@ -162,19 +162,23 @@ theorem tick (s : Session) (l : Live) (p : Pending) (h : l.pending = some p)
     (fresh : s.trace.target = none) :
     let w := V2.Size.Window.mk (Sizing.before s) (l.pending.map Sizing.pending) l.timer_running
     let running := s.exited_at.isNone
+    let expected : resize_order.proto.message.Viewport :=
+      { size := { cols := p.report.size.cols, rows := p.report.size.rows,
+                  cell_width := p.report.size.cell_width, cell_height := p.report.size.cell_height }
+        profile := p.report.profile }
     ∃ rest changed out,
       wake l = ok (some p, rest) ∧ rest.timer_running = false ∧
       ({s with body := .Live rest} : Session).apply_report p.report (.Attachment p.from) =
         ok (changed, out) ∧
       resize_order.tick ⟨none, changed⟩ (some (pushed p)) =
         ok (w.notify running s.trace.resized,
-          ⟨some ((pushed p).report, .Attachment p.from), changed⟩) := by
-  intro w running
+          ⟨some (expected, .Attachment p.from), changed⟩) := by
+  intro w running expected
   have decision (a : Bool) :
       resize_order.tick ⟨none, a⟩ (some (pushed p)) =
-        ok (a || p.recorded, ⟨some ((pushed p).report, .Attachment p.from), a⟩) := by
+        ok (a || p.recorded, ⟨some (expected, .Attachment p.from), a⟩) := by
     cases a <;> simp [resize_order.tick, resize_order.Notification.apply_report, read_discriminant,
-      resize_order.tick.closure.Insts.CoreOpsFunctionFnOnceTuplePendingBool.call_once, massert, pushed]
+      resize_order.tick.closure.Insts.CoreOpsFunctionFnOnceTuplePendingBool.call_once, massert, pushed, size, expected]
   cases obs : s.exited_at with
   | none =>
     rw [← obs]
