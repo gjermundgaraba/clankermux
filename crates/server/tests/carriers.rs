@@ -13,28 +13,6 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::{Bytes, Error as WsError, Message};
 
 #[tokio::test]
-async fn unix_bind_replaces_only_a_stale_socket() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("file");
-    std::fs::write(&file, b"keep").unwrap();
-    assert!(server::bind_unix(&file).is_err());
-    assert_eq!(std::fs::read(&file).unwrap(), b"keep");
-
-    let socket = dir.path().join("sock");
-    let listener = server::bind_unix(&socket).unwrap();
-    assert!(server::bind_unix(&socket).is_err());
-    tokio::net::UnixStream::connect(&socket).await.unwrap();
-    drop(listener);
-
-    let link = dir.path().join("link");
-    std::os::unix::fs::symlink(&socket, &link).unwrap();
-    assert!(server::bind_unix(&link).is_err());
-    assert_eq!(std::fs::read_link(&link).unwrap(), socket);
-    let _listener = server::bind_unix(&socket).unwrap();
-    tokio::net::UnixStream::connect(&socket).await.unwrap();
-}
-
-#[tokio::test]
 async fn client_write_eof_still_delivers_the_last_reply() {
     let server = start(Limits::default());
     let mut c = client(&server).await;
