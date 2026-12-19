@@ -18,13 +18,14 @@ case ${1-} in
 esac
 mkdir -p "$out/V2"
 export LEAN_PATH=$out
-lean -DwarningAsError=true -o "$out/V2/Finality.olean" V2/Finality.lean
-lean -DwarningAsError=true --run Export.lean > "$work/finality.json" || {
-  cat "$work/finality.json" >&2
-  exit 1
-}
-if [[ ${1-} == --write ]]; then
-  cp "$work/finality.json" V2/finality.json
-else
-  diff -u V2/finality.json "$work/finality.json"
-fi
+for rule in Finality Wire; do
+  lean -DwarningAsError=true -o "$out/V2/$rule.olean" "V2/$rule.lean"
+done
+lean -DwarningAsError=true --run Export.lean "$work"
+for export in finality frames; do
+  if [[ ${1-} == --write ]]; then
+    cp "$work/$export.json" "V2/$export.json"
+  else
+    diff -u "V2/$export.json" "$work/$export.json"
+  fi
+done

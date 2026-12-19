@@ -1,12 +1,41 @@
-import Wire.Funs
-import Wire.TagTable
+module
+public import OptimizedWire.Funs
+public import V2.Wire
+@[expose] public section
 
 open Aeneas Aeneas.Std Result
 namespace Lookup
 
-open proto.frame
-open proto.core.iter.adapters.copied.Copied.Insts
+open Optimized.frame
+open Optimized.core.iter.adapters.copied.Copied.Insts
 open FrameType.from_u8.closure.Insts
+
+def kind : FrameType → V2.FrameKind
+  | .Hello => .hello
+  | .Request => .request
+  | .Open => .open
+  | .Input => .input
+  | .Viewport => .viewport
+  | .Close => .close
+  | .Welcome => .welcome
+  | .Reply => .reply
+  | .Event => .event
+  | .Error => .error
+  | .Attached => .attached
+  | .Snapshot => .snapshot
+  | .SnapshotReady => .snapshotReady
+  | .SnapshotEnd => .snapshotEnd
+  | .Output => .output
+  | .Resized => .resized
+  | .Exited => .exited
+  | .Gap => .gap
+  | .Closed => .closed
+
+theorem discriminant (t : FrameType) : (read_discriminant t : Std.U8).bv = (kind t).tag := by
+  cases t <;> rfl
+
+theorem allKinds : FrameType.ALL.val.map kind = V2.FrameKind.all := by
+  simp [FrameType.ALL, kind, V2.FrameKind.all]
 
 private theorem search (b : Std.U8) (s : Slice FrameType) (i : Nat) (xs : List FrameType)
     (h : s.val.drop i = xs) :
@@ -46,20 +75,18 @@ private theorem search (b : Std.U8) (s : Slice FrameType) (i : Nat) (xs : List F
     · simp [hit]
       exact ih (i+1) ht
 
-theorem lookupByte (b : Std.U8) : FrameType.from_u8 b = ok (tagType b) := by
+theorem lookupByte (b : Std.U8) :
+    ∃ found, FrameType.from_u8 b = ok found ∧ found.map kind = V2.decodeTag b.bv := by
   simp only [FrameType.from_u8, core.slice.iter.Iter.new, core.slice.Slice.iter, bind_ok]
   rw [search b FrameType.ALL 0 FrameType.ALL.val (by rfl)]
-  cases h : FrameType.ALL.val.find? (fun t => read_discriminant t = b) with
-  | some t =>
-    have matchTag := List.find?_some h
-    have ht : tag t = b := of_decide_eq_true matchTag
-    rw [(protocolTags b t).mpr ht]
-  | none =>
-    cases ht : tagType b with
-    | none => rfl
-    | some t =>
-      have listed : t ∈ FrameType.ALL.val := by cases t <;> simp [FrameType.ALL]
-      have hn := List.find?_eq_none.mp h t listed
-      exact False.elim (hn (decide_eq_true ((protocolTags b t).mp ht)))
+  refine ⟨_, rfl, ?_⟩
+  rw [V2.decodeTag, ← allKinds, List.find?_map]
+  have same : (fun t : FrameType => decide (read_discriminant t = b)) =
+      ((fun k : V2.FrameKind => k.tag == b.bv) ∘ kind) := by
+    funext t
+    apply Bool.eq_iff_iff.mpr
+    simp [← discriminant]
+    exact ⟨congrArg U8.bv, congrArg (@UScalar.mk UScalarTy.U8)⟩
+  rw [same]
 
 end Lookup
