@@ -222,18 +222,19 @@ theorem cursor {l xs d s} (h : Valid l xs d s) (bound : xs.length < Std.U64.max)
 
 open scoped Classical in
 theorem subscribe {r : Registry} {xs d s} (h : Valid r.config.limits xs d s)
-    (bound : xs.length < Std.U64.max) (first : Bool) (after : Std.U64) (incarnation : String) :
-    let out := r.subscribe s first after incarnation
+    (bound : xs.length < Std.U64.max) (first : Bool) (after : Std.U64) (incarnation : String)
+    (page : proto.message.Page) :
+    let out := r.select s first ⟨some after, some incarnation⟩ page
     if first = false ∨ (incarnation = r.incarnation ∧ xs.length < after.val) then
-      ∃ message, out = ok (.Err (.InvalidRequest, message), none)
+      ∃ message, out = ok (.Err (.InvalidRequest, message), none, first)
     else
       ∃ oldest latest : Std.U64, oldest.val = d + 1 ∧ latest.val = xs.length ∧
         if incarnation = r.incarnation ∧ fits r.config.limits (xs.drop after.val) then
-          out = ok (.Ok ⟨none, none, oldest, latest, some false⟩, some after)
+          out = ok (.Ok ⟨none, none, oldest, latest, some false⟩, some after, first)
         else
-          out = ok (.Ok ⟨none, none, oldest, latest, some true⟩, none) := by
+          out = ok (.Ok ⟨none, none, oldest, latest, some true⟩, none, first) := by
   obtain ⟨oldest, latest, cur, ov, lv⟩ := cursor h bound
-  simp only [Registry.subscribe, cur, bind_ok, alloc.string.String.Insts.CoreCmpPartialEqString.eq]
+  simp only [Registry.select, cur, bind_ok, alloc.string.String.Insts.CoreCmpPartialEqString.eq]
   cases first
   · simp [alloc.string.String.Insts.CoreConvertFromShared0Str.from]
   by_cases same : incarnation = r.incarnation
@@ -250,13 +251,13 @@ theorem subscribe {r : Registry} {xs d s} (h : Valid r.config.limits xs d s)
 
 namespace Example
 
-private def registry : Registry :=
+def registry : Registry :=
   let z := 0#u64
   ⟨⟨⟨4#u64, z, z, z, z, z, z, z, z, z, z, z, z, z, 3#u64, z⟩⟩, "live"⟩
 
-private def pair : Frame := .from [1#u8, 2#u8] (by scalar_tac)
-private def four : Frame := .from [3#u8, 4#u8, 5#u8, 6#u8] (by scalar_tac)
-private def three : Frame := .from [7#u8, 8#u8, 9#u8] (by scalar_tac)
+def pair : Frame := .from [1#u8, 2#u8] (by scalar_tac)
+def four : Frame := .from [3#u8, 4#u8, 5#u8, 6#u8] (by scalar_tac)
+def three : Frame := .from [7#u8, 8#u8, 9#u8] (by scalar_tac)
 
 private theorem append {xs d s} (h : Valid registry.config.limits xs d s)
     (short : xs.length ≤ 3) (b : Frame) (small : b.val.length ≤ 4) :
@@ -265,16 +266,16 @@ private theorem append {xs d s} (h : Valid registry.config.limits xs d s)
   simp [fits, registry] at bound
   apply emit h <;> simp [registry] <;> scalar_tac
 
-theorem replay :
+theorem replay (page : proto.message.Page) :
     ∃ a b c e f oldest latest, journal.init = ok a ∧
       registry.emit a pair = ok b ∧ registry.emit b pair = ok c ∧
       registry.emit c four = ok e ∧ e.retained_bytes.val = 8 ∧
       registry.emit e three = ok f ∧ f.retained.items.map Prod.snd = [four, three] ∧
       oldest.val = 3 ∧ latest.val = 4 ∧
-      registry.subscribe f true 1#u64 "live" =
-        ok (.Ok ⟨none, none, oldest, latest, some true⟩, none) ∧
-      registry.subscribe f true 2#u64 "live" =
-        ok (.Ok ⟨none, none, oldest, latest, some false⟩, some 2#u64) := by
+      registry.select f true ⟨some 1#u64, some "live"⟩ page =
+        ok (.Ok ⟨none, none, oldest, latest, some true⟩, none, true) ∧
+      registry.select f true ⟨some 2#u64, some "live"⟩ page =
+        ok (.Ok ⟨none, none, oldest, latest, some false⟩, some 2#u64, true) := by
   obtain ⟨a, start, v⟩ := initial registry.config.limits
   obtain ⟨b, _, first, vb⟩ := append v (by simp) pair (by simp [pair])
   obtain ⟨c, _, second, vc⟩ := append vb (by simp) pair (by simp [pair])
@@ -287,8 +288,8 @@ theorem replay :
   simp [fits, total, registry, pair, four, three] at hit miss fit
   have kd : d = 2 := by omega
   have kk : k = 0 := by omega
-  have gap := subscribe vf (by simp; scalar_tac) true 1#u64 "live"
-  have play := subscribe vf (by simp; scalar_tac) true 2#u64 "live"
+  have gap := subscribe vf (by simp; scalar_tac) true 1#u64 "live" page
+  have play := subscribe vf (by simp; scalar_tac) true 2#u64 "live" page
   simp [registry, fits, total, pair, four, three] at gap play
   obtain ⟨oldest, x, latest, y, g⟩ := gap
   obtain ⟨i, u, j, w, p⟩ := play

@@ -19,6 +19,7 @@ reviewed = {
     ],
     "Model": [
         ("entry::roots", "peekable", deque, "TraitDefault"),
+        ("entry::journal::replay_events", "filter", deque, "TraitDefault"),
         ("entry::size::Session::smallest", "filter_map", slice_iter, "TraitDefault"),
         ("entry::size::Session::smallest", "fold", "core::iter::adapters::filter_map::FilterMap", "TraitImpl"),
         ("entry::size::Session::decide", "any", slice_iter, "TraitImpl"),

@@ -1,5 +1,6 @@
 from hashlib import sha256
 from pathlib import Path
+import re
 
 source = Path("registry.rs").read_bytes()
 
@@ -20,23 +21,30 @@ terminal = at(b"    fn terminal(&self, id:")
 cursor = at(b"    fn cursor(")
 registry = at(b"impl Registry {\n    pub fn new(")
 bounds = at(b"        let (oldest, latest) = state.cursor();")
-params = at(b"        let (result, replay) = match ")
-paired = at(b"            (Some(after), Some(incarnation)) => {")
-missing = at(b"            }\n            _ => {\n                let message = \"after and incarnation")
+page_read = at(b"                let page = self.page_of(&state, None);")
+response = at(b"        match result {")
+loop = at(b"            for (_, bytes) in state.retained.iter().filter(")
+register = at(b"        state.subscribers.push(")
+page_of = at(b"    fn page_of(")
 increment = at(b"        state.seq ")
 encode = at(b"        let bytes = encode_json_frame(FrameType::Event,")
 retain = at(b"        state.retained_bytes ")
 batch = at(b"    pub fn emit_all(")
-points = [cap, page, state, sessions, seq, terminal, cursor, registry, bounds, params,
-          paired, missing, increment, encode, retain, batch]
+points = [cap, page, state, sessions, seq, terminal, cursor, registry, bounds, page_read,
+          response, loop, register, page_of, increment, encode, retain, batch]
 if points != sorted(set(points)):
     raise SystemExit("Review the order of registry.rs fields and event handling")
-decision = source.index(b"\n", paired) + 1
+after_page = source.index(b"\n", page_read) + 1
+end_loop = register - len(b"        }\n")
+
+control = Path("control.rs").read_bytes()
+dispatch = control[control.index(b"\npub fn dispatch("):control.index(b"\nfn cancel(")]
+call, = re.findall(rb"^            \*subscribed \|?= registry\.subscribe\(writer, id, p, !\*subscribed\);$", dispatch, re.M)
 context = (source[:cap] + source[page:state] + source[sessions:seq] + source[terminal:cursor]
-           + source[registry:bounds] + source[params:decision] + source[missing:increment]
-           + source[encode:retain] + source[batch:])
-if sha256(context).hexdigest() != "fcb906792021b9a32f2ae7d79eff858550c95a121fcf0f42eea0b3a90d2ef9a6":
-    raise SystemExit("Review registry.rs around event retention and replay before updating the digest")
+           + source[registry:increment]
+           + source[encode:retain] + source[batch:] + dispatch.replace(call, b"", 1))
+if sha256(context).hexdigest() != "f45e851d0de23194a7b55826178f2d879eceb2b89fc7b9e8db28e57f351bc9d7":
+    raise SystemExit("Review registry.rs and control.rs, including selection, writer clones and replay returns")
 
 Path("journal.rs").write_bytes(
     b"""use std::collections::VecDeque;
@@ -55,12 +63,49 @@ impl Registry {
 """
     + source[increment:encode]
     + source[retain:batch]
-    + b"""    fn subscribe(&self, state: &State, first: bool, after: u64, incarnation: String)
-            -> (Result<Subscribed, (ErrorCode, String)>, Option<u64>) {
+    + b"""    fn select(&self, state: &State, first: bool, params: proto::SubscribeParams, page: proto::Page)
+            -> (Result<Subscribed, (ErrorCode, String)>, Option<u64>, bool) {
 """
-    + source[bounds:params]
-    + source[decision:missing]
-    + b"""    }
+    + source[bounds:page_read] + source[after_page:response]
+    + b"""        (result, replay, first)
+    }
+
+    fn subscribe(&self, writer: &mut Writer, id: i64, params: proto::SubscribeParams, first: bool,
+                 state: &State, page: proto::Page, subscribers: &mut Vec<Writer>) -> bool {
+        let (result, replay, first) = self.select(state, first, params, page);
+"""
+    + source[response:loop]
+    + b"""            if !replay_events(state, after, writer) {
+                return false;
+            }
+"""
+    + source[end_loop:register]
+    + source[register:page_of].replace(b"state.subscribers", b"subscribers", 1)
+    + b"""}
+
+fn replay_events(state: &State, after: u64, writer: &mut Writer) -> bool {
+"""
+    + source[loop:end_loop]
+    + b"""    true
 }
+
+enum Call {
+    Reply(i64, Subscribed),
+    Reject(i64, ErrorCode),
+    Send(Vec<u8>),
+}
+struct Writer { id: u64, trace: VecDeque<Call>, remaining: VecDeque<()> }
+impl Clone for Writer {
+    fn clone(&self) -> Writer { unreachable!() }
+}
+impl Writer {
+    fn reply(&mut self, _id: i64, _result: Subscribed) { unreachable!() }
+    fn reject(&mut self, _id: i64, _fail: (ErrorCode, String)) { unreachable!() }
+    fn send(&mut self, _bytes: Vec<u8>) -> bool { unreachable!() }
+}
+
+fn request(registry: &Registry, writer: &mut Writer, id: i64, p: proto::SubscribeParams,
+           subscribed: &mut bool, state: &State, page: proto::Page, subscribers: &mut Vec<Writer>) {
 """
+    + call.removesuffix(b");") + b", state, page, subscribers);\n}\n"
 )
