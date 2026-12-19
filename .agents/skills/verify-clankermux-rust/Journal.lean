@@ -9,23 +9,23 @@ abbrev Queue := VecDeque Item alloc.alloc.Global
 
 def total (xs : List Frame) : Nat := (xs.map (fun b => b.val.length)).sum
 
-def fits (l : proto.limits.Limits) (xs : List Frame) : Prop :=
+def fits (l : entry.proto.limits.Limits) (xs : List Frame) : Prop :=
   xs.length ≤ l.events.val ∧ total xs ≤ 2 * l.max_frame.val
 
-def least (l : proto.limits.Limits) (xs : List Frame) (d : Nat) : Prop :=
+def least (l : entry.proto.limits.Limits) (xs : List Frame) (d : Nat) : Prop :=
   d ≤ xs.length ∧ ∀ k, fits l (xs.drop k) ↔ d ≤ k
 
 def numbered (xs : List Item) (d : Nat) : Prop :=
   ∀ i : Nat, ∀ h : i < xs.length, xs[i].1.val = d + i + 1
 
-structure Valid (l : proto.limits.Limits) (xs : List Frame) (d : Nat) (s : State) : Prop where
+structure Valid (l : entry.proto.limits.Limits) (xs : List Frame) (d : Nat) (s : State) : Prop where
   seq : s.seq.val = xs.length
   exactBytes : s.retained_bytes.val = total (xs.drop d)
   frames : s.retained.items.map Prod.snd = xs.drop d
   numbers : numbered s.retained.items d
   minimal : least l xs d
 
-private theorem evictStep (l : proto.limits.Limits) (q : Queue) (i : Std.Usize)
+private theorem evictStep (l : entry.proto.limits.Limits) (q : Queue) (i : Std.Usize)
     (size : i.val = total (q.items.map Prod.snd)) (count : q.items.length ≤ Std.Usize.max)
     (room : 2 * l.max_frame.val ≤ Std.U64.max) :
     (fits l (q.items.map Prod.snd) ∧ Registry.emit_loop.body l q i = ok (ControlFlow.done (q, i))) ∨
@@ -56,7 +56,7 @@ private theorem evictStep (l : proto.limits.Limits) (q : Queue) (i : Std.Usize)
     unfold alloc.vec.Vec.len at diff
     split_ifs <;> first | omega | simp [VecDeque.pop_front, h, diff]
 
-private theorem leastZero (l : proto.limits.Limits) (xs : List Frame) (h : fits l xs) :
+private theorem leastZero (l : entry.proto.limits.Limits) (xs : List Frame) (h : fits l xs) :
     least l xs 0 := by
   refine ⟨Nat.zero_le _, fun k => iff_of_true ⟨?_, ?_⟩ (Nat.zero_le k)⟩
   · rw [List.length_drop]
@@ -67,7 +67,7 @@ private theorem leastZero (l : proto.limits.Limits) (xs : List Frame) (h : fits 
     have := List.sum_take_add_sum_drop (xs.map (fun b => b.val.length)) k
     omega
 
-theorem evict (l : proto.limits.Limits) (q : Queue) (i : Std.Usize)
+theorem evict (l : entry.proto.limits.Limits) (q : Queue) (i : Std.Usize)
     (size : i.val = total (q.items.map Prod.snd)) (count : q.items.length ≤ Std.Usize.max)
     (room : 2 * l.max_frame.val ≤ Std.U64.max) :
     ∃ r j d, Registry.emit_loop q i l = ok (r, j) ∧ r.items = q.items.drop d ∧
@@ -94,7 +94,7 @@ theorem evict (l : proto.limits.Limits) (q : Queue) (i : Std.Usize)
       | succ k => simpa using minimal.2 k
 termination_by q.items.length
 
-theorem nextLeast {l : proto.limits.Limits} {xs : List Frame} {d k : Nat} {b : Frame}
+theorem nextLeast {l : entry.proto.limits.Limits} {xs : List Frame} {d k : Nat} {b : Frame}
     (old : least l xs d) (more : least l (xs.drop d ++ [b]) k) :
     least l (xs ++ [b]) (d + k) := by
   have bound := old.1
@@ -145,7 +145,7 @@ private theorem filterDrop {q : List Item} {d : Nat} (old : numbered q d) (after
     · simp [h, show after - d = 0 by omega, show after - (d + 1) = 0 by omega]
     · simp [h, show after - d = after - (d + 1) + 1 by omega]
 
-theorem retainedSuffix {l : proto.limits.Limits} {xs : List Frame} {d : Nat} {s : State}
+theorem retainedSuffix {l : entry.proto.limits.Limits} {xs : List Frame} {d : Nat} {s : State}
     (valid : Valid l xs d s) (after : Nat) :
     let rest := s.retained.items.filter (fun v => decide (after < v.1.val))
     rest.map Prod.snd = xs.drop (max d after) ∧ numbered rest (max d after) := by
@@ -154,7 +154,7 @@ theorem retainedSuffix {l : proto.limits.Limits} {xs : List Frame} {d : Nat} {s 
     show max d after = d + (after - d) by omega]
   exact ⟨rfl, numberedDrop valid.numbers _⟩
 
-theorem exactFiltering {l : proto.limits.Limits} {xs : List Frame} {d after : Nat} {s : State}
+theorem exactFiltering {l : entry.proto.limits.Limits} {xs : List Frame} {d after : Nat} {s : State}
     (valid : Valid l xs d s) (past : after ≤ xs.length) :
     (s.retained.items.filter (fun v => decide (after < v.1.val))).map Prod.snd =
       xs.drop after ↔ fits l (xs.drop after) := by
@@ -168,7 +168,7 @@ theorem exactFiltering {l : proto.limits.Limits} {xs : List Frame} {d after : Na
   · intro h
     rw [max_eq_right h]
 
-theorem initial (l : proto.limits.Limits) : ∃ s, journal.init = ok s ∧ Valid l [] 0 s := by
+theorem initial (l : entry.proto.limits.Limits) : ∃ s, journal.init = ok s ∧ Valid l [] 0 s := by
   simp [journal.init, State.Insts.CoreDefaultDefault.default,
     VecDequeTGlobal.Insts.CoreDefaultDefault.default, VecDequeTGlobal.new]
   constructor <;> simp [numbered, least, fits, total] <;> rfl

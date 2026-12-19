@@ -28,7 +28,7 @@ theorem history (r : Registry) (xs : List Frame)
     obtain ⟨t, e, run, next⟩ := emit valid b (by scalar_tac) cap (by omega) (by scalar_tac)
     exact ⟨t, e, .append prior run, next⟩
 
-def publicationCut (l : proto.limits.Limits) (xs : List Frame) :=
+def publicationCut (l : entry.proto.limits.Limits) (xs : List Frame) :=
   V2.Journal.cut (fun b : Frame => b.val.length) l.events.val l.max_frame.val xs
 
 theorem refinesCut {l xs d s} (h : Valid l xs d s) :

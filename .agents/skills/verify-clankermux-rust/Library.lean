@@ -3,6 +3,14 @@ public import Aeneas
 @[expose] public section
 open Aeneas Aeneas.Std Result
 
+abbrev core.time.Duration := Nat
+
+def core.time.Duration.from_millis (n : Std.U64) : Result core.time.Duration :=
+  ok (1000000 * n.val)
+
+def core.time.Duration.from_secs (n : Std.U64) : Result core.time.Duration :=
+  ok (1000000000 * n.val)
+
 def core.ops.range.RangeInclusive.contains {I U : Type} (_ : core.cmp.PartialOrd I I)
     (lo : core.cmp.PartialOrd I U) (hi : core.cmp.PartialOrd U I)
     (r : core.ops.range.RangeInclusive I) (v : U) : Result Bool := do

@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing method classes or permissions, ErrorCode, KEEPS_ATTACHMENT, Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, default limits, protocol constants, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, frame parsing, FrameDecoder, JSON shape, json_char_len, ViewportWire conversions, the binary output layout or any part of crates/server/src/connection.rs, crates/server/src/control.rs, crates/server/src/attach.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing method classes or permissions, ErrorCode, KEEPS_ATTACHMENT, Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, default limits, protocol constants, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, frame parsing, FrameDecoder, JSON shape, json_char_len, ViewportWire conversions, the binary output layout or any part of crates/server/src/ws.rs, crates/server/src/connection.rs, crates/server/src/control.rs, crates/server/src/attach.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -23,6 +23,7 @@ On each change run:
 
 [The check](check.sh) prints its working directory and source hashes. It copies the selected Rust sources and builds the locked regex, tokio and proto crates, with proto’s Rust intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks:
 
+- [Connection admission, handshake and request envelopes](Conn.lean).
 - [Connection permissions and attachment errors](Access.lean).
 - [Stream retention and reads](Proof.lean), [one replay turn](Frames.lean), [batches](Batch.lean), [native cursors](Native.lean) and [reconnect after writes](Reconnect.lean).
 - [Wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [literal matches](Literal.lean) and [wait search](Search.lean).
@@ -85,6 +86,20 @@ Review `Reachable` in [Proof.lean](Proof.lean). It tracks the original limits, a
 | `capacityWitness` | At limit zero an addition succeeds and retains nothing. At limit one, two resizes at the same offset succeed and leave only sequence 2. |
 
 The replay theorem combines the extracted stream methods at one state. It checks neither the caller’s branching nor whether the client really observed that cursor. It does not cover incarnation checks, snapshot choice or how the server interleaves markers and bytes on the wire.
+
+### Connection admission
+
+When the parser returns a frame, does the server use the right channel, body and connection phase? Check [the rules](../../../spec/V2/Connection.lean), [the Rust caller](../../../crates/server/src/connection.rs) and [the proofs](Conn.lean).
+
+- `Rendezvous.startDefaults` takes the translated default limits into a fresh connection. `deadline` checks the selected duration and whether the timer is active. The duration model counts nanoseconds. Addition to the acceptance instant assumes a representable deadline. `readFrame` checks the selected read branch given the error kind. The biased poll order is a Lean law, not a proof of Tokio.
+- `parsedRoute` uses the translated complete-message parser. `decodedRoute` starts with a buffered header and arbitrary suffix. Check header failure, a short body and exactly one complete frame with its unread tail. The end position must fit usize. Both proofs carry the payload into the route and check direction, channel, control-body cap and phase. The translation roots have separate header types. `sameFrame` checks every constructor and both integers.
+- `handshakeThenRequest` uses the returned connection for the next message. A successful handshake retains the decoded client and forwards the full WELCOME on channel zero. A second HELLO is excluded. Assume the two reads win their polls and handle observations stay fixed. A new connection has no handles. The model covers call arguments, not serialization, queue admission, delivery, the peer reading WELCOME or the server processing a typed method.
+- Give the proof each payload's raw JSON and typed decode outcomes. Serde is outside the proof. A raw object exposes its last value for each key. Integer readers apply signed or unsigned 64-bit bounds. `requestHead` checks projection after duplicate collapse; `envelope` checks id recovery and admission. Assume the engine and the string slices below fit u32. `welcome` joins [the sender projection](../../../spec/V2/ControlJson.lean) for a version-2 HELLO and checks the raw version equals the typed version. The caller supplies the build and engine strings.
+- `close` selects a local live handle or drops the request. It does not prove the task observes the close.
+
+[gate.py](gate.py) extracts the synchronous decisions. Inspect the scratch gate.rs and Gate/Funs.lean. It returns writer arguments or dispatch actions in place of effects, takes decode results as inputs and preserves the HELLO assignment. Recheck the guarded call sites including [the WebSocket adapter](../../../crates/server/src/ws.rs), fatal breaks, close call and subscription flag when the digest changes. Direct extraction of `serve_with_access` and `receive` stops with an Aeneas type error at their signatures. Translating `Value::as_u64` stops in serde_json's value module. Inspect the [observations](Gate/FunsExternal.lean) instead of filling in generated templates.
+
+In a disposable copy, change the control-body comparison from strict to inclusive, drop the forwarded INPUT payload or put WELCOME on channel one. The caller guard should fail first. After reviewing and refreshing just that guard in the copy, rerun. Expect `receive` or `outcome` to fail. Restore the originals and check the named audits again.
 
 ### Connection permissions
 
