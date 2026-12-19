@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
 use serde_json::{Map, Value};
@@ -27,7 +27,54 @@ const NAMED: &[&str] = &[
     "ErrorCode",
 ];
 
-pub fn splice(doc: &str, catalog: &Catalog) -> Result<String, String> {
+#[derive(serde::Deserialize)]
+struct Rule {
+    protocol: u32,
+    id: String,
+    source: String,
+    scope: String,
+    initial: String,
+    transitions: Vec<Transition>,
+}
+
+#[derive(serde::Deserialize)]
+struct Transition {
+    phase: String,
+    frame: String,
+    next: Option<String>,
+}
+
+impl Rule {
+    fn reference(&self) -> String {
+        let rows = self.transitions.iter().map(|t| {
+            vec![
+                t.phase.clone(),
+                format!("`{}`", t.frame.to_ascii_uppercase()),
+                t.next.clone().unwrap_or_else(|| "forbidden".into()),
+            ]
+        });
+        format!(
+            "{}\nStart in `{}`. [Lean rule]({})\n\n{}",
+            self.scope,
+            self.initial,
+            self.source,
+            table(&["Phase", "Frame", "Next phase"], rows)
+        )
+    }
+}
+
+pub fn splice(doc: &str, catalog: &Catalog, exports: &[&str]) -> Result<String, String> {
+    let mut rules = BTreeMap::new();
+    for export in exports {
+        let rule: Rule =
+            serde_json::from_str(export).map_err(|err| format!("invalid rule: {err}"))?;
+        if rule.protocol != catalog.protocol {
+            return Err(format!("{} is for protocol {}", rule.id, rule.protocol));
+        }
+        if rules.insert(rule.id.clone(), rule.reference()).is_some() {
+            return Err(format!("duplicate rule {}", rule.id));
+        }
+    }
     let mut out = String::new();
     let mut rest = doc;
     while let Some(at) = mark(rest, BEGIN) {
@@ -50,12 +97,22 @@ pub fn splice(doc: &str, catalog: &Catalog) -> Result<String, String> {
             return Err(format!("{what}: a mark inside the region"));
         }
         out.push_str(&rest[..line_end]);
-        out.push_str(&render(what, catalog)?);
+        if let Some(id) = what.strip_prefix("rule ") {
+            let reference = rules
+                .remove(id)
+                .ok_or_else(|| format!("unknown or repeated rule {id}"))?;
+            out.push_str(&reference);
+        } else {
+            out.push_str(&render(what, catalog)?);
+        }
         out.push_str(END);
         rest = &rest[end + END.len()..];
     }
     if mark(rest, END).is_some() {
         return Err(format!("{END} without a mark"));
+    }
+    if let Some(id) = rules.keys().next() {
+        return Err(format!("missing generated region for rule {id}"));
     }
     out.push_str(rest);
     Ok(out)

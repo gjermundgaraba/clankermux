@@ -82,11 +82,13 @@ impl bindgen::callbacks::ParseCallbacks for GhosttyBindings {
     }
 }
 
+const RULES: &[&str] = &[include_str!("../../spec/V2/finality.json")];
+
 fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let catalog = proto::catalog::catalog(None);
     let doc_path = root.join("PROTOCOL.md");
     let doc = std::fs::read_to_string(&doc_path).expect("read PROTOCOL.md");
-    let doc = proto::render::splice(&doc, &catalog)
+    let doc = proto::render::splice(&doc, &catalog, RULES)
         .map_err(|err| format!("{}: {err}", doc_path.display()))?;
     let package = root.join("web/packages/clankermux");
     Ok(vec![
@@ -100,4 +102,22 @@ fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             proto::typescript::test_vectors(),
         ),
     ])
+}
+
+#[test]
+fn each_rule_needs_exactly_one_region() {
+    let catalog = proto::catalog::catalog(None);
+    let section = "<!-- generated: rule stream-finality -->\n<!-- end generated -->\n";
+    let render = |doc: &str| proto::render::splice(doc, &catalog, RULES);
+    let rendered = render(section).unwrap();
+    assert_eq!(render(&rendered).unwrap(), rendered);
+    assert!(render("").is_err());
+    assert!(render(&section.repeat(2)).is_err());
+    assert!(
+        render(&format!(
+            "{section}{}",
+            section.replace("stream-finality", "unknown")
+        ))
+        .is_err()
+    );
 }
