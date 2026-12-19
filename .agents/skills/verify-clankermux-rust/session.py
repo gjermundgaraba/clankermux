@@ -3,56 +3,153 @@ from pathlib import Path
 import re
 
 source = Path("session.rs").read_bytes()
+(control,) = re.findall(rb"^fn resize\(registry:.*?^}\n", Path("control.rs").read_bytes(), re.M | re.S)
 
 
-def at(prefix: bytes) -> int:
+def at(prefix: bytes, src=source) -> int:
     key = b"\n" + prefix
-    if source.count(key) != 1:
-        raise SystemExit(f"Expected one session.rs line starting with {prefix!r}")
-    return source.index(key) + 1
+    if src.count(key) != 1:
+        raise SystemExit(f"Expected one line starting with {prefix!r}")
+    return src.index(key) + 1
 
 
+def after(prefix: bytes, src=source) -> int:
+    return src.index(b"\n", at(prefix, src)) + 1
+
+
+def guard(src, ranges, digest, label):
+    context = bytearray()
+    offset = 0
+    for start, end in ranges:
+        if not offset <= start < end:
+            raise SystemExit(f"Review the order of {label}")
+        context.extend(src[offset:start])
+        offset = end
+    context.extend(src[offset:])
+    if sha256(context).hexdigest() != digest:
+        raise SystemExit(f"Review {label} before updating the digest")
+
+
+check = at(b"pub fn check_size(")
+unparked = at(b"#[derive(Clone, Copy)]\npub struct Unparked")
 attachment = at(b"pub struct Attachment {")
 client = at(b"    pub client: Peer,")
 viewport = at(b"    pub viewport: Option<Cells>,")
 since = at(b"    pub since: String,")
 origin = at(b"#[derive(Clone, Copy, PartialEq, Eq)]\npub enum Source {")
-pending = at(b"pub struct Pending {")
-session = at(b"pub struct Session {")
+pty = at(b"pub struct PtyIo {")
+pending = at(b"    pub pending: Option<Pending>,")
+prompts = at(b"    pub prompts: VecDeque<u64>,")
+body = at(b"pub enum Body {")
 managed = at(b"    pub(crate) managed:")
+exited = at(b"    pub exited_at: Option<String>,")
 attached = at(b"    pub attached: Vec<Attachment>,")
 records = at(b"    pub records: Records,")
-cursor, = re.findall(rb"^            Body::Live\(live\) => (StreamCursor \{\n.*?^            }),$", source, re.M | re.S)
+field = at(b"    pub body: Body,")
+running = at(b"    pub fn running(")
+gone = at(b"    pub fn gone(")
+(cursor,) = re.finditer(rb"^            Body::Live\(live\) => (StreamCursor \{\n.*?^            }),$", source, re.M | re.S)
+cells = at(b"        let cells = Some(Cells {")
+find = at(b"        match self.attached.iter_mut().find(")
+found = after(b"        match self.attached.iter_mut().find(")
 smallest = at(b"    fn smallest(")
 apply = at(b"    pub fn apply_report(")
 choice = at(b"        let (cols, rows) = match (from,")
-resize = at(b"        let resized = self.resize_to(")
-points = [attachment, client, viewport, since, origin, pending, session, managed,
-          attached, records, smallest, apply, choice, resize]
-if points != sorted(set(points)):
-    raise SystemExit("Review the order of session.rs fields and size decisions")
-context = (source[:attachment] + source[client:viewport] + source[since:origin]
-           + source[pending:session] + source[managed:attached] + source[records:smallest].replace(cursor, b"", 1)
-           + source[apply:choice] + source[resize:])
-if sha256(context).hexdigest() != "435d616dbaca626655667edebff8c34304a5d0d2327fd0745c4e7cfec7582f12":
-    raise SystemExit("Review the live cursor, size policy and recorded viewports before updating the digest")
+target = at(b"        let resized = self.resize_to(")
+resize = at(b"    fn resize_to(")
+policy = at(b"    pub fn set_policy(")
+profile = at(b"    pub fn set_profile(")
+queue = at(b"    live.pending = Some(match live.pending.take()")
+queued = after(b"    live.timer_running = true;")
+wake = at(b"                live.timer_running = false;")
+take = after(b"                live.pending.take()")
+guard(source, [
+    (check, unparked), (attachment, client), (viewport, since), (origin, pty),
+    (pending, prompts), (body, managed), (exited, after(b"    pub exited_at: Option<String>,")),
+    (attached, records), (field, after(b"    pub body: Body,")), (running, gone), cursor.span(1),
+    (cells, find), (found, smallest), (smallest, apply), (apply, resize), (resize, policy),
+    (policy, profile), (queue, queued), (wake, take),
+], "c82263a5fad7a969961b5d13daa37ad352e7f4830baf75c13f3c36f7902b06de", "the live cursor, size policy and recorded viewports in session.rs")
 
-Path("cursor.rs").write_bytes(cursor)
+validation = control.index(b"\n") + 1
+lookup = at(b"    let session = registry.get(", control)
+axes = at(b"    if p.cols.is_some()", control)
+current = at(b"        let current = s.size();", control)
+report = at(b"        let report = Viewport {", control)
+set_size = at(b"        changed |= s.apply_report(", control)
+guard(control, [(validation, lookup), (axes, current), (report, set_size)],
+      "91f9007a85fb5ba6b8d7aeb5093f5c9bae69a19269e7b53cb37315359ca8cb1c", "control.rs resize ordering")
+
+Path("cursor.rs").write_bytes(cursor.group(1))
+Path("resize_to.rs").write_bytes(b"impl Session {\n" + source[resize:policy] + b"}\n")
 Path("size.rs").write_bytes(
-    b"use proto::{Cells, SizePolicy, Size};\n"
+    b"""use proto::{Cells, ErrorCode, Profile, Size, SizePolicy, Viewport};
+pub type Fail = (ErrorCode, String);
+"""
+    + source[check:unparked]
     + source[attachment:client]
     + source[viewport:since]
     + b"}\n"
-    + source[origin:pending]
-    + source[session:managed]
+    + source[origin:pty]
+    + b"pub struct Live {\n"
+    + source[pending:prompts]
+    + b"}\npub struct Parked;\n"
+    + source[body:managed]
+    + b"    trace: Trace,\n"
+    + source[exited:after(b"    pub exited_at: Option<String>,")]
+    + source[field:after(b"    pub body: Body,")]
     + source[attached:records]
-    + b"}\n\nimpl Session {\n"
-    + source[smallest:apply]
+    + b"""}
+struct Trace {
+    current: Size,
+    target: Option<Size>,
+    profile: Option<Profile>,
+    resized: bool,
+    touched: bool,
+}
+impl Session {
+    fn size(&self) -> Size { self.trace.current }
+    fn set_profile(&mut self, p: &Profile) { self.trace.profile = Some(p.clone()); }
+    fn touch(&mut self) { self.trace.touched = true; }
+    fn resize_to(&mut self, cols: u16, rows: u16, cell_width: Option<u32>, cell_height: Option<u32>) -> bool {
+        assert!(self.trace.target.is_none());
+        self.trace.target = Some(Size { cols, rows, cell_width, cell_height });
+        self.trace.resized
+    }
+"""
+    + source[running:gone]
+    + source[smallest:resize]
+    + source[policy:profile]
     + b"""    fn decide(&mut self, current: Size, cols: u16, rows: u16, from: Source) -> (u16, u16) {
 """
-    + source[choice:resize]
+    + source[choice:target]
     + b"""        (cols, rows)
     }
+}
+fn queue(live: &mut Live, from: u64, report: Viewport, recorded: bool, schedule: &mut bool) {
+"""
+    + source[queue:queued]
+    + b"""    *schedule = true;
+}
+fn wake(live: &mut Live) -> Option<Pending> {
+"""
+    + source[wake:take]
+    + b"""}
+fn record(found: Option<&mut Attachment>, size: &Size) -> bool {
+"""
+    + source[cells:find]
+    + b"        match found {\n"
+    + source[found:smallest]
+    + b"fn validate(p: &proto::ResizeParams) -> Result<(), Fail> {\n"
+    + control[validation:lookup]
+    + b"""    Ok(())
+}
+fn explicit(p: &proto::ResizeParams, current: Size) -> Option<Viewport> {
+"""
+    + control[axes:current]
+    + control[report:set_size]
+    + b"""        Some(report)
+    } else { None }
 }
 """
 )

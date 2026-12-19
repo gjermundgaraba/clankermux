@@ -62,3 +62,8 @@ theorem toStr_inj {x y : String} {hx hy} :
   simpa using v
 
 end RustString
+
+def core.result.Result.is_err {T E : Type} (r : core.result.Result T E) : Result Bool :=
+  match r with
+  | .Ok _ => ok false
+  | .Err _ => ok true
