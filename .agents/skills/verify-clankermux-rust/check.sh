@@ -389,6 +389,8 @@ cmp attach.rs "$repo/crates/server/src/attach.rs"
 diff -qr proto "$repo/crates/proto/src"
 cmp vectors/messages.json "$repo/crates/proto/vectors/messages.json"
 
+(cd "$repo/spec" && lean -DwarningAsError=true --run Coverage.lean "$out" --audit)
+
 inputs > final-inputs
 diff -u inputs final-inputs
 {

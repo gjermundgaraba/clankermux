@@ -31,6 +31,23 @@ the audited theorem and its assumptions. Identify missing steps between
 them. Review changes to the prose and any removals against the previous
 contract: a renderer can check region names, not the meaning of a paragraph.
 
+## Link a law or proof
+
+Keep each table in one block with its header and outer pipes. Use one
+line per row and no blank lines. In the two middle columns, link full
+declaration names separated by commas, for example
+[V2.run_append, V2.exitIsFinal](V2/Finality.lean).
+Link each Rust theorem to the file defining it, not the one importing it
+for the audit. If a law has no Rust proof, start the Rust cell with
+`Open:`. Keep tests and supporting lemmas in the observations column.
+
+[The index check](Coverage.lean) runs in `spec/check.sh`. It checks the
+tables, local links, protocol headings and JSON exports, and looks up
+the named laws in the compiled v2 modules. The full Rust check also
+resolves the Rust theorems. Each theorem linked in either middle column
+must appear in the fresh axiom audits. Reviewers still check that the
+theorem proves the stated guarantee.
+
 ## Binary frames
 
 [Wire.lean](V2/Wire.lean) defines the tags, frame classes, header and

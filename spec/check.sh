@@ -32,10 +32,12 @@ for rule in "${rules[@]}"; do
 done
 lean -DwarningAsError=true --run Export.lean "$work"
 lean -DwarningAsError=true --run PayloadExport.lean > "$work/payload.json"
-for export in finality header default-limits frames access payload; do
+exports=(finality header default-limits frames access payload)
+for export in "${exports[@]}"; do
   if [[ ${1-} == --write ]]; then
     cp "$work/$export.json" "V2/$export.json"
   else
     diff -u "V2/$export.json" "$work/$export.json"
   fi
 done
+lean -DwarningAsError=true --run Coverage.lean "$out" "$work" "${exports[@]}"
