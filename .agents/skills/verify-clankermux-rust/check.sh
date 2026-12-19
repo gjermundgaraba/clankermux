@@ -176,7 +176,7 @@ charon rustc --preset aeneas --sysroot default --dest-file Log.llbc \
   --opaque crate::internal --opaque crate::base64::engine::general_purpose::_::encode \
   --include core::option::_::is_some_and --include core::option::_::map_or \
   --include proto::limits::cap --include proto::message::TAIL_MAX_BYTES -- \
-  --crate-name entry --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" follow.rs
+  --crate-name entry --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" follow.rs
 translate Log TypesExternal Types FunsExternal Funs
 audit Follow Follow.parameters Follow.missing Follow.metadata Follow.past Follow.mismatch \
   Follow.delivery Follow.payloadBytes Follow.Example.lastTwo Follow.Example.failed \
