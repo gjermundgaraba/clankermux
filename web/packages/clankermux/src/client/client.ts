@@ -182,6 +182,12 @@ export class Client extends SessionClient {
           break;
         }
         case "connection": {
+          if (
+            message.link.state === "connected" &&
+            message.link.sessionScoped
+          ) {
+            this.sessionListeners.forgetLatest();
+          }
           this.linkListeners.emit(message.link);
           break;
         }

@@ -12,7 +12,7 @@ A user chooses a session in the demo, opens the same terminal in another viewer,
 
 ## How to get to it (user POV)
 
-The demo accepts `?ws=` with the server's WSS URL and optionally `session=` with a full ID. The page exposes Session, New session, End, Remove and Colour scheme. Click the terminal canvas to focus. The browser library also mounts terminals in a host page through `connect` and `client.mount`.
+The demo accepts `?ws=` with the server's WSS URL and optionally `session=` with a full ID. The page exposes Session, New session, End, Remove and Colour scheme. On a session-scoped connection, check that the picker says “shared session” and that only Colour scheme remains enabled. Reconnect with full access, select a different session and verify that typed text reaches only that session. Click the terminal canvas to focus. The browser library also mounts terminals in a host page through `connect` and `client.mount`.
 
 ## Driving it with verify.mjs and Playwright
 

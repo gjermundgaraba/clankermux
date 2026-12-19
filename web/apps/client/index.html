@@ -86,10 +86,12 @@
   </head>
   <body>
     <div id="bar">
-      <select id="sessions" aria-label="Session"></select>
-      <button id="new">New session</button>
-      <button id="end" title="Hang up the session's processes">End</button>
-      <button id="remove" title="Remove an exited or restored session">
+      <select id="sessions" disabled aria-label="Session"></select>
+      <button id="new" disabled>New session</button>
+      <button id="end" disabled title="Hang up the session's processes">
+        End
+      </button>
+      <button id="remove" disabled title="Remove an exited or restored session">
         Remove
       </button>
       <span id="where" title="The session's title and working directory"></span>

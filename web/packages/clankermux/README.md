@@ -45,7 +45,7 @@ client.onLink(async (link) => {
 
 One client shares a worker and WebSocket across all terminals on the page. Each mounted terminal uses one attachment.
 
-On a session-scoped connection (`watch:<id>` or `interact:<id>`), mount the UUID supplied by the host and follow the terminal's `onLink`. If you mount a different ID, the terminal link ends with `invalid_request` and `retry: false`. You can call `terminal.attach(id)` with the correct ID on the same connection. The client skips discovery: there is no session list or event subscription. After the terminal sees the exit, it keeps the final screen read-only when the server removes the session.
+On a session-scoped connection (`watch:<id>` or `interact:<id>`), mount the UUID supplied by the host and follow the terminal's `onLink`. If you mount a different ID, the terminal link ends with `invalid_request` and `retry: false`. You can call `terminal.attach(id)` with the correct ID on the same connection. The client skips discovery: there is no session list or event subscription. When `client.onLink` reports `connected` with `sessionScoped: true`, clear any previous session list without detaching the terminal. The client no longer replays the old list to new listeners. If a later connection supports discovery again, the client refreshes the list and resumes event replay. After the terminal sees the exit, it keeps the final screen read-only when the server removes the session.
 
 ## `connect`
 
@@ -152,7 +152,7 @@ If the server restarted or no longer retains the missed events, the client refre
 ```ts
 type Link =
   | { state: "connecting"; attempt: number }
-  | { state: "connected"; session: Session | undefined }
+  | { state: "connected"; session: Session | undefined; sessionScoped?: true }
   | {
       state: "ended";
       reason: LinkEnd;

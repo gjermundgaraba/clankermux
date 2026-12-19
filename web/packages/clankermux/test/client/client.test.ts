@@ -4,12 +4,17 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { ClientError, connect } from "../../src/client/index.ts";
-import type { EventGap, Link, SocketClose } from "../../src/client/index.ts";
+import type {
+  EventGap,
+  Link,
+  Session,
+  SocketClose,
+} from "../../src/client/index.ts";
 import { runWorker } from "../../src/client/worker.ts";
 import type { ToPage, ToWorker, WorkerPort } from "../../src/client/worker.ts";
 import { ENGINE } from "../../src/engine/index.ts";
 import { FrameType } from "../../src/proto/index.ts";
-import { alternateEngine, wasmWithEngine, welcome } from "./bodies.ts";
+import { alternateEngine, session, wasmWithEngine, welcome } from "./bodies.ts";
 import { FakeSocket, socket, stubWebSocket } from "./fake-socket.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -136,6 +141,65 @@ test("onLink reports close codes, 4xxx stops retrying by default, and reconnect(
     expect(links.at(-1)).toEqual({ state: "connected", session: undefined });
   });
   client.close();
+});
+
+test("a session-scoped reconnect forgets discovery until the full list is available again", async () => {
+  const client = await connect({
+    url: "wss://proxy.test/",
+    worker: fakeWorker(),
+    wasm: "./ghostty-vt.wasm",
+  });
+  const links: Link[] = [];
+  const lists = vi.fn<(rows: Session[]) => void>();
+  client.onLink((link) => {
+    links.push(link);
+  });
+  client.onSessions(lists);
+  const sessions = [session("selected"), session("other")];
+  await (await socket(0)).serve(sessions, { latest: 5 });
+  await vi.waitFor(() => {
+    expect(lists).toHaveBeenCalledWith(sessions);
+  });
+
+  client.reconnect();
+  const scoped = await socket(1);
+  await scoped.welcome("i", ENGINE, ["session-scoped"]);
+  await vi.waitFor(() => {
+    expect(links.at(-1)).toMatchObject({
+      state: "connected",
+      sessionScoped: true,
+    });
+  });
+  const late = vi.fn<(rows: Session[]) => void>();
+  client.onSessions(late);
+  expect(late).not.toHaveBeenCalled();
+  expect(lists).toHaveBeenCalledTimes(1);
+
+  client.reconnect();
+  const back = await socket(2);
+  const events: unknown[] = [];
+  client.onEvent((event) => {
+    events.push(event);
+  });
+  await back.serve([], { latest: 6 });
+  const missed = { seq: 6, event: "bell", id: "other" };
+  back.push(FrameType.Event, 0, missed);
+  expect((await back.request("subscribe")).params).toEqual({
+    after: 5,
+    incarnation: "i",
+  });
+  const list = await back.request("list");
+  back.push(FrameType.Reply, 0, { id: list.id, result: { sessions } });
+  await vi.waitFor(() => {
+    expect(late).toHaveBeenCalledWith(sessions);
+  });
+  expect(lists).toHaveBeenCalledTimes(2);
+  expect(events).toEqual([missed]);
+  client.close();
+  const closed = vi.fn<() => void>();
+  client.onLink(closed)();
+  client.onSessions(closed)();
+  expect(closed).not.toHaveBeenCalled();
 });
 
 test("shouldReconnect overrides default close handling for live and pre-WELCOME closes, and stops if it throws", async () => {
