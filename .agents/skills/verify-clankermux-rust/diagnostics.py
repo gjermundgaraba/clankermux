@@ -1,0 +1,140 @@
+import json
+from pathlib import Path
+import re
+import sys
+
+iterator = "core::iter::traits::iterator::Iterator"
+double_ended = "core::iter::traits::double_ended::DoubleEndedIterator"
+deque = "alloc::collections::vec_deque::iter::Iter"
+slice_iter = "core::slice::iter::Iter"
+reviewed = {
+    "History": [
+        ("entry::history::Commands::current", "rfind", deque, "TraitDefault"),
+    ],
+    "lookup/Wire": [
+        ("proto::frame::FrameType::from_u8", "find", "core::iter::adapters::copied::Copied", "TraitDefault"),
+    ],
+    "Model": [
+        ("entry::roots", "peekable", deque, "TraitDefault"),
+        ("entry::size::Session::smallest", "filter_map", slice_iter, "TraitDefault"),
+        ("entry::size::Session::smallest", "fold", "core::iter::adapters::filter_map::FilterMap", "TraitImpl"),
+        ("entry::size::Session::decide", "any", slice_iter, "TraitImpl"),
+        ("entry::vt::prefix_len", "fold", slice_iter, "TraitImpl"),
+    ],
+}
+
+
+def trait(method):
+    return double_ended if method == "rfind" else iterator
+
+
+def warning(method):
+    return (f"[Warn ] When retrieving the builtin information for trait decl '{trait(method)}', "
+            f"could not find the information for item '{method}'. The model defined in the Lean "
+            "library seems to be missing the corresponding field.")
+
+
+def fields(node, key):
+    if isinstance(node, dict):
+        if key in node:
+            yield node[key]
+        node = node.values()
+    elif not isinstance(node, list):
+        return
+    for child in node:
+        yield from fields(child, key)
+
+
+def name(item):
+    return "::".join(part.get("Ident", ["_"])[0] for part in item["item_meta"]["name"])
+
+
+def dispatches(crate, methods):
+    types = {v[0]: v[1]["Adt"] for v in fields(crate, "Value")
+             if isinstance(v, list) and len(v) == 2 and isinstance(v[1], dict) and "Adt" in v[1]}
+
+    def receiver(ty):
+        adt = types[ty["Deduplicated"]] if "Deduplicated" in ty else ty["Value"][1]["Adt"]
+        return name(crate["type_decls"][adt["id"]])
+
+    def dispatch(regular, callee, method, kind):
+        target = regular["kind"]["Fun"]
+        source = callee["src"][kind]
+        trait_id = source["trait_ref"]["id"]
+        decl = crate["trait_decls"][trait_id]
+        slot = source["item_id"]
+        item = decl["methods"][slot]["skip_binder"]
+        if name(decl) != trait(method) or item["name"] != method or callee["def_id"] != target:
+            raise SystemExit(f"Review trait for {name(callee)}")
+        if kind == "TraitDefault":
+            if name(callee) != trait(method) + "::" + method or item["default"]["id"] != target:
+                raise SystemExit(f"Review default for {name(callee)}")
+            ty = receiver(regular["generics"]["types"][0])
+            if method == "filter_map":
+                return ty
+            ref = regular["generics"]["trait_refs"][0]["skip_binder"]["Value"][1]
+            if ref["trait_decl_ref"]["id"] != trait_id:
+                raise SystemExit(f"Review receiver for {name(callee)}")
+            impl_id = ref["kind"]["TraitImpl"]["id"]
+        else:
+            impl_id = source["impl_ref"]["id"]
+        impl = crate["trait_impls"][impl_id]
+        implemented = impl["impl_trait"]
+        if implemented["id"] != trait_id or impl["methods"][slot]["skip_binder"]["id"] != target:
+            raise SystemExit(f"Review implementation for {name(callee)}")
+        actual = receiver(implemented["generics"]["types"][0])
+        if kind == "TraitDefault" and actual != ty:
+            raise SystemExit(f"Review receiver for {name(callee)}")
+        return actual
+
+    for caller in filter(None, crate["fun_decls"]):
+        for call in fields(caller["body"], "Call"):
+            regular = call["call"]["func"].get("Regular", {})
+            target = regular.get("kind", {}).get("Fun")
+            if target is None:
+                continue
+            callee = crate["fun_decls"][target]
+            method = name(callee).split("::")[-1]
+            if method not in methods or not isinstance(callee["src"], dict):
+                continue
+            kind, = callee["src"]
+            if kind not in ("TraitDefault", "TraitImpl"):
+                continue
+            owner = name(caller)
+            if "InherentImpl" in caller["src"]:
+                owner = receiver(caller["src"]["InherentImpl"]["self_ty"]) + "::" + owner.split("::")[-1]
+            yield owner, method, dispatch(regular, callee, method, kind), kind
+
+
+model, = sys.argv[1:]
+charon = Path(model + ".charon").read_text()
+if model == "Model":
+    if not re.fullmatch(r"plain\.rs:\d+:\d+: warning: unused variable: `new`: help: if this is intentional, "
+                        r"prefix it with an underscore: `_new`\nwarning: 1 warning emitted\n\n?", charon):
+        raise SystemExit(f"Review {model}.charon: {charon}")
+    print("Model warning: plain.rs unused variable `new` (regex arm excluded)")
+elif charon:
+    raise SystemExit(f"Review {model}.charon: {charon}")
+
+expected = reviewed.get(model, [])
+methods = {method for _, method, _, _ in expected}
+log = re.sub(r"\x1b\[[0-9;]*m", "", Path(model + ".log").read_text())
+messages = [line for line in log.splitlines()
+            if line and not line.startswith(("[Info ] ", "Source: ", "Compiler source: "))]
+if sorted(messages) != sorted(map(warning, methods)):
+    raise SystemExit(f"Review {model}.log: expected {sorted(methods)}, got {messages}")
+if expected:
+    llbc = json.loads(Path(model + ".llbc").read_text())
+    if llbc["charon_version"] != "0.1.322" or llbc["has_errors"]:
+        raise SystemExit(f"Review Charon extraction: {model}.llbc")
+    try:
+        actual = sorted(dispatches(llbc["translated"], methods))
+    except (KeyError, TypeError, IndexError, ValueError) as error:
+        raise SystemExit(f"Review {model}.llbc: unexpected dispatch structure ({error})") from error
+    if actual != sorted(expected):
+        raise SystemExit(f"Review {model}.llbc: expected {expected}, got {actual}")
+    for method in sorted(methods):
+        print(f"{model} warning: missing {trait(method)}::{method} field")
+        for owner, item, ty, kind in actual:
+            if item == method:
+                print(f"  {owner} → {ty} ({kind})")

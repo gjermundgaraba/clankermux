@@ -16,18 +16,38 @@ out=$(mktemp -d "$tools/check.XXXXXX")
 echo "Checking in $out"
 export LEAN_PATH="$out:$tools/dist/backends/lean/.lake/build/lib/lean:$(cat "$tools/leanpath")"
 
+inputs() (
+  cd "$repo"
+  if [[ -e .git ]] && head=$(git rev-parse HEAD) && changes=$(git status --porcelain --untracked-files=normal); then
+    if [[ -n $changes ]]; then state=dirty; else state=clean; fi
+    echo "Source and proofs: $head ($state)"
+  else
+    echo "Source and proof revision unknown; not a sync point"
+  fi
+  printf "%s: " "$RUSTUP_TOOLCHAIN"
+  rustc --version
+  aeneas -version
+  printf "Charon "
+  charon version
+  lean --version
+  sha256sum Cargo.{toml,lock} crates/proto/Cargo.toml .cargo/config.toml
+  local roots=(.agents/skills/verify-clankermux-rust)
+  if [[ -d spec ]]; then roots+=(spec); fi
+  find "${roots[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+)
+inputs > "$out/inputs"
+
 cp crates/server/src/{stream,attach,wait,vt,registry,session,commands,log,registry/runner}.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/client/src/{attachment,connection}.rs "$out/"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
-(cd "$out" && python3 "$skill/snapshot.py" && sha256sum native.rs snapshot.rs)
 cp -R crates/proto/src "$out/proto"
 mkdir "$out/vectors"
 cp crates/proto/vectors/messages.json "$out/vectors/"
 (
   cd "$out"
-  sha256sum stream.rs attach.rs wait.rs vt.rs registry.rs session.rs commands.rs log.rs runner.rs server-read.rs proto/{limits,frame,message}.rs
-  sha256sum attachment.rs connection.rs
+  python3 "$skill/snapshot.py"
+  sha256sum *.rs proto/*.rs vectors/messages.json | tee sources
   python3 "$skill/accept.py"
   python3 "$skill/session.py"
   python3 "$skill/turn.py"
@@ -40,6 +60,8 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
 proto_hash=$(cd "$out" && sha256sum proto/*.rs vectors/messages.json | sha256sum | cut -d' ' -f1)
 cargo rustc --lib --locked --ignore-rust-version -p proto --message-format=json -- \
   -Zalways-encode-mir -Cmetadata="$proto_hash" >"$out/build.json"
+jq -r 'select(.reason == "compiler-message") | .message.rendered' "$out/build.json" > "$out/compiler.log"
+if [[ -s $out/compiler.log ]]; then cat "$out/compiler.log" >&2; exit 1; fi
 metadata() {
   local file
   file=$(jq -r --arg name "$1" \
@@ -55,9 +77,19 @@ done
 
 cd "$out"
 cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Journal.lean,Viewport.lean,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean} .
+extract() {
+  local model=$1
+  shift
+  charon rustc --preset aeneas --sysroot default --dest-file "$model.llbc" \
+    --rustc-arg=--error-format=short "$@" > "$model.charon" 2>&1 || {
+    cat "$model.charon" >&2
+    exit 1
+  }
+}
+
 mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
-charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
+extract Model \
   --start-from crate::roots --start-from crate::plain::_::resolve \
   --start-from crate::plain::_::literal --opaque memchr::memmem::find \
   --start-from crate::plain::_::scan --start-from crate::plain::_::trim \
@@ -75,10 +107,12 @@ charon rustc --preset aeneas --sysroot default --dest-file Model.llbc \
 translate() {
   local model=$1 log=$1.log
   shift
-  aeneas -filter-trait-methods -backend lean -split-files -dest "$model" "$model.llbc" > "$log" 2>&1 || {
+  aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
   }
+  local path=$PWD/$model
+  (cd "$out" && python3 "$skill/diagnostics.py" "${path#"$out"/}") | tee -a "$out/diagnostics"
   for name in "$@"; do
     lean -DwarningAsError=true -o "$model/$name.olean" "$model/$name.lean"
   done
@@ -145,7 +179,7 @@ done
 mkdir -p lookup/Wire
 cp "$skill"/Lookup/FunsExternal.lean "$skill"/Wire/TagTable.lean lookup/Wire/
 cp "$skill"/Lookup.lean lookup/
-charon rustc --preset aeneas --sysroot default --dest-file lookup/Wire.llbc \
+extract lookup/Wire \
   --start-from crate::frame::_::from_u8 --mir optimized --rustc-arg=-Zinline-mir=yes \
   --rustc-arg=-Zinline-mir-hint-threshold=4 --include core::iter::adapters::copied::Copied \
   --exclude core::slice::iter::_::find --include core::iter::adapters::copied::_::next -- \
@@ -161,7 +195,7 @@ mkdir Wire
 cp "$skill"/Wire/{TypesExternal,FunsExternal}.lean Wire/
 cp lookup/Wire/TagTable.lean Wire/
 cp "$skill"/{Protocol,Decoder}.lean .
-charon rustc --preset aeneas --sysroot default --dest-file Wire.llbc \
+extract Wire \
   --start-from crate::frame::encode_header --start-from crate::frame::FrameType::ALL \
   --start-from crate::frame::parse_frame --start-from crate::frame::parse_output \
   --start-from crate::frame::_::push --start-from crate::frame::_::next_frame \
@@ -170,7 +204,7 @@ charon rustc --preset aeneas --sysroot default --dest-file Wire.llbc \
   --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
 translate Wire TypesExternal Types TagTable FunsExternal Funs
 
-rustc --edition 2024 --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" \
+rustc --edition 2024 -Dwarnings --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" \
   "${args[@]}" "$skill/verify-wire.rs" -o verify-wire
 ./verify-wire
 lean -DwarningAsError=true -o Protocol.olean Protocol.lean
@@ -183,7 +217,7 @@ cp "$skill/History/FunsExternal.lean" History/
 cp Model/TypesExternal.lean History/
 cp "$skill/Commands.lean" .
 echo 'mod history;' > commands-entry.rs
-charon rustc --preset aeneas --sysroot default --dest-file History.llbc \
+extract History \
   --start-from crate::history::_::all --start-from crate::history::_::current \
   --start-from crate::history::_::load --mir optimized --rustc-arg=-Zinline-mir=yes \
   --rustc-arg=-Zinline-mir-hint-threshold=4 --include core::iter::adapters::copied::Copied \
@@ -197,7 +231,7 @@ audit Commands History.current History.currentOutput History.currentNone History
 mkdir Log
 cp "$skill"/Log/{TypesExternal,FunsExternal}.lean Log/
 cp "$skill/Follow.lean" .
-charon rustc --preset aeneas --sysroot default --dest-file Log.llbc \
+extract Log \
   --start-from crate::progress --start-from crate::guard --opaque crate::open \
   --opaque crate::internal --opaque crate::base64::engine::general_purpose::_::encode \
   --include core::option::_::is_some_and --include core::option::_::map_or \
@@ -211,7 +245,7 @@ audit Follow Follow.parameters Follow.exitCopies Follow.missing Follow.metadata 
 mkdir Plain
 cp "$skill/Plain/FunsExternal.lean" Plain/
 cp "$skill/Snapshot.lean" .
-charon rustc --preset aeneas --sysroot default --dest-file Plain.llbc \
+extract Plain \
   --start-from crate::ready_end --start-from crate::step_end \
   --include core::option::_::branch --include core::bool::_::then_some -- \
   --crate-type lib --edition 2024 -A dead_code snapshot.rs
@@ -234,3 +268,15 @@ cmp stream.rs "$repo/crates/server/src/stream.rs"
 cmp attach.rs "$repo/crates/server/src/attach.rs"
 diff -qr proto "$repo/crates/proto/src"
 cmp vectors/messages.json "$repo/crates/proto/vectors/messages.json"
+
+inputs > final-inputs
+diff -u inputs final-inputs
+{
+  cat inputs sources diagnostics
+  echo "Named axiom audits (claims and dependencies in each .audit):"
+  wc -l *.audit lookup/*.audit
+  echo "Bounds and exclusions: .agents/skills/verify-clankermux-rust/SKILL.md"
+  echo "Selected translations with library models; not delivery or the separate bounded Rust oracle."
+} > report
+mv report passed.txt
+echo "Passed: $out/passed.txt"
