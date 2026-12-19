@@ -36,3 +36,6 @@ def alloc.vec.Vec.drain {T : Type} (A : Type) {R : Type}
     if n.val ≤ v.val.length then ok (v.val.take n.val, ⟨Slice.from (v.val.drop n.val) (by scalar_tac)⟩)
     else fail .panic
   | _, _ => fail .panic
+
+def proto.alloc.slice.Slice.concat {T Item Output : Type _}
+    (c : alloc.slice.Concat (Slice T) Item Output) := c.concat

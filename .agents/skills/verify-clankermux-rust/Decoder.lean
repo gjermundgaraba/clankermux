@@ -21,16 +21,6 @@ private theorem compacted {d xs} (b : Buffered d xs) :
     core.ops.range.RangeTo.Insts.CoreOpsRangeRangeBounds.end_bound, bound, unread]
   simp [alloc.vec.Vec.val]
 
-private theorem specResult {α : Type} {r : Result α} {p : α → Prop} (h : WP.spec r p) :
-    ∃ x, r = ok x ∧ p x := by
-  cases r <;> simp_all
-
-private theorem cloneBytes (xs : List Std.U8) :
-    List.clone (liftFun1 core.clone.impls.CloneU8.clone) xs = ok ⟨xs, rfl⟩ := by
-  obtain ⟨copy, clone, same, _⟩ := specResult
-    (List.clone_spec (clone := liftFun1 core.clone.impls.CloneU8.clone) (l := xs) (by intros; rfl))
-  rw [clone]; exact congrArg ok (Subtype.ext same)
-
 theorem pushBytes {d xs} (b : Buffered d xs) (bytes : Slice Std.U8)
     (room : UScalar.inBounds .Usize (d.buf.val.length + bytes.val.length)) :
     ∃ e, d.push bytes = ok e ∧ e.pos = d.pos ∧ e.buf.val = d.buf.val ++ bytes.val ∧

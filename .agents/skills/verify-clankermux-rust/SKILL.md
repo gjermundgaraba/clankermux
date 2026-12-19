@@ -141,7 +141,7 @@ Compare [vt.rs](../../../crates/server/src/vt.rs) with [Plain::push](../../../cr
 | `Wait.pushText` | One push appends exactly the scalar result, including raw positions, preserves the mapping and the searched count and leaves the specified scanner state. |
 | `Wait.filteredAppend`, `Wait.combinePush` | Consecutive pushes without trimming compose, including across a partial escape sequence. No claim of identical physical run tables. |
 
-Start at the next raw offset. In addition to the run mapping, require next_kept to be absent on empty text and one past the last kept byte otherwise. The initial byte count plus input length must fit usize and the initial raw offset plus input length must fit u64. The [model](Model/FunsExternal.lean) assumes an empty default vector, successful reservation under the count bound, Option equality via the supplied comparator, complete fixed-size chunks and a left fold that threads closure state. It does not cover allocation, byte capacity or layout limits.
+Start at the next raw offset. In addition to the run mapping, require next_kept to be absent on empty text and one past the last kept byte otherwise. The initial byte count plus input length must fit usize and the initial raw offset plus input length must fit u64. The [shared library contracts](Library.lean) assume an empty default vector and Option equality via the supplied comparator. The [wait model](Model/FunsExternal.lean) assumes successful reservation under the count bound, complete fixed-size chunks and a left fold that threads closure state. Neither covers allocation, byte capacity or layout limits.
 
 ### Trimming and gaps
 
@@ -418,7 +418,7 @@ Trace the callers separately. [Connection::receive](../../../crates/server/src/c
 | `encodeHeader`, `encodeHeaderV2` | For all types, channels and lengths the writer returns the tag, zero flags and two little-endian u32s, in ten bytes. |
 | `parseHeader`, `parseHeaderV2`, `headerRoundTrip` | Any ten bytes give the exact header or error. Flags do not matter. Unknown tags fail first. A known tag fails only if the declared length exceeds the limit. Parsing the writer's result recovers every field within the limit. |
 | `parseFrame`, `parseFrameV2` | For every message and limit the parser checks the complete header before comparing the declared and actual payload lengths. Success preserves every payload byte. |
-| `parseOutput` | Fewer than eight bytes give None. Otherwise the first eight bytes give the little-endian u64 offset and all remaining bytes are returned, even if empty. |
+| `parseOutput`, `parseOutputV2` | Fewer than eight bytes give None. Otherwise the first eight bytes give the little-endian u64 offset and all remaining bytes are returned, even if empty. |
 | `outputExample`, `missingOffset` | Channel 0x04030201, flags 255 and a nine-byte payload at the limit give offset 0x0807060504030201 and byte A. A one-byte payload can pass framing but lack an offset. |
 
 The audited Aeneas lemmas `BitVec.toLEBytes_getElem_testBit` and `BitVec.fromLEBytes_getElem` specify bit order: bit j of byte i is bit 8i+j of the word. Check `Short` before `UnknownType` before `TooLong` before `LengthMismatch`, including the exact error fields. This precedence comes from Rust, not a requirement on other implementations.
@@ -428,6 +428,8 @@ Default MIR fails on lifetime constraints in `FrameType::from_u8`. Optimized MIR
 Compile [the optimized types first](Wire/TypesExternal.lean) so Lean assigns distinct names to both generated discriminant instances. The [ordinary parser adapter](Wire/FunsExternal.lean) calls the translated optimized lookup and converts the result by constructor. `joinedLookup` proves this call agrees with the v2 decoder. The proofs trust extraction at both MIR stages, not a theorem about compiler equivalence.
 
 [The Rust probe](verify-wire.rs) checks the real lookup against ALL by discriminant for all 256 bytes on each run. Don't accept the Lean results without it. The [shared contract](Library.lean) handles the option residual. The [wire model](Wire/FunsExternal.lean) checks a split at the supplied index using Aeneas's slice split.
+
+Compare [Output.lean](Output.lean) with [the payload contract](../../../spec/V2/Output.lean). Inspect `encode_output` and `parse_output` in Wire/Funs.lean. `writeOffset` and `readOffset` relate the library conversions to the eight low-to-high bytes. `encodeOutputV2` covers any u64 and body when the prefix and body fit usize and allocation succeeds. `outputRoundTrip` recovers the exact offset and input bytes from that translated writer. Check [the shared library contracts](Library.lean): borrowing a shared reference returns its value and slice concat borrows the parts in order and clones each byte. Only model successful byte allocations. This helper builds payloads for [fixtures](../../../crates/client/tests/finality.rs), not frames for the server.
 
 These claims do not check whether callers enforce direction or channel rules. JSON contents and the complete output writer are outside the proof. Aeneas rejects nested borrows in `encode_parts`. Run `cargo test --locked -p proto` for the [vectors](../../../crates/proto/src/tests.rs) and [properties](../../../crates/proto/src/props.rs). The Rust probe checks a concrete example: channel 0x04030201, offset 0x0807060504030201 and data abcd at three different splits must give `94 00 01 02 03 04 0c 00 00 00 01 02 03 04 05 06 07 08 61 62 63 64` in hex.
 
@@ -466,7 +468,13 @@ Start with any position P within the buffer, including its end. `Buffered` ident
 | `splitFrame` | Poll with any proper prefix of a valid frame. Push the rest and arbitrary trailing bytes into the returned decoder. A second poll at the same limit gives the frame and leaves the trailing bytes. |
 | `decoderExample` | Consume an empty CLOSE, wait partway through INPUT, push the rest, return AB and leave the first byte of the next header. |
 
-For `splitFrame`, require P plus the full frame size to fit usize and, separately, the frame size plus trailing bytes to fit. This proves one arbitrary cut, not a history of every possible schedule. It does not check Default, EOF, socket reads or allocation. Keep running the Rust fragmentation property with `CLANKERMUX_FUZZ_CASES=4096 cargo test --locked -p proto`.
+For `splitFrame`, require P plus the full frame size to fit usize and, separately, the frame size plus trailing bytes to fit. This proves one arbitrary cut.
+
+[Decode.lean](Decode.lean) composes the extracted calls against [Decoder.lean](../../../spec/V2/Decoder.lean). `Decode.pollStep` checks the projected observation, physical position and unread suffix. `Decode.trace` handles any finite sequence from a related buffer. `Decode.fromDefault` starts at the translated default, with [Vec::default](Library.lean) modeled by an empty vector. Check the position, not only the unread suffix: a pending poll compacts to position zero and a successful one advances past the header and payload. `Decode.Fits` counts consumed bytes until compaction. After a header error both drivers stop. This is a caller rule, not proof of socket shutdown, allocation, EOF or read scheduling.
+
+Check `Decode.splitOutput`: poll with the header and offset only. The next push completes OUTPUT with byte ff, then adds an unknown 0x98 header. Expect pending, the exact payload from `encode_output` and an error. The bad header stays unread and the driver skips the final push. The witness also checks `parse_output` on the encoded payload, not the native client's dispatch.
+
+In a scratch copy initialize the decoder position to one instead of zero and require `Decode.initial` to fail. Reverse the two slices passed to concat in `encode_output` and require `encodeOutputV2` to fail. Restore and rerun. Keep running the Rust fragmentation property with `CLANKERMUX_FUZZ_CASES=4096 cargo test --locked -p proto`.
 
 The [drain model](Wire/FunsExternal.lean) accepts only an unbounded start and an excluded end within the buffer. It evaluates the supplied range callbacks. It assumes that dropping the unused drain removes the whole prefix. Recheck the [representation](Wire/TypesExternal.lean) if Rust starts using the returned iterator.
 

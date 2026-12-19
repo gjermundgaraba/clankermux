@@ -140,7 +140,7 @@ audit() {
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
     if [[ $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
-          $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths ||
+          $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
           $claim == Rendezvous.sameFrame ||
           $claim == Admission.errorName || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
@@ -163,6 +163,7 @@ audit() {
       axioms="propext"
     elif [[ $claim == V2.exitIsFinal || $claim == V2.run_append ||
           $claim == V2.Log.noAdvance || $claim == Rendezvous.readFrame ||
+          $claim == V2.offsetRoundTrip || $claim == V2.offsetInverse || $claim == V2.shortOutput ||
           $claim == V2.wordRoundTrip || $claim == V2.bytesRoundTrip || $claim == seqPredicate ||
           $claim == V2.History.Genuine.mark || $claim == V2.History.Delivers.write ||
           $claim == V2.History.Delivers.mark || $claim == V2.History.Delivers.agree ||
@@ -197,12 +198,14 @@ audit Lookup Lookup.discriminant Lookup.allKinds Lookup.lookupByte
 
 mkdir Wire
 cp "$skill"/Wire/{TypesExternal,Tags,FunsExternal}.lean Wire/
-cp "$skill"/{Protocol,Decoder,Constants}.lean .
+cp "$skill"/{Protocol,Decoder,Constants,Output,Decode}.lean .
 extract Wire \
   --start-from '{impl core::default::Default for crate::limits::Limits}::default' \
   --start-from crate::VERSION --start-from crate::message::TAIL_MAX_BYTES \
   --start-from crate::frame::encode_header --start-from crate::frame::FrameType::ALL \
   --start-from crate::frame::parse_frame --start-from crate::frame::parse_output \
+  --start-from '{impl core::default::Default for crate::frame::FrameDecoder}::default' \
+  --start-from crate::frame::encode_output \
   --start-from crate::frame::_::push --start-from crate::frame::_::next_frame \
   --start-from crate::frame::_::is_server --start-from crate::frame::_::allowed_on \
   --start-from crate::frame::_::is_json --opaque crate::frame::_::from_u8 --include core::option::_::branch -- \
@@ -302,6 +305,10 @@ audit Decoder V2.FrameKind.listed V2.FrameKind.uniqueNames V2.FrameKind.serverBi
   BitVec.toLEBytes_getElem_testBit BitVec.fromLEBytes_getElem listedTags protocolTags \
   frameDirection frameChannel frameEncoding encodeHeader parseHeader headerRoundTrip parseFrame parseOutput \
   outputExample missingOffset pushBytes needHeader headerError nextBody splitFrame decoderExample
+audit Output V2.offsetLength V2.offsetRoundTrip V2.offsetInverse V2.shortOutput \
+  writeOffset readOffset parseOutputV2 encodeOutputV2 outputRoundTrip
+audit Decode V2.Decoder.splitPush V2.Decoder.short V2.Decoder.complete V2.Decoder.incomplete \
+  V2.Decoder.overLimit V2.Decoder.pending Decode.initial Decode.pollStep Decode.trace Decode.fromDefault Decode.splitOutput
 
 mkdir Fields
 cp "$skill"/Fields/TypesExternal.lean Fields/
@@ -359,7 +366,7 @@ audit Conn V2.Connection.scopeAdvertised V2.Connection.versionFirst V2.Connectio
   Rendezvous.outcome Rendezvous.envelope Rendezvous.gateFields Rendezvous.close Rendezvous.receive \
   Rendezvous.sameFrame Rendezvous.parsedRoute Rendezvous.decodedRoute Rendezvous.handshakeThenRequest \
   Rendezvous.Example.helloList Rendezvous.requestHead Rendezvous.welcome Rendezvous.deadline Rendezvous.readFrame Rendezvous.startDefaults
-printf 'import Conn\nimport Reconnect\nimport StreamProof\n' | lean -DwarningAsError=true --stdin
+printf 'import Conn\nimport Reconnect\nimport StreamProof\nimport Decode\nimport Output\n' | lean -DwarningAsError=true --stdin
 
 mkdir History
 cp "$skill/History/FunsExternal.lean" History/

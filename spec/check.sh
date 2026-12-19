@@ -19,7 +19,7 @@ esac
 mkdir -p "$out/V2"
 export LEAN_PATH=$out
 rules=(
-  Finality Limits Wire
+  Finality Limits Wire Output Decoder
   Wait
   Stream
   Journal

@@ -735,8 +735,8 @@ theorem ownedRead {s c l xs ms} (r : Reachable c l xs ms s) (fits : UScalar.inBo
       scalar_tac
     rw [entry.stream.Stream.read, read]
     simp [entry.core.option.Option.Insts.CoreOpsTry_traitTry.branch, lift, alloc.slice.Slice.concat,
-      Slice.Insts.AllocSliceConcatTVec.concat,
-      Shared0T.Insts.CoreBorrowBorrow.borrow, pure_tc_eq, size, alloc.vec.Vec.val]
+      Slice.Insts.AllocSliceConcatTVec.concat, cloneBytes,
+      Shared0T.Insts.CoreBorrowBorrow.borrow, pure_tc_eq, size, alloc.vec.Vec.val, alloc.vec.Vec.from]
     exact join
 
 theorem byteBefore {s c l xs ms} (r : Reachable c l xs ms s)
