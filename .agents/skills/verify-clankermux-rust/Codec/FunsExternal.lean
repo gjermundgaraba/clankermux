@@ -50,6 +50,9 @@ def sink.serialize_unit_variant (_ : Target) (title : Str) (index : Std.U32) (ke
 def Bool.Insts.CodecEncode.serialize (v : Bool) (_ : Target) :
     Result (core.result.Result Encoded Failure) := ok (.Ok (.flag v))
 
+def U64.Insts.CodecEncode.serialize (v : Std.U64) (_ : Target) :
+    Result (core.result.Result Encoded Failure) := ok (.Ok (.unsigned v))
+
 def I64.Insts.CodecEncode.serialize (v : Std.I64) (_ : Target) :
     Result (core.result.Result Encoded Failure) := ok (.Ok (.signed v))
 

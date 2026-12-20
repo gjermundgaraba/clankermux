@@ -15,6 +15,7 @@ inductive Encoded where
   | null
   | flag (v : Bool)
   | signed (v : Std.I64)
+  | unsigned (v : Std.U64)
   | text (v : String)
   | variant (typeName : Str) (index : Std.U32) (key : Str)
   | record (typeName : Str) (count : Std.Usize) (fields : List (Str × Option Encoded))

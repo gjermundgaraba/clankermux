@@ -24,7 +24,7 @@ theorem describeKey {k v es} (fits : Fits ((k,v)::es)) :
     Str.Insts.CoreCmpPartialEqStr.eq, RustString.toStr_inj]
   split <;> simp
 
-private def advance {A P : Type} (key k : String) (es : Entries) (seen parsed : Option A) :
+def advance {A P : Type} (key k : String) (es : Entries) (seen parsed : Option A) :
     ControlFlow (MapDeserializer × Option A) (core.result.Result P Failure) :=
   if k ≠ key then .done (.Err .Unknown)
   else if seen.isSome then .done (.Err .Duplicate)
@@ -32,7 +32,7 @@ private def advance {A P : Type} (key k : String) (es : Entries) (seen parsed : 
     | none => .done (.Err .Invalid)
     | some x => .cont (⟨es,none⟩,some x)
 
-private theorem single {A P B : Type} (key : String) (absent : Option A) (get : V2.Json → Option B)
+theorem single {A P B : Type} (key : String) (absent : Option A) (get : V2.Json → Option B)
     (pack : A → P) (view : P → B)
     (body : MapDeserializer → Option A →
       Result (ControlFlow (MapDeserializer × Option A) (core.result.Result P Failure)))
@@ -94,13 +94,6 @@ theorem cancelSpec (es : Entries) (fs : V2.Param.Fields) (rep : Rep es fs) (fits
       simp [h, advance, MapDeserializer.next_value,
         read, Member.outcome]
 
-private theorem nullableRead {v j} (rep : Represents v j) :
-    codec.core.option.Option.Insts.CodecMember.decode
-      codec.alloc.string.String.Insts.CodecMember v =
-        ok (Member.outcome (V2.Param.method j)) := by
-  rw [optional rep _ _ (text rep)]
-  cases j <;> rfl
-
 theorem describeSpec (es : Entries) (fs : V2.Param.Fields) (rep : Rep es fs) (fits : Fits es) :
     Checks DescribeParams.method (V2.Param.describe fs) (codec.describe.read ⟨es,none⟩) := by
   refine single "method" (some none) V2.Param.method DescribeParams.mk DescribeParams.method
@@ -112,7 +105,7 @@ theorem describeSpec (es : Entries) (fs : V2.Param.Fields) (rep : Rep es fs) (fi
     refine ⟨V2.Param.method j,by cases V2.Param.method j <;> rfl,?_⟩
     simp only [describe.read_loop.body, describeKey bound]
     cases x <;> by_cases h : k = "method" <;>
-      simp [h, advance, MapDeserializer.next_value, nullableRead hv]
+      simp [h, advance, MapDeserializer.next_value, optionalText hv, ← V2.Param.method.eq_def]
     cases V2.Param.method j <;> simp [Member.outcome]
 
 end Codec

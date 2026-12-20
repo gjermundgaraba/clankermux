@@ -242,6 +242,7 @@ audit() {
           $claim == V2.Carrier.timeout || $claim == V2.Carrier.explicit || $claim == V2.Carrier.needsAddress ||
           $claim == V2.Channel.endRace ||
           $claim == V2.Dispatch.subscription || $claim == V2.Dispatch.rejected ||
+          $claim == V2.Param.absent || $claim == V2.Param.absentLeft ||
           $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Withdrawal.removed || $claim == Sizing.eqID ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
@@ -1593,13 +1594,17 @@ audit DispatchClaims Operation.{cancel,cancelTarget,readers,registeredCompletion
 source "$skill/Codec/check.sh"
 audit CodecNumber JsonNumber.observe Member.number
 audit CodecMember Codec.{cons,signed,unsigned,text,optional,firstKey,rest}
-audit CodecSingle V2.Param.{cancelTarget,describeAll,describeOne} Codec.{cancelKey,describeKey,cancelSpec,describeSpec}
+audit CodecSingle V2.Param.{cancelTarget,describeAll,describeOne} Codec.{cancelKey,describeKey,single,cancelSpec,describeSpec}
 audit CodecInput Codec.{session,projected}
+audit CodecVisit V2.Param.{flatCoverage,take,head,invalid,absentLeft,absent} Codec.{visitor,optionalUnsigned,optionalText}
+audit CodecFlat Codec.{sessionSpec,listSpec,annotations,subscribeSpec,detachSpec,followSpec}
+audit CodecFields Codec.Flat.{decoded,parsed}
 audit CodecWindowCore V2.Param.{session,after,maximum,unknown,done} Codec.windowSpec
 audit CodecWindow Codec.{tailSpec,recordSpec}
-audit CodecWrite Producer.{flag,request,describe,reply,label,failure}
+audit CodecWrite Producer.{flag,request,describe,reply,label,failure,emptyBody,startedBody,tailBody}
 audit CodecExample Producer.{cancel,query,wrap,answer,reject} Codec.{target,witness}
 audit CodecWriter Codec.{rejectionWriter,replyWriter}
+audit CodecResult Producer.{offer,errorFrame,empty,started,tail}
 audit CodecIssued Codec.{classified,malformed,invalid,valid,issued}
 audit CodecNamed CatalogQuery.{predicate,firstMatch,matched,carry,sender,nullInput,hit,issued}
 audit CodecWitness Codec.Example.{won,malformed}
@@ -1623,6 +1628,8 @@ import RelockExample
 import WaitTickets
 import Pending
 import CodecWindow
+import CodecFields
+import CodecResult
 import CodecWitness
 import Conn
 import Settings

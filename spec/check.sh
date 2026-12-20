@@ -51,6 +51,7 @@ rules=(
   ErrorJson Discovery Writing Dispatch
   CallErrors
   Param PayloadFields SessionShape
+  ParamFlat
   ReadReply ReadDriver ReadFailure ReadJson ReadShape TailJson TailShape
   Instances FirstBad
 )
