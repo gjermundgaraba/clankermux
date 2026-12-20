@@ -7,7 +7,6 @@ theorem replayRefusal {l xs d s} (h : Journal.Valid l xs d s) (w : entry.journal
     (after : Std.U64) {a b : Frame} {more : List Frame}
     (due : xs.drop (max d after.val) = a :: b :: more)
     (m : Std.Usize) (configured : l.max_frame.val = m.val)
-    (room : a.val.length + b.val.length ≤ highWater + 4 * m.val)
     (bound : highWater + 4 * m.val ≤ Std.Usize.max)
     (grant : w.remaining.items.length = 1) :
     let one : Delta (entry.journal.Call × List UInt8) := ⟨w.id.val, (.Send a, bytes a), true⟩
@@ -22,6 +21,9 @@ theorem replayRefusal {l xs d s} (h : Journal.Valid l xs d s) (w : entry.journal
       q.pending = [item ⟨a, false⟩] ∧ q.receiverClosed = true ∧
       q.queued = a.val.length + b.val.length ∧ q.refused = b.val.length := by
   intro one two
+  have room := ((h.minimal.2 (max d after.val)).mpr (le_max_left _ _)).2
+  rw [due, configured] at room
+  simp only [Journal.total, List.map_cons, List.sum_cons] at room
   have replay := Journal.replayCalls h after w
   dsimp only at replay
   rw [due, show Journal.complete w (a :: b :: more) = false by simp [Journal.complete, grant]] at replay
@@ -37,7 +39,7 @@ theorem replayRefusal {l xs d s} (h : Journal.Valid l xs d s) (w : entry.journal
   obtain rfl : accepted = true := congrArg Offer.accepted result
   rw [result, show Queue.initial.queued = 0 from rfl, show Queue.initial.closing = false from rfl,
     show core.result.Result.ok? (.Ok () : Outcome) = true from rfl, first] at step
-  have sumRoom : prior.queued.val + b.val.length ≤ Std.Usize.max := room.trans bound
+  have sumRoom : a.val.length + b.val.length ≤ Std.Usize.max := by omega
   obtain ⟨rejected, r, tried, outcome, _, _, attempted⟩ := offer prior b false (.Err ())
     sumRoom bound
   obtain rfl : rejected = false := congrArg Offer.accepted outcome
