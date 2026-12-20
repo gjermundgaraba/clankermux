@@ -10,6 +10,7 @@ Run `mise install` for the pinned tools, `just browsers` for the web dependencie
 
 Follow the [design principles](.agents/principles.md) and use the [project skills](.agents/skills/) for the task at hand.
 
+- Run [verify-clankermux-rust](.agents/skills/verify-clankermux-rust/SKILL.md#parameter-visitors-and-writer-calls) for changes to proto derives, locked Serde dependencies, release features or the JSON codec projections.
 - Start a ticket with `ticket-spec`. Use `issue-tracking` for tracker work and `spec-review` and `long-term-review` for independent reviews.
 - Use `architecture` for design, `deslop` for unnecessary complexity, `no-comments` for the comment rule above, `blast-radius` for downstream risks and `correct` for recurring mistakes.
 - Follow the [reviewer guide](.agents/reviewers.md) when reviewing and `review-findings` when acting on findings. Use `technical-writing` and `unslop` for prose.

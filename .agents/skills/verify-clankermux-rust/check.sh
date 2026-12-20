@@ -30,7 +30,7 @@ inputs() (
   printf "Charon "
   charon version
   lean --version
-  sha256sum Cargo.{toml,lock} crates/{proto,client,server,clankermux}/Cargo.toml .cargo/config.toml
+  sha256sum .github/workflows/release.yml Cargo.{toml,lock} crates/{proto,client,server,clankermux}/Cargo.toml .cargo/config.toml
   local roots=(.agents/skills/verify-clankermux-rust)
   if [[ -d spec ]]; then roots+=(spec); fi
   find "${roots[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
@@ -319,7 +319,7 @@ audit() {
           $claim == V2.Lifecycle.survives || $claim == V2.Lifecycle.retires || $claim == V2.Lifecycle.once ||
           $claim == V2.Lifecycle.savedUsesDisk || $claim == V2.Lifecycle.unsavedAfterRetire ||
           $claim == V2.Lifecycle.repeated || $claim == V2.Lifecycle.keepsResult ||
-          $claim == V2.Payload.frameAgreement || $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
+          $claim == Codec.rest || $claim == V2.Payload.frameAgreement || $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
           $claim == Pages.projection || $claim == ProgramProof.projection ||
           $claim == V2.Writer.overflow_iff || $claim == V2.Writer.wake_iff ||
           $claim == V2.Writer.Traffic.append || $claim == V2.Writer.Traffic.map ||
@@ -1590,6 +1590,19 @@ audit DispatchEnvelope Operation.envelope
 audit DispatchRegistration Operation.subscribe
 audit DispatchReadClass Operation.{listed,inspected}
 audit DispatchClaims Operation.{cancel,cancelTarget,readers,registeredCompletion}
+source "$skill/Codec/check.sh"
+audit CodecNumber JsonNumber.observe Member.number
+audit CodecMember Codec.{cons,signed,unsigned,text,optional,firstKey,rest}
+audit CodecSingle V2.Param.{cancelTarget,describeAll,describeOne} Codec.{cancelKey,describeKey,cancelSpec,describeSpec}
+audit CodecInput Codec.{session,projected}
+audit CodecWindowCore V2.Param.{session,after,maximum,unknown,done} Codec.windowSpec
+audit CodecWindow Codec.{tailSpec,recordSpec}
+audit CodecWrite Producer.{flag,request,describe,reply,label,failure}
+audit CodecExample Producer.{cancel,query,wrap,answer,reject} Codec.{target,witness}
+audit CodecWriter Codec.{rejectionWriter,replyWriter}
+audit CodecIssued Codec.{classified,malformed,invalid,valid,issued}
+audit CodecNamed CatalogQuery.{predicate,firstMatch,matched,carry,sender,nullInput,hit,issued}
+audit CodecWitness Codec.Example.{won,malformed}
 audit DispatchSignal Operation.{signal,hangup}
 
 lean -DwarningAsError=true --stdin <<'LEAN'
@@ -1609,6 +1622,8 @@ import ParkedExample
 import RelockExample
 import WaitTickets
 import Pending
+import CodecWindow
+import CodecWitness
 import Conn
 import Settings
 import Listener
