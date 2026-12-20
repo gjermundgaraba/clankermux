@@ -32,7 +32,7 @@ rules=(
   Size Launch Shutdown
   Base64 Json Payload
   Read Recent
-  Connection ControlJson
+  Connection ControlJson Channel
   Detach
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin

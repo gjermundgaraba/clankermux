@@ -64,6 +64,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/session.py"
   python3 "$skill/StreamSource.py"
   python3 "$skill/input.py"
+  python3 "$skill/channel.py"
   python3 "$skill/turn.py"
   python3 "$skill/plain.py"
   python3 "$skill/history.py"
@@ -131,6 +132,7 @@ extract Model \
   --start-from crate::snapshot_capture::_::set_profile --start-from crate::snapshot_capture::_::end \
   --start-from crate::snapshot_capture::_::reset --start-from crate::snapshot_capture::_::read_park \
   --include core::result::_::map_err \
+  --start-from crate::size::submit --start-from crate::size::selected \
   --include core::option::_::and_then \
   --start-from crate::pages::dispatch --opaque crate::pages::Codec \
   --opaque crate::pages::_::range --opaque crate::pages::_::find_row --opaque crate::pages::_::filter_map \
@@ -194,6 +196,7 @@ audit() {
     axioms="propext, Classical.choice, Quot.sound"
     if [[ $claim == OpenProof.fields || $claim == V2.Opening.Registry.wrap || $claim == V2.Payload.uniqueErrors ||
           $claim == V2.Publication.attentionChanged || $claim == V2.Publication.uniqueNames ||
+          $claim == V2.Channel.endRace ||
           $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
@@ -219,6 +222,10 @@ audit() {
           $claim == V2.Pending.winner || $claim == V2.Pending.inactive || $claim == V2.Pending.completed ||
           $claim == V2.Pending.persists || $claim == V2.Pending.noLateReply ||
           $claim == V2.Pending.sameSession || $claim == V2.Pending.plain || $claim == V2.Pending.armed ||
+          $claim == V2.Channel.absent || $claim == V2.Channel.failedBeforePermission ||
+          $claim == V2.Channel.lostBeforeWrite || $claim == V2.Channel.reportsOnlyWhenLive ||
+          $claim == V2.Channel.refused || $claim == Receive.converted || $claim == Receive.livePath ||
+          $claim == Offer.unrelated ||
           $claim == V2.Writing.fits || $claim == V2.Writing.oversized || $claim == V2.Writing.distinct ||
           $claim == V2.Connection.scopeAdvertised || $claim == V2.Connection.closeDoesNotWrite ||
           $claim == V2.Connection.overflowStops || $claim == V2.Connection.timeoutFirst || $claim == V2.Connection.timerDisabled ||
@@ -309,6 +316,7 @@ audit() {
           $claim == V2.Program.reportSorted || $claim == V2.Program.restoredLimit || $claim == ProgramProof.discarded ||
           $claim == Journal.nextNumbers || $claim == V2.Journal.longest ||
           $claim == V2.Journal.continuous || $claim == V2.Journal.replayBeforeLive ||
+          $claim == Offer.endpoints ||
           $claim == V2.Input.bound || $claim == WriteProof.receiptFields ]]; then
       axioms="propext, Quot.sound"
     fi
@@ -554,6 +562,9 @@ json=$(metadata serde_json)
 extract Gate \
   --start-from crate::opened::finish \
   --start-from crate::opened::create --start-from crate::registry_ids::initial --start-from crate::registry_ids::allocate --start-from crate::registry_ids::observed \
+  --start-from crate::_::input --start-from crate::_::viewport --start-from crate::_::after_size \
+  --start-from crate::_::end --start-from crate::selected --start-from crate::after_input \
+  --start-from crate::handoff --opaque proto::message::Viewport \
   --opaque crate::find \
   --start-from crate::defaults --start-from crate::configure --start-from crate::parse_ring_size \
   --include proto::limits::_::default --include proto::limits::MIB --include core::option::_::is_none_or \
@@ -1019,6 +1030,14 @@ audit Shutdown V2.Shutdown.admissionClosed V2.Shutdown.inheritedCancellation \
   ShutdownCheck.cancelled ShutdownCheck.project ShutdownCheck.snapshot ShutdownCheck.draining \
   ShutdownCheck.present ShutdownCheck.save ShutdownCheck.notices ShutdownCheck.closing
 
+cp "$skill"/Channel{,Input,Report,Example,Send}.lean .
+audit Channel V2.Channel.{absent,failedBeforePermission,lostBeforeWrite,reportsOnlyWhenLive,endRace,refused,first} \
+  Receive.{input,firstCheck,viewport,parsed,encoded,fallback,report}
+audit ChannelInput Receive.{predicate,record,forwarded,converted,livePath,enqueue,selectedAt,deliveryAttempt}
+audit ChannelReport Submission.{locate,submit} Receive.{status,secondCheck,coalesced}
+audit ChannelExample Receive.Example.{twoBytes,rejected,resized}
+audit ChannelSend Offer.{endpoints,submitted,schedule,ack,unrelated,queuedWrite,Example.cancelled}
+
 lean -DwarningAsError=true --stdin <<'LEAN'
 import Pending
 import Conn
@@ -1055,6 +1074,8 @@ import OpeningExample
 import PublicationRetirement
 import InputProof
 import WriteProof
+import ChannelExample
+import ChannelSend
 import DetachProof
 import MarkerFile
 import OutputLog
