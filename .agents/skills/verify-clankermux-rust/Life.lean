@@ -172,10 +172,10 @@ def slot : Option runner.Entry → Slot
 theorem visible (s : State) (id : Str) :
     ∃ screen, s.terminal id = ok screen ∧ screen.map UScalar.val = (slot (s.sessions id)).screen := by
   cases h : s.sessions id with
-  | none => simp [State.terminal, alloc.collections.btree.map.BTreeMap.get, Key.key,
+  | none => simp [State.terminal, lifecycle.alloc.collections.btree.map.BTreeMap.get, Key.key,
       core.option.Option.and_then, h, slot, vacant]
   | some e =>
-    cases e <;> simp [State.terminal, alloc.collections.btree.map.BTreeMap.get, Key.key,
+    cases e <;> simp [State.terminal, lifecycle.alloc.collections.btree.map.BTreeMap.get, Key.key,
       core.option.Option.and_then, h, slot, runner.Entry.terminal,
       State.terminal.closure.Insts.CoreOpsFunctionFnOnceTupleShared0EntryOptionU64.call_once,
       core.option.OptionShared0T.cloned, core.clone.impls.CloneU64.clone, core.option.Option.as_ref]
@@ -187,7 +187,7 @@ theorem receiver (s : State) (p : proto.message.FollowParams)
       watch.map (fun w => (w.token.val, w.at.map completion)) =
         channel (slot (s.sessions (toStr p.session fits))) := by
   have room : p.session.utf8ByteSize ≤ Std.U32.max := by simpa using fits
-  simp [live, alloc.collections.btree.map.BTreeMap.get, Key.key,
+  simp [live, lifecycle.alloc.collections.btree.map.BTreeMap.get, Key.key,
     alloc.string.String.Insts.CoreBorrowBorrowStr.borrow, alloc.string.String.as_str, room]
   cases s.sessions (toStr p.session fits) with
   | none => simp [slot, vacant, channel]
@@ -239,7 +239,7 @@ theorem query (s : State) (p : proto.message.FollowParams)
   simpa only [params, Option.map_map, Function.comp_def] using
     Follow.checked (params p) m (request.map (sample ∘ poll)) path frame fits
 
-open alloc.collections.btree.map.BTreeMap
+open lifecycle.alloc.collections.btree.map.BTreeMap
 
 private theorem updated {V : Type} (m : Str → Option V) (id : Str) (v : Option V) :
     replaceAt m id v id = v := by simp [replaceAt]
@@ -274,7 +274,7 @@ theorem registerScreen (s : State) (id : String) (screen : Std.U64)
   let m := replaceAt s.sessions key (some (runner.Entry.Standalone screen))
   refine ⟨⟨m⟩, ?_, other _ _ _, ?_, ?_⟩
   · simp [register, alloc.string.String.Insts.CoreCloneClone.clone, core.clone.impls.CloneU64.clone,
-      lift, alloc.collections.btree.map.BTreeMap.insert, Key.key,
+      lift, lifecycle.alloc.collections.btree.map.BTreeMap.insert, Key.key,
       alloc.string.String.Insts.CoreBorrowBorrowStr.borrow, alloc.string.String.as_str, room, m, key]
   · simp [m, updated, slot, standalone]
   · simpa [m, updated, slot, V2.Lifecycle.get] using get ⟨m⟩ key
@@ -291,7 +291,7 @@ theorem registerCommand (s : State) (id : String) (screen : Option Std.U64)
   refine ⟨⟨m⟩, ?_, other _ _ _, ?_, ?_⟩
   · cases screen <;> simp [register_command, alloc.string.String.Insts.CoreCloneClone.clone,
       core.option.Option.Insts.CoreCloneClone.clone, core.clone.impls.CloneU64.clone,
-      CancellationToken.clone, alloc.collections.btree.map.BTreeMap.insert, Key.key,
+      CancellationToken.clone, lifecycle.alloc.collections.btree.map.BTreeMap.insert, Key.key,
       alloc.string.String.Insts.CoreBorrowBorrowStr.borrow, alloc.string.String.as_str,
       room, m, key]
   · simp [m, updated, slot, registered, command]
@@ -328,7 +328,7 @@ local macro "retireSimp" : tactic => `(tactic|
     watch.Receiver.borrow, core.option.Option.as_ref,
     core.option.Option.is_some_and, core.option.Option.take, lifecycle.retire.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CompletionBool.call_once,
     runner.Entry.terminal, core.option.OptionShared0T.cloned, core.clone.impls.CloneU64.clone,
-    alloc.collections.btree.map.BTreeMap.remove, core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+    lifecycle.alloc.collections.btree.map.BTreeMap.remove, core.option.Option.Insts.CoreOpsTry_traitTry.branch,
     updated, unchanged, *] <;> (intro k distinct; simp [replaceAt, distinct]))
 
 theorem withdraw (s : State) (id : Str) :

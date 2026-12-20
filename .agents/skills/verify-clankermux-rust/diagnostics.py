@@ -57,6 +57,11 @@ reviewed = {
         ("proto::frame::FrameType::from_u8", "find", "core::iter::adapters::copied::Copied", "TraitDefault"),
     ],
     "Model": [
+        ("entry::plain::decision::Waiter::fallback", "find", deque, "TraitDefault"),
+        ("entry::plain::decision::Records::resolved_since", "filter", "alloc::collections::btree::map::Values", "TraitDefault"),
+        ("entry::plain::decision::Records::resolved_since", "map", "core::iter::adapters::filter::Filter", "TraitDefault"),
+        *[("entry::plain::decision::_::fallback::_::call", "flatten", "core::array::iter::IntoIter", "TraitDefault"),
+          ("entry::plain::decision::_::fallback::_::call", "min", "core::iter::adapters::flatten::Flatten", "TraitDefault")] * 4,
         ("entry::journal::publication::pieces", "filter", "core::ops::range::Range", "TraitDefault"),
         ("entry::journal::publication::pieces", "map", "core::iter::adapters::filter::Filter", "TraitDefault"),
         ("entry::journal::publication::pieces", "filter", "core::iter::adapters::map::Map", "TraitDefault"),
@@ -109,6 +114,9 @@ def dispatches(crate, methods):
     types = {v[0]: v[1]["Adt"] for v in fields(crate, "Value")
              if isinstance(v, list) and len(v) == 2 and isinstance(v[1], dict) and "Adt" in v[1]}
 
+    traits = {v[0]: v[1] for v in fields(crate, "Value")
+              if isinstance(v, list) and len(v) == 2 and isinstance(v[1], dict) and "trait_decl_ref" in v[1]}
+
     def receiver(ty):
         adt = types[ty["Deduplicated"]] if "Deduplicated" in ty else ty["Value"][1]["Adt"]
         return name(crate["type_decls"][adt["id"]])
@@ -128,7 +136,8 @@ def dispatches(crate, methods):
             ty = receiver(regular["generics"]["types"][0])
             if (model == "Model" and method == "filter_map") or (model == "Packet" and method == "map"):
                 return ty
-            ref = regular["generics"]["trait_refs"][0]["skip_binder"]["Value"][1]
+            binding = regular["generics"]["trait_refs"][0]["skip_binder"]
+            ref = traits[binding["Deduplicated"]] if "Deduplicated" in binding else binding["Value"][1]
             if ref["trait_decl_ref"]["id"] != trait_id:
                 raise SystemExit(f"Review receiver for {name(callee)}")
             impl_id = ref["kind"]["TraitImpl"]["id"]
@@ -155,6 +164,8 @@ def dispatches(crate, methods):
                 continue
             kind, = callee["src"]
             if kind not in ("TraitDefault", "TraitImpl"):
+                continue
+            if method == "min" and name(callee) == "core::cmp::impls::_::min":
                 continue
             owner = name(caller)
             if "InherentImpl" in caller["src"]:

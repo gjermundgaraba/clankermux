@@ -25,4 +25,11 @@ abbrev pages.Codec (T : Type) := T → List Aeneas.Std.U8
 
 abbrev core.iter.adapters.filter.Filter (I P : Type) := I × P
 
-abbrev alloc.sync.Arc (T : Type) := T
+abbrev alloc.collections.btree.map.BTreeMap (K V _A : Type) := List (K × V)
+abbrev alloc.collections.btree.map.Values (_K V : Type) := List V
+abbrev core.option.IntoIter (T : Type) := Option T
+abbrev core.array.iter.IntoIter (T : Type) (_ : Aeneas.Std.Usize) := List T
+abbrev core.iter.adapters.flatten.Flatten (_ _ T _ : Type) := List T
+abbrev tokio.sync.notify.Notify := Nat
+abbrev tokio.sync.notify.OwnedNotified := Nat
+abbrev entry.tokio.time.instant.Instant := Int

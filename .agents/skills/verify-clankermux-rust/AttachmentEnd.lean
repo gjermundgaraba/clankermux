@@ -98,7 +98,7 @@ private theorem select (f : core.ops.function.Fn Unit Attachment Bool) (onlyFini
   have h := visit f onlyFinished test r (alloc.vec.Vec.deref s.attached) 0 s.attached.val
     (by simp [alloc.vec.Vec.deref]) (alloc.vec.Vec.new Attempt) (by simp)
   simpa [Session.close_attachments_where, Sent, viewers,
-    SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter, core.slice.Slice.iter]
+    closing.SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter, core.slice.Slice.iter]
     using h
 
 theorem closeFinished (s : Session) (r : proto.message.ClosedReason) :
