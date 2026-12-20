@@ -63,6 +63,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/gate.py"
   python3 "$skill/pending.py"
   python3 "$skill/settings.py"
+  python3 "$skill/consumer.py"
   python3 "$skill/budget.py"
   python3 "$skill/accept.py"
   python3 "$skill/session.py"
@@ -225,7 +226,8 @@ audit() {
   for claim in "$@"; do
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
-    if [[ $claim == OpenProof.fields || $claim == V2.Opening.Registry.wrap ||
+    if [[ $claim == V2.Refresh.replay || $claim == V2.Refresh.applied ||
+          $claim == OpenProof.fields || $claim == V2.Opening.Registry.wrap ||
           $claim == ReadProof.format || $claim == V2.Payload.uniqueErrors ||
           $claim == Wait.recordProjection ||
           $claim == V2.Signals.cleanup ||
@@ -256,7 +258,9 @@ audit() {
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
-    elif [[ $claim == V2.Dispatch.scheduling || $claim == Operation.selected ||
+    elif [[ $claim == V2.Refresh.restart || $claim == V2.Refresh.resumed ||
+          $claim == V2.Refresh.prefixApplied || $claim == ConsumerProof.fields ||
+          $claim == V2.Dispatch.scheduling || $claim == Operation.selected ||
           $claim == WriterServeProof.distinctHandles || $claim == Slots.retained ||
           $claim == V2.Carrier.override || $claim == V2.Carrier.noCommand ||
           $claim == ActivationProof.actions || $claim == OpenProof.grow || $claim == V2.Activation.deferred ||
@@ -344,6 +348,8 @@ audit() {
           $claim == V2.Publication.classified || $claim == V2.Publication.ordered ||
           $claim == V2.Publication.registrationOrder || $claim == V2.Publication.lateClose ||
           $claim == V2.Publication.pieceBounds ||
+          $claim == V2.Refresh.boundary || $claim == V2.Refresh.numbered ||
+          $claim == V2.Refresh.listCut || $claim == Refresh.eventFields ||
           $claim == V2.StreamExample.skipped || $claim == V2.Journal.restart ||
           $claim == V2.Journal.once || $claim == V2.Journal.boundaries || $claim == V2.Input.total ||
           $claim == InputProof.overflow || $claim == InputProof.notRunning ||
@@ -351,6 +357,8 @@ audit() {
       axioms="propext"
     elif [[ $claim == Carrier.unixPeer || $claim == Carrier.localBind || $claim == Carrier.upgrade ||
           $claim == Carrier.certFiles || $claim == Carrier.outbound || $claim == Carrier.transport ||
+          $claim == V2.Refresh.reset || $claim == V2.Refresh.caughtUp || $claim == V2.Refresh.rescan ||
+          $claim == V2.Refresh.interrupted || $claim == V2.Refresh.appliedPrefix || $claim == V2.Refresh.afterDelay ||
           $claim == V2.Serve.urgent || $claim == WriterServeProof.bootstrap || $claim == OpenProof.attached || $claim == V2.Activation.fabricated || $claim == V2.Opening.future ||
           $claim == V2.Dispatch.listedSource || $claim == V2.Dispatch.unlistedFailure ||
           $claim == V2.Channels.reopen || $claim == Operation.rejected ||
@@ -1019,6 +1027,29 @@ audit Life \
   Life.{registerScreen,registerCommand,cancel,withdraw,removeNow,dispatch,afterRemoval}
 
 audit PublicationRetirement Publication.retirement Publication.lateChange
+audit PublicationRemoval Publication.removeNow
+cp "$skill"/Refresh*.lean .
+audit Refresh V2.Refresh.{boundary,numbered,listCut,excludes} \
+  Refresh.{eventFields,epoch,beginPage,beginCursor,refreshPage,relist,publish,replayRefused}
+audit RefreshRemoval Refresh.afterRetire Refresh.lateRemoval
+audit RefreshExample Refresh.Example.late Refresh.Example.restart
+audit RefreshBudget Refresh.offeredPage
+audit RefreshWriter Refresh.liveOffer Refresh.offeredEvent Refresh.Example.{receiverAfterError,afterSubstitution}
+
+mkdir Consumer
+cp "$skill"/Consumer/{TypesExternal,FunsExternal}.lean Consumer/
+cp "$skill"/{ConsumerProof,ConsumerExample}.lean .
+extract Consumer --start-from crate::ask --start-from crate::start --start-from crate::append \
+  --opaque proto::message::Session --include core::option::_::map \
+  --include core::option::_::default --include proto::message::_::default -- \
+  --crate-type lib --edition 2024 -Dwarnings --extern "proto=$proto" "${args[@]}" consumer.rs
+translate Consumer TypesExternal Types FunsExternal Funs
+audit ConsumerProof \
+  V2.Refresh.{restart,replay,applied,reset,publication,live,included,page} \
+  V2.Refresh.{tracks,ready,caughtUp,initialPage,scanned,rescan,interrupted,resumed} \
+  V2.Refresh.{prefixApplied,appliedPrefix,afterDelay} \
+  ConsumerProof.{epoch,fields,rawStart,refresh,subscribed,dispatch,rawAppend,follow,watching}
+audit ConsumerExample ConsumerProof.Example.removed ConsumerProof.Example.foreign
 
 compile Marker FunsExternal Funs
 audit MarkerFile V2.MarkerFile.persisted V2.MarkerFile.publication V2.MarkerFile.recovered \
@@ -1627,6 +1658,9 @@ import Threshold
 import Closed
 import Pause
 import Preflight
+import RefreshExample
+import RefreshWriter
+import ConsumerExample
 import WriteProof
 import ChannelExample
 import ChannelSend
