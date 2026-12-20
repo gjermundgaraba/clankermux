@@ -22,7 +22,7 @@ theorem classify (s : Session) :
     else ∃ e, s.running = ok (.Err (.NotRunning, e)) := by
   obtain ⟨policy, stamp, removed, body, _, _, _, _, _, _, _, _⟩ := s
   cases body <;> cases stamp <;> cases policy <;> cases removed <;>
-    simp [terminal, status, Terminal.status, Terminal.gone, Terminal.running,
+    simp [terminal, status, Terminal.status, V2.Status.ofObservation, Terminal.gone, Terminal.running,
       Session.status, Session.gone, Session.running,
       proto.message.OnExit.Insts.CoreCmpPartialEqOnExit.eq, proto.message.OnExit.read_discriminant, core.option.Option.is_some,
       core.convert.IntoFrom.into, lifecycle.alloc.string.String.Insts.CoreConvertFromShared0Str.from,

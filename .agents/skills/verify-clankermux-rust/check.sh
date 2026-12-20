@@ -59,6 +59,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/history.py"
   python3 "$skill/log.py"
   python3 "$skill/event.py"
+  python3 "$skill/pages.py"
   python3 "$skill/read.py"
 )
 proto_hash=$(cd "$out" && sha256sum proto/*.rs vectors/messages.json | sha256sum | cut -d' ' -f1)
@@ -95,7 +96,13 @@ extract() {
 
 mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
+cp "$skill"/Pages*.lean .
 extract Model \
+  --include core::option::_::and_then \
+  --start-from crate::pages::dispatch --opaque crate::pages::Codec \
+  --opaque crate::pages::_::range --opaque crate::pages::_::find_row --opaque crate::pages::_::filter_map \
+  --opaque crate::pages::_::clone --opaque crate::pages::serde_json::to_writer \
+  --include core::option::_::cloned \
   --start-from crate::roots --start-from crate::plain::_::resolve \
   --start-from crate::plain::_::unscanned --include core::option::_::as_ref --opaque memchr::memmem::find \
   --start-from crate::plain::_::scan --start-from crate::plain::_::trim \
@@ -169,6 +176,7 @@ audit() {
           $claim == V2.Lifecycle.savedUsesDisk || $claim == V2.Lifecycle.unsavedAfterRetire ||
           $claim == V2.Lifecycle.repeated || $claim == V2.Lifecycle.keepsResult ||
           $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
+          $claim == Pages.projection ||
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
           $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
           $claim == V2.Size.noResize || $claim == V2.Size.coalesce ||
@@ -189,6 +197,8 @@ audit() {
           $claim == V2.Size.noReports || $claim == Sizing.consume ||
           $claim == V2.Wait.keepsReach || $claim == Wait.byteValue ||
           $claim == Wait.runPredicate || $claim == Wait.retainPredicate ||
+          $claim == V2.Pages.longest || $claim == V2.Pages.bounds ||
+          $claim == V2.Pages.progress || $claim == V2.Pages.firstException ||
           $claim == Journal.nextNumbers || $claim == V2.Journal.longest ||
           $claim == V2.Journal.continuous || $claim == V2.Journal.replayBeforeLive ]]; then
       axioms="propext, Quot.sound"
@@ -313,6 +323,22 @@ audit Subscription V2.Journal.longest V2.Journal.emptySuffix V2.Journal.continuo
   Journal.history Journal.refinesCut Journal.replayCalls Journal.selection Journal.dispatch \
   Journal.Example.replayOrStop
 
+for file in PagesView PagesCopies PagesObservation PagesLoop Pages PagesDispatch; do
+  lean -DwarningAsError=true -o "$file.olean" "$file.lean"
+done
+audit PagesExample V2.fitting_le V2.truncate_le V2.maximal \
+  V2.Pages.membership V2.Pages.ascending V2.Pages.longest V2.Pages.bounds \
+  V2.Pages.progress V2.Pages.resume V2.Pages.restrict V2.Pages.remaining V2.Pages.advance \
+  V2.Pages.joinedCharge V2.Pages.envelope V2.Pages.frame V2.Pages.firstException \
+  V2.Pages.escapedArguments V2.Pages.defaultItem V2.Pages.defaultPage \
+  Pages.projection Pages.Example.inspectedFields \
+  Pages.sessionCopy Pages.recordCopy Pages.attentionCopy Pages.deref Pages.truncate \
+  Pages.attach Pages.attachments Pages.history Pages.cursor Pages.session \
+  Pages.Example.parkedReply Pages.encode Pages.loopPage Pages.terminalView Pages.candidates Pages.pageOf \
+  Pages.list Pages.subscribe Pages.get Pages.inspect Pages.label Pages.defaultList \
+  V2.Payload.pageSubscription V2.Payload.cursorSubscription V2.Pages.listPayload V2.Pages.subscriptionPayload \
+  Pages.defaultSubscribe Pages.Example.defaultReplies Pages.Example.pageCut Pages.Example.edit
+
 audit Constants V2.Limits.outputRoom V2.Limits.controlFits V2.Limits.frameFits32 \
   Limits.defaults Limits.version Limits.header Limits.offset Limits.tail
 
@@ -397,7 +423,6 @@ audit Pending V2.Pending.winner V2.Pending.inactive V2.Pending.completed V2.Pend
   Ticket.queue Ticket.acknowledged Ticket.launch Ticket.arm Ticket.waited Ticket.stopped \
   Ticket.acknowledgedAfterCancel Ticket.sendReuse V2.Pending.sameSession V2.Pending.plainOutstanding \
   Ticket.schedule Ticket.chain Ticket.exhausted Ticket.isolated Ticket.blocked
-printf 'import Pending\nimport Conn\nimport Reconnect\nimport StreamProof\nimport Decode\nimport Output\n' | lean -DwarningAsError=true --stdin
 
 (cd "$repo" && cargo build --locked --ignore-rust-version -p base64@0.23.1 --message-format=json) > base64.json
 jq -e -s 'length == 2 and .[0].reason == "compiler-artifact" and
@@ -446,7 +471,6 @@ translate History TypesExternal Types FunsExternal Funs
 audit Commands History.current History.currentOutput History.currentNone History.allCommands \
   History.loadCommands History.allAfterLoad History.restoredCurrent History.Example.selection \
   V2.Command.latest History.currentV2 History.persistV2 History.Example.projected
-printf 'import Commands\nimport StreamProof\n' | lean -DwarningAsError=true --stdin
 
 mkdir Log
 cp "$skill"/Log/{TypesExternal,FunsExternal}.lean Log/
@@ -499,7 +523,6 @@ audit SnapshotTransferProof \
   V2.SnapshotTransfer.{scanBounds,Started.frontier,During.conserves,Complete.conserves,InFlight.interrupt,Complete.interrupt} \
   SnapshotTransferProof.{wireBytes,scan,ready,priority,charge,chargedPriority,inactive,delay,boundary,advertise,start,chunk} \
   SnapshotTransferProof.{liveBatch,Served.follows,progress,complete,Example.history,Example.truncated,Example.urgent}
-printf 'import Pending\nimport Conn\nimport StreamProof\nimport Record\nimport Payload\nimport Search\nimport Subscription\nimport Reconnect\nimport SnapshotTransferProof\n' | lean -DwarningAsError=true --stdin
 
 mkdir Life
 cp "$skill"/Life/*External.lean Life/
@@ -539,7 +562,26 @@ audit MarkerFile V2.MarkerFile.persisted V2.MarkerFile.publication V2.MarkerFile
   MarkerFile.create MarkerFile.publish MarkerFile.opening MarkerFile.notFound MarkerFile.completion \
   MarkerFile.diskResponses MarkerFile.afterRemoval \
   MarkerFile.Example.found MarkerFile.Example.interrupted MarkerFile.Example.writeRefused
-printf 'import Conn\nimport Rows\nimport Decode\nimport Output\nimport ResizeControl\nimport Subscription\nimport SnapshotTransferProof\nimport Record\nimport Life\nimport MarkerFile\n' | lean -DwarningAsError=true --stdin
+
+lean -DwarningAsError=true --stdin <<'LEAN'
+import Pending
+import Conn
+import Reconnect
+import StreamProof
+import Decode
+import Output
+import Commands
+import Record
+import Payload
+import Search
+import Subscription
+import SnapshotTransferProof
+import Rows
+import ResizeControl
+import Life
+import MarkerFile
+import PagesDispatch
+LEAN
 
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp attachment.rs "$repo/crates/client/src/attachment.rs"

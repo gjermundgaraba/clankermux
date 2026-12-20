@@ -22,7 +22,7 @@ rules=(
   Finality Limits Wire Output Decoder
   Wait Command
   Stream
-  Journal
+  Journal Status
   Errors Access
   SnapshotTransfer
   Log SessionState Lifecycle MarkerFile
@@ -31,6 +31,7 @@ rules=(
   Read
   Connection ControlJson
   Pending
+  PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
 )
 diff -u <(find V2 -name '*.lean' | LC_ALL=C sort) <(printf 'V2/%s.lean\n' "${rules[@]}" | LC_ALL=C sort)
 for rule in "${rules[@]}"; do

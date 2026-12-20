@@ -105,3 +105,22 @@ theorem cloneBytes (xs : List Std.U8) :
   obtain ⟨copy, clone, same, _⟩ := specResult
     (List.clone_spec (clone := liftFun1 core.clone.impls.CloneU8.clone) (l := xs) (by intros; rfl))
   rw [clone]; exact congrArg ok (Subtype.ext same)
+
+noncomputable section
+open core.ops.function core.iter.traits.iterator
+
+def core.option.OptionOption.flatten {T : Type} (x : Option (Option T)) := ok x.join
+
+def core.iter.traits.iterator.Iterator.map.default {I : Type _} {T : Type _} {F : Type _} {B : Type _}
+    (_ : Iterator I T) (_ : FnMut F T B) (i : I) (f : F) :
+    Result (core.iter.adapters.map.Map I F) := ok ⟨i, f⟩
+
+def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next {I : Type _} {T : Type _} {F : Type _} {B : Type _}
+    (it : Iterator I T) (p : FnMut F T B) (m : core.iter.adapters.map.Map I F) :
+    Result (Option B × core.iter.adapters.map.Map I F) := do
+  let (x, i) ← it.next m.iter
+  match x with
+  | none => ok (none, ⟨i, m.f⟩)
+  | some x =>
+    let (y, f) ← p.call_mut m.f x
+    ok (some y, ⟨i, f⟩)

@@ -11,7 +11,7 @@ structure Terminal where
   deriving DecidableEq, Repr
 
 def Terminal.status (t : Terminal) : Status :=
-  if t.exitedAt.isSome then .exited else if t.resident then .running else .restored
+  Status.ofObservation t.resident t.exitedAt
 
 def Terminal.running (t : Terminal) : Bool := t.status == .running
 
@@ -20,7 +20,7 @@ def Terminal.gone (t : Terminal) : Bool :=
 
 theorem active (t : Terminal) : t.running ↔ t.resident ∧ t.exitedAt = none := by
   obtain ⟨a, b, _, _⟩ := t
-  cases a <;> cases b <;> simp [Terminal.running, Terminal.status]
+  cases a <;> cases b <;> simp [Terminal.running, Terminal.status, Status.ofObservation]
 
 structure Closed where
   terminal : Terminal
@@ -39,7 +39,7 @@ theorem closed (t : Terminal) (revision : Nat) (h : History) (stamp : String) (e
     ended.history.cursor = ⟨h.cursor.offset, h.cursor.marker + 1⟩ ∧
     ended.history.markers.getLast? =
       some ⟨h.cursor.marker + 1, h.cursor.offset, .exited ended.exit⟩ := by
-  simp [close, Terminal.status, Terminal.gone, Terminal.running, History.mark, History.cursor]
+  simp [close, Terminal.status, Status.ofObservation, Terminal.gone, Terminal.running, History.mark, History.cursor]
 
 structure Job where
   cancellation : Nat
