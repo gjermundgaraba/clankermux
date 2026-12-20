@@ -142,4 +142,68 @@ theorem inspectedFields :
   simp [full, s, live, viewer, status, command, alloc.vec.Vec.from_val]
   rfl
 
+open V2.Payload
+open V2.Pages (encoded DefaultItem)
+
+def standard : Registry :=
+  { sample with
+    config := ⟨{sample.config.limits with page := 32#u64, max_frame := 1048576#u64}⟩
+    state := ⟨.from [("a", .Standalone (parked "a"))] (by simp; scalar_tac)⟩
+    codec := fun s => (sessionObject (project s)).compact.toByteArray.data.toList.map (fun b => ⟨b.toBitVec⟩) }
+
+theorem defaultReplies :
+    let j : journal.Registry := ⟨⟨standard.config.limits⟩, "live"⟩
+    let w : journal.Writer := ⟨1#u64, ⟨[], 0⟩, ⟨[], 0⟩⟩
+    let empty : Journal.Subscribers := .from [] (by simp)
+    ∃ (s : journal.State) (p : proto.message.Page) (o l : Std.U64),
+      journal.init = ok s ∧ page p = ⟨[listed (parked "a")], none⟩ ∧
+      dispatch standard writer 9#i64 (.List ⟨none⟩) = ok (.Ok (), trace writer [.Page 9#i64 p]) ∧
+      Journal.serves j s [] w 9#i64 ⟨none, none⟩ false p empty o l .page ∧
+      (replyObject 9 (pageObject sessionObject (page p))).bytes ≤ V2.Limits.defaults.maxFrame ∧
+      (replyObject 9 (subscribedObject sessionObject ⟨o.val, l.val⟩ (.inl (page p)))).bytes ≤
+        V2.Limits.defaults.maxFrame := by
+  intro j w empty
+  have bytes : encoded sessionObject (listed (parked "a")) = 201 := by
+    simp [encoded, listed, full, parked, V2.Session.view, sessionObject, optionalField, sizeObject,
+      alloc.vec.Vec.from_val, alloc.vec.Vec.new, V2.Json.bytes, V2.Json.compact]
+    decide +kernel
+  have prep : Ready (encoded sessionObject) standard none := by
+    refine ⟨?_, ?_, ?_⟩
+    · intro t h
+      change t ∈ [parked "a"] at h
+      obtain rfl := List.mem_singleton.mp h
+      exact ready.valid _ (show parked "a" ∈ [parked "a", parked "c"] by simp)
+    · intro s
+      simp [standard, encoded, V2.Json.bytes]
+    · change encoded sessionObject (listed (parked "a")) + 1 + 0 ≤ Std.Usize.max
+      rw [bytes]; scalar_tac
+  have result : model (encoded sessionObject) standard none = ⟨[listed (parked "a")], none⟩ := by
+    have count : min standard.config.limits.page.val Std.Usize.max = 32 := by
+      change min 32 Std.Usize.max = 32; scalar_tac
+    rw [model, count]
+    rfl
+  have items : ∀ s ∈ V2.Pages.candidates (rows standard.state) none, DefaultItem sessionObject s := by
+    intro s h
+    change s ∈ [listed (parked "a")] at h
+    obtain rfl := List.mem_singleton.mp h
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    all_goals try decide +kernel
+    rw [bytes]
+    exact Nat.le_trans (by decide : 201 ≤ 393216) (Nat.le_add_left _ _)
+  obtain ⟨s, start, valid⟩ := Journal.initial j.config.limits
+  have room : empty.val.length < Std.Usize.max := by change 0 < Std.Usize.max; scalar_tac
+  obtain ⟨p, listing, fitsList⟩ :=
+    defaultList prep rfl rfl writer 9#i64 (by rw [result]; constructor <;> simp; decide) items
+  obtain ⟨q, o, l, picked, served, fitsSub⟩ :=
+    defaultSubscribe prep rfl rfl (j := j) rfl valid (by simp; scalar_tac) w 9#i64 false empty room
+      (by rw [result, (Journal.refinesCut valid).1]; constructor <;> simp <;> decide) items
+  have same := listing
+  simp [dispatch, Registry.reply_page, Guard.lock, core.option.Option.unwrap, picked, Writer.reply_page,
+    alloc.collections.vec_deque.VecDeque.push_back, trace] at same
+  obtain rfl := same
+  obtain ⟨u, chosen, view⟩ := pageOf prep
+  simp [picked] at chosen
+  obtain rfl := chosen
+  exact ⟨_, _, _, _, start, view.trans result, listing, served, fitsList, fitsSub⟩
+
 end Pages.Example

@@ -88,10 +88,7 @@ theorem cursor (s : Session) (h : Valid s) :
 def full (s : Session) : V2.Session where
   id := s.id
   label := s.label
-  status := if s.exited_at.isSome then .exited else
-    match s.body with
-    | .Live _ => .running
-    | .Parked _ => .restored
+  status := V2.Status.ofObservation (match s.body with | .Live _ => true | .Parked _ => false) s.exited_at
   argv := s.argv.val
   cwd := s.cwd
   pid := match s.body with
@@ -139,7 +136,7 @@ theorem session (s : Session) (h : Valid s) (inspect : Bool) :
       Session.to_proto.closure_1.Insts.CoreOpsFunctionFnOnceTupleVecStatusRecord.call_once,
       Records.resolved, recordsCopy, Session.status] <;>
     cases inspect <;> cases ex : s.exited_at <;> simp <;>
-    simp [project, full, V2.Session.view, b, ex, status, title, pwd, proj, viewers,
+    simp [project, full, V2.Session.view, b, ex, status, V2.Status.ofObservation, title, pwd, proj, viewers,
       Function.comp_def, viewer, attachment]
 
 end Pages

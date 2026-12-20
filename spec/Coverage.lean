@@ -1,4 +1,5 @@
-import Lean.Environment
+import Lean.DeclarationRange
+import Lean.ProjFns
 
 open System Lean
 
@@ -74,10 +75,34 @@ private def files (dir : FilePath) (ext : String) : IO (List String) := do
   return (← dir.readDir).toList.filterMap fun entry =>
     if entry.path.extension == some ext then some entry.fileName else none
 
+private def checkLaws (out : FilePath) (audit : Option (List String)) : IO Unit := do
+  let modules := (← (out / "V2").walkDir).filter (·.extension == some "olean")
+  let imports ← modules.mapM fun file => do
+    pure { module := ← moduleNameOfFileName file (some out) : Import }
+  initSearchPath (← findSysroot) [out]
+  let env ← importModules imports {}
+  let mut laws := []
+  for m in imports do
+    let some idx := env.getModuleIdx? m.module | unreachable!
+    for c in env.header.moduleData[idx]!.constants do
+      let n := c.name
+      if c matches .axiomInfo _ then throw (IO.userError s!"unexpected axiom {n}")
+      if !c.isTheorem || isPrivateName n || n.hasMacroScopes || env.isProjectionFn n then continue
+      let some ranges := declRangeExt.find? (level := .server) env n | continue
+      if ranges.range != ranges.selectionRange then laws := n.toString :: laws
+  if let some names := audit then
+    for law in laws do
+      requireThat (names.contains law) s!"{law} was not audited"
+    for name in names do
+      if name.startsWith "V2." then
+        requireThat (laws.contains name) s!"{name} is not a public spec theorem"
+      requireThat (names.count name == 1) s!"duplicate audit of {name}"
+
 def main (args : List String) : IO Unit := do
   let output :: mode :: exports := args | throw (IO.userError "expected compiled modules and exports or --audit")
   let out := FilePath.mk output
   let audit ← if mode == "--audit" then some <$> auditNames out else pure none
+  checkLaws out audit
   let pages := groups.map (· ++ ".md")
   let mut indexed := []
   let mut anchors := []

@@ -337,7 +337,7 @@ audit PagesExample V2.fitting_le V2.truncate_le V2.maximal \
   Pages.Example.parkedReply Pages.encode Pages.loopPage Pages.terminalView Pages.candidates Pages.pageOf \
   Pages.list Pages.subscribe Pages.get Pages.inspect Pages.label Pages.defaultList \
   V2.Payload.pageSubscription V2.Payload.cursorSubscription V2.Pages.listPayload V2.Pages.subscriptionPayload \
-  Pages.defaultSubscribe Pages.Example.pageCut Pages.Example.edit
+  Pages.defaultSubscribe Pages.Example.defaultReplies Pages.Example.pageCut Pages.Example.edit
 
 audit Constants V2.Limits.outputRoom V2.Limits.controlFits V2.Limits.frameFits32 \
   Limits.defaults Limits.version Limits.header Limits.offset Limits.tail
