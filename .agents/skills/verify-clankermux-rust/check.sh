@@ -46,11 +46,12 @@ cp crates/server/src/connection.rs "$out/server-connection.rs"
 cp crates/server/src/cache.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/client/src/{attachment,connection}.rs "$out/"
-cp crates/ghostty-vt/src/{formatter,terminal}.rs "$out/"
+cp crates/ghostty-vt/src/{formatter,terminal,keys}.rs "$out/"
 cp crates/ghostty-vt/src/error.rs "$out/ghostty-error.rs"
 cp crates/ghostty-vt/src/lib.rs "$out/ghostty-lib.rs"
 cp crates/ghostty-vt-sys/build.rs "$out/ghostty-build.rs"
 cp crates/ghostty-vt-sys/src/lib.rs "$out/ghostty-sys.rs"
+cp crates/ghostty-vt-sys/src/bindings.rs "$out/"
 cp vendor/libghostty-vt/LIB_VERSION "$out/"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
 cp -R crates/proto/src "$out/proto"
@@ -62,6 +63,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   sha256sum *.rs proto/*.rs vectors/messages.json LIB_VERSION | tee sources
   python3 "$skill/gate.py"
   python3 "$skill/pending.py"
+  python3 "$skill/send.py"
   python3 "$skill/settings.py"
   python3 "$skill/consumer.py"
   python3 "$skill/budget.py"
@@ -204,7 +206,7 @@ translate() {
   if [[ $model == Packet ]]; then options=(-namespace Packed); fi
   if [[ $model == OptimizedWire ]]; then options=(-namespace Optimized); fi
   if [[ $model == History ]]; then options=(-namespace Saved); fi
-  if [[ $model == Held || $model == WriteTurn || $model == Regions ]]; then options=(-loops-to-rec); fi
+  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct ]]; then options=(-loops-to-rec); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${options[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
@@ -260,7 +262,7 @@ audit() {
       continue
     elif [[ $claim == V2.Refresh.restart || $claim == V2.Refresh.resumed ||
           $claim == V2.Refresh.prefixApplied || $claim == ConsumerProof.fields ||
-          $claim == V2.Dispatch.scheduling || $claim == Operation.selected ||
+          $claim == SendProof.fields || $claim == V2.Dispatch.scheduling || $claim == Operation.selected ||
           $claim == WriterServeProof.distinctHandles || $claim == Slots.retained ||
           $claim == V2.Carrier.override || $claim == V2.Carrier.noCommand ||
           $claim == ActivationProof.actions || $claim == OpenProof.grow || $claim == V2.Activation.deferred ||
@@ -359,6 +361,8 @@ audit() {
           $claim == Carrier.certFiles || $claim == Carrier.outbound || $claim == Carrier.transport ||
           $claim == V2.Refresh.reset || $claim == V2.Refresh.caughtUp || $claim == V2.Refresh.rescan ||
           $claim == V2.Refresh.interrupted || $claim == V2.Refresh.appliedPrefix || $claim == V2.Refresh.afterDelay ||
+          $claim == SendProof.bytesExact || $claim == SendProof.parse_length ||
+          $claim == SendProof.requestedFields || $claim == SendProof.resultFields ||
           $claim == V2.Serve.urgent || $claim == WriterServeProof.bootstrap || $claim == OpenProof.attached || $claim == V2.Activation.fabricated || $claim == V2.Opening.future ||
           $claim == V2.Dispatch.listedSource || $claim == V2.Dispatch.unlistedFailure ||
           $claim == V2.Channels.reopen || $claim == Operation.rejected ||
@@ -1575,6 +1579,31 @@ lean -DwarningAsError=true --run ChildVectors.lean "$(./verify-child sample)" | 
 cp "$skill/SignalTurn.lean" .
 audit SignalTurn SignalProof.hangup SignalProof.completed
 
+cp -R "$skill/Direct" .
+cp "$skill"/{DirectOrder,Locked,SenderJoin}.lean .
+GHOSTTY_VT_VERSION=$(cat LIB_VERSION) rustc --edition 2024 -Dwarnings --crate-type lib \
+  --crate-name ghostty_vt_sys -Zalways-encode-mir ghostty-sys.rs
+extract Direct --include core::hint::must_use --include ghostty_vt_sys::bindings::GHOSTTY_MODS_SHIFT \
+  --include ghostty_vt_sys::bindings::GHOSTTY_MODS_CTRL --include ghostty_vt_sys::bindings::GHOSTTY_MODS_ALT \
+  --include ghostty_vt_sys::bindings::GHOSTTY_MODS_SUPER \
+  --start-from crate::keyboard::A --include ghostty_vt_sys::bindings::GHOSTTY_KEY_A \
+  --start-from crate::payload --start-from crate::prepare \
+  --start-from crate::keyboard::_::modifier --start-from crate::keyboard::_::character --start-from crate::keyboard::_::textless \
+  --opaque crate::Engine --opaque crate::KeyEncoder --opaque crate::encode_paste \
+  --opaque crate::_::mode --opaque crate::_::new --opaque crate::_::encode \
+  --opaque crate::Table --opaque crate::_::parse --opaque crate::_::decode \
+  --opaque proto::message::SendWait -- --crate-type lib --edition 2024 -A dead_code \
+  --extern "proto=$proto" --extern ghostty_vt_sys=libghostty_vt_sys.rlib "${args[@]}" direct.rs
+translate Direct TypesExternal Types FunsExternal Funs
+audit DirectOrder V2.Send.repeated SendProof.{parse,each,collected,parse_length,chooseKeys,unknown,fields,input} \
+  SendProof.{shift,textless,character,order,modifier}
+audit Locked SendProof.{batch,encode,bytesExact,ready,encoderFields,requestedFields,resultFields}
+audit SenderJoin V2.Send.{pasteLength,bytesMode,embeddedEnd} SendProof.{offered,pasted,twoPresses}
+cp "$skill"/{KeyVectors.lean,verify-keys.rs} .
+rustc --edition 2024 -Dwarnings --extern ghostty_vt_sys=libghostty_vt_sys.rlib \
+  --extern "serde_json=$json" --extern "serde_json=${json%.rmeta}.rlib" "${args[@]}" verify-keys.rs
+lean -DwarningAsError=true --run KeyVectors.lean | ./verify-keys
+
 cp "$skill"/{Operation,Dispatch*,CallErrors}.lean .
 audit Operation Operation.{selected,parse}
 audit Dispatch V2.Dispatch.{subscription,rejected,scheduling,permitted} Operation.branches
@@ -1695,6 +1724,7 @@ import RestartExample
 import IdentityRestore
 import ShutdownGateProof
 import SignalTurn
+import SenderJoin
 import PagesDispatch
 import SessionSender
 import PublicationVocabulary
@@ -1707,6 +1737,8 @@ LEAN
 cmp ghostty-lib.rs "$repo/crates/ghostty-vt/src/lib.rs"
 cmp ghostty-build.rs "$repo/crates/ghostty-vt-sys/build.rs"
 cmp ghostty-sys.rs "$repo/crates/ghostty-vt-sys/src/lib.rs"
+cmp bindings.rs "$repo/crates/ghostty-vt-sys/src/bindings.rs"
+cmp keys.rs "$repo/crates/ghostty-vt/src/keys.rs"
 cmp LIB_VERSION "$repo/vendor/libghostty-vt/LIB_VERSION"
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp attachment.rs "$repo/crates/client/src/attachment.rs"
