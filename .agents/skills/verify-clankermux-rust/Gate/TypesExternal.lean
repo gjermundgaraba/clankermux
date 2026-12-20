@@ -27,3 +27,4 @@ inductive serde_json.value.Value where
   | integer (i : Int)
   | other
 abbrev core.mem.maybe_uninit.MaybeUninit (T : Type) := Option T
+abbrev gate.core.num.error.ParseIntError := Unit

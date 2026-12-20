@@ -23,6 +23,12 @@ def core.ops.range.RangeInclusive.contains {I U : Type} (_ : core.cmp.PartialOrd
     let lower ← lo.le r.start v
     if lower then hi.le v r.end else ok false
 
+def core.option.Option.ok_or_else {T E F : Type} (f : core.ops.function.FnOnce F Unit E)
+    (x : Option T) (err : F) : Result (core.result.Result T E) := do
+  match x with
+  | none => let e ← f.call_once err (); ok (.Err e)
+  | some v => ok (.Ok v)
+
 def core.option.Option.as_ref {T : Type} (x : Option T) := ok x
 def core.option.Option.as_mut {T : Type} (x : Option T) := ok (x, id (α := Option T))
 
@@ -38,6 +44,8 @@ def core.option.Option.Insts.CoreCmpPartialEqOption.eq
   | none, none => ok true
   | some x, some y => cmp.eq x y
   | _, _ => ok false
+
+def core.str.Str.len (s : Str) := ok (Slice.len s)
 
 def alloc.string.String.new : Result String := ok ""
 def alloc.string.String.Insts.CoreCloneClone.clone (s : String) : Result String := ok s

@@ -93,7 +93,7 @@ theorem notFound (k : marker.core.io.error.ErrorKind) :
 
 local macro "readSimp" : tactic => `(tactic|
   simp [result, fault, notFound, Follow.marker, marker.completion, env.uuid.Uuid.try_parse,
-    core.result.Result.is_err, marker.core.str.Str.len, env.Path.join,
+    core.result.Result.is_err, core.str.Str.len, env.Path.join,
     core.result.Result.map_err, core.result.Result.Insts.CoreOpsTry.branch,
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
     completion.closure.Insts.CoreOpsFunctionFnTuplePairErrorCodeString.call,

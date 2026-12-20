@@ -39,6 +39,8 @@ inputs > "$out/inputs"
 
 spec/check.sh "$out"
 cp crates/server/src/{stream,attach,control,wait,vt,registry,session,records,commands,log,ws,registry/runner}.rs "$out/"
+cp crates/clankermux/src/main.rs "$out/cli-main.rs"
+cp crates/server/src/lib.rs "$out/server-lib.rs"
 cp crates/server/src/connection.rs "$out/server-connection.rs"
 cp crates/server/src/cache.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
@@ -54,6 +56,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   sha256sum *.rs proto/*.rs vectors/messages.json | tee sources
   python3 "$skill/gate.py"
   python3 "$skill/pending.py"
+  python3 "$skill/settings.py"
   python3 "$skill/accept.py"
   python3 "$skill/session.py"
   python3 "$skill/StreamSource.py"
@@ -499,9 +502,12 @@ lean -DwarningAsError=true --run Chars.lean > chars.bin
 
 mkdir Gate
 cp "$skill"/Gate/{TypesExternal,FunsExternal}.lean Gate/
-cp "$skill"/{Access,Conn,Pending}.lean .
+cp "$skill"/{Access,Conn,Pending,Settings}.lean .
 json=$(metadata serde_json)
 extract Gate \
+  --opaque crate::find \
+  --start-from crate::defaults --start-from crate::configure --start-from crate::parse_ring_size \
+  --include proto::limits::_::default --include proto::limits::MIB --include core::option::_::is_none_or \
   --start-from crate::first --start-from crate::disconnect --start-from crate::schedule \
   --start-from crate::inspected --include core::option::_::take \
   --start-from crate::fresh --start-from crate::_::clear --start-from crate::register \
@@ -541,6 +547,8 @@ audit Conn V2.Connection.scopeAdvertised V2.Connection.versionFirst V2.Connectio
   Rendezvous.outcome Rendezvous.envelope Rendezvous.gateFields Rendezvous.close Rendezvous.receive \
   Rendezvous.sameFrame Rendezvous.parsedRoute Rendezvous.decodedRoute Rendezvous.handshakeThenRequest \
   Rendezvous.Example.helloList Rendezvous.requestHead Rendezvous.welcome Rendezvous.deadline Rendezvous.readFrame Rendezvous.startDefaults
+audit Settings V2.Settings.establish Settings.multiplier Settings.checked Settings.bytes Settings.ring Settings.admitted \
+  Settings.defaults Settings.configure Settings.library Settings.serve Settings.asymmetric
 audit Pending V2.Pending.winner V2.Pending.inactive V2.Pending.completed V2.Pending.persists \
   V2.Pending.noLateReply V2.Pending.reuse V2.Pending.plain V2.Pending.armed Ticket.initial Ticket.clear \
   Ticket.register Ticket.finish Ticket.cancel Ticket.canceledCannotWin Ticket.cancelling Ticket.reuse \
@@ -845,6 +853,7 @@ audit AttachmentEnd \
 lean -DwarningAsError=true --stdin <<'LEAN'
 import Pending
 import Conn
+import Settings
 import Reconnect
 import Bootstrap
 import StreamSourceProof
@@ -883,6 +892,8 @@ cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp attachment.rs "$repo/crates/client/src/attachment.rs"
 cmp connection.rs "$repo/crates/client/src/connection.rs"
 cmp control.rs "$repo/crates/server/src/control.rs"
+cmp cli-main.rs "$repo/crates/clankermux/src/main.rs"
+cmp server-lib.rs "$repo/crates/server/src/lib.rs"
 cmp server-connection.rs "$repo/crates/server/src/connection.rs"
 cmp ws.rs "$repo/crates/server/src/ws.rs"
 cmp server-read.rs "$repo/crates/server/src/read.rs"
