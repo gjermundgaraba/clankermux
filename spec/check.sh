@@ -29,7 +29,7 @@ rules=(
   SnapshotTransfer
   Log SessionState Lifecycle MarkerFile Drain OutputLog StreamSource
   Printable AttachmentEnd
-  Size
+  Size Launch Shutdown
   Base64 Json Payload
   Read Recent
   Connection ControlJson
