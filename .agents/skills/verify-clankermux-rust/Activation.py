@@ -99,3 +99,30 @@ impl Task {
     + observe(finish, "self.writer.send", "Send").replace("self.done", "self.complete")
     + "}\n"
 )
+
+withdraw = select(attach, r"            s\.remove_attachment\([^\n]+\n            self\.ended\.store\([^\n]+")
+fields = select(session, r"        self\.attached\.retain\(\|a\| a\.id .*?^        }")
+run = select(attach, r"    async fn run\(mut self, resume: .*?^    }")
+steps = ["self.serve(resume).await", "let mut s = self.session.lock().unwrap();", withdraw,
+         "let last = s.attached", "(s.take_events(), s.to_proto(false), last)",
+         "self.registry.emit_all(events);", "if last {", "registry.park(&session).await",
+         "if let End::Frame(ending) = end", "self.close.close();", "self.close.try_recv()",
+         "self.registry.emit(Event::AttachmentClosed", "if !removed {"]
+for step in steps:
+    if run.count(step) != 1:
+        raise SystemExit(f"Review withdrawal in attach.rs around {step!r}")
+    run = run.split(step)[1]
+
+with Path("activation.rs").open("a") as f:
+    f.write("""
+impl Task {
+    fn withdraw(&self, s: &mut crate::size::Session) -> (bool, Ordering) {
+""" + withdraw.replace("self.ended.store(", "return (") + """    }
+}
+
+fn fields(s: &mut crate::pages::Session, id: u64) {
+""" + fields.replace("self.", "s.") + """}
+
+fn summary(s: &crate::pages::Session) -> proto::Session {
+""" + select(attach, r"            \(s\.take_events\(\), (s\.to_proto\(false\)), last\)") + """}
+""")

@@ -44,6 +44,7 @@ rules=(
   Parking Persist SaveCut SaveFile SaveTurn SaveCapture
   EventKind Publication PublicationEffects PublicationOffsets StatusEvents
   Recovery Restore Restart
+  Withdrawal CloseSave
   ErrorJson Discovery Writing
   PayloadFields SessionShape
   ReadReply ReadDriver ReadFailure ReadJson ReadShape TailJson TailShape
