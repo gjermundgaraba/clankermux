@@ -55,7 +55,7 @@ theorem testStatus (s : StatusFilter) (r : StatusRecord) :
   cases id <;> simp [accepts,
     Waiter.fallback.closure_1.Insts.CoreOpsFunctionFnTupleShared2StatusRecordBool.call,
     Waiter.fallback.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared2StringBool.call_once,
-    entry.core.option.Option.as_ref, core.option.Option.is_none_or,
+    entry.core.option.Option.as_ref, core.option.Option.is_none_or, statuscheck.core.option.Option.is_none_or,
     alloc.string.String.Insts.CoreCmpPartialEqString.eq, core.slice.Slice.contains,
     alloc.vec.Vec.deref, states]
   all_goals split <;> simp_all
@@ -111,7 +111,8 @@ theorem selection (records : Records) (key : Keyed records) (since : Std.U64) (s
         ok ((((records.by_id.map Prod.snd).find? (eligible since s)).map (app records)), rest) := by
   obtain ⟨rest,pick⟩ := picks since s (records.by_id.map Prod.snd)
   simp only [Records.resolved_since, entry.alloc.collections.btree.map.BTreeMap.values,
-    core.iter.traits.iterator.Iterator.filter.default, core.iter.traits.iterator.Iterator.map.default,
+    _root_.alloc.collections.btree.map.BTreeMap.values, core.iter.traits.iterator.Iterator.filter.default,
+    core.iter.traits.iterator.Iterator.map.default,
     bind_ok, ok.injEq, core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next]
   simp only [exists_and_left]
   refine ⟨_, rfl, ?_⟩

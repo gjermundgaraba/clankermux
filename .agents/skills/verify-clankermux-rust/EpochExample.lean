@@ -5,12 +5,17 @@ open Aeneas Aeneas.Std Result entry entry.proto.message entry.plain.decision
 namespace Wait.Example
 
 def parked : Session :=
-  ⟨"parked", some "ended", none, 1, ⟨[],0#u64⟩, false, .Parked ⟨23#u64,1#u64⟩⟩
+  ⟨"parked", none, none, 1, ⟨[],0#u64⟩, false, .Parked ⟨23#u64,1#u64⟩⟩
 
 def statusFacts : Facts :=
   ⟨false, none, some (⟨Slice.from [ProgramState.Idle] (by scalar_tac)⟩, none), false, none⟩
 
 def pos : StreamCursor := ⟨23#u64,1#u64⟩
+
+theorem restored :
+    parked.cursor = ok pos ∧ parked.live = ok none ∧ parked.exit = none ∧
+    V2.Status.ofObservation false parked.exited_at = .restored := by
+  simp [parked,pos,plain.decision.Session.cursor,plain.decision.Session.live,V2.Status.ofObservation]
 
 def oneMs (w : Waiter) := afterNs w.started (some 1000000)
 
@@ -23,8 +28,7 @@ theorem clockControl :
   have first := start.1
   have clock := start.2.2.2.1
   have key : Keyed parked.records := by simp [Keyed, ProgramProof.Keyed, asTable, parked]
-  have current : parked.cursor = ok pos := by simp [plain.decision.Session.cursor, parked, pos]
-  have live : parked.live = ok none := by simp [plain.decision.Session.live, parked]
+  obtain ⟨current,live,_,_⟩ := restored
   refine ⟨w, call, ?_, ?_⟩
   all_goals
     rw [fallback _ _ key pos none _ current live]

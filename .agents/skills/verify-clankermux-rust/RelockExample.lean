@@ -1,4 +1,5 @@
 import Relock
+import EpochExample
 
 open Aeneas Aeneas.Std Result entry entry.proto.message entry.plain.decision
 
@@ -7,8 +8,8 @@ namespace Wait.Example
 private def running (t : stream.Stream) : Session :=
   ⟨"test", none, none, 1, ⟨[],0#u64⟩, false, .Live ⟨t,⟨[],0⟩,0⟩⟩
 
-private def stopped (t : stream.Stream) : Session :=
-  { running t with body := .Parked ⟨2#u64,0#u64⟩, exited_at := some "ended" }
+private def stopped : Session :=
+  { parked with id := "test", body := .Parked ⟨2#u64,0#u64⟩ }
 
 private def text (n : alloc.vec.Vec Std.U8) : Facts :=
   ⟨false, some (.Text n), none, false, none⟩
@@ -23,7 +24,7 @@ def Relock (n : alloc.vec.Vec Std.U8) (value : String) (stop : Std.U64) : Prop :
     Waiter.new (text n) ⟨0#u64,0#u64⟩ = ok w ∧
     w.observe (running t) none = ok pass ∧
     w.resolve (running t) pass = ok (matched value stop, next) ∧
-    w.resolve (stopped t) pass = ok (matched value 2#u64, next)
+    w.resolve stopped pass = ok (matched value 2#u64, next)
 
 private theorem pair (n : alloc.vec.Vec Std.U8) (hitAtZero : V2.Wait.literal [65,66] (n.val.map byte) = some 0)
     (small : n.val.length = 1 ∨ n.val.length = 2) (value : String)
@@ -101,9 +102,9 @@ private theorem pair (n : alloc.vec.Vec Std.U8) (hitAtZero : V2.Wait.literal [65
     · rw [hit (show (running t).removed = false from rfl) scanned]
       simp only [positions, armed, offsets, bind_ok, readText, Aeneas.Std.uncurry, atPos, span.1]
       rfl
-    · rw [hit (show (stopped t).removed = false from rfl) scanned]
+    · rw [hit (show stopped.removed = false from rfl) scanned]
       simp only [positions, armed, offsets, bind_ok, readText, Aeneas.Std.uncurry, span.1]
-      rw [parkedPosition (show (stopped t).body = .Parked ⟨2#u64,0#u64⟩ from rfl)]
+      rw [parkedPosition (show stopped.body = .Parked ⟨2#u64,0#u64⟩ from rfl)]
       simp [matched]
 
 theorem relockAgreement :
