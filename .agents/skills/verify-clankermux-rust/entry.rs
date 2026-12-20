@@ -6,6 +6,7 @@ mod read;
 mod reconnect;
 mod resize;
 mod size;
+mod source;
 pub mod stream;
 mod vt;
 

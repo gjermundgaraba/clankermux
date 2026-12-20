@@ -26,7 +26,7 @@ rules=(
   Writer Traffic
   Errors Access
   SnapshotTransfer
-  Log SessionState Lifecycle MarkerFile Drain OutputLog
+  Log SessionState Lifecycle MarkerFile Drain OutputLog StreamSource
   Size
   Base64 Json Payload
   Read Recent
