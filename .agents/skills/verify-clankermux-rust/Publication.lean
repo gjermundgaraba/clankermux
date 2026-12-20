@@ -192,7 +192,7 @@ theorem subscribeLive {r : journal.Registry} {xs d s} (valid : Journal.Valid r.c
     let install := choice.install active (Journal.complete w due)
     ∃ o l registered next, o.val = (Journal.publicationCut r.config.limits xs).oldest ∧
       l.val = xs.length ∧
-      let last := Journal.attempts (w.record (Journal.firstCall id o l page choice)) due
+      let last := Journal.attempts (w.record (Journal.firstCall id p active o l page choice)) due
       let subscribers := prior.val ++ (if install then [last] else [])
       journal.request r w id p active s page prior = ok (last, active || install, registered) ∧
       fanout registered b = ok (⟨subscribers.map (sent b), 0⟩, next) ∧

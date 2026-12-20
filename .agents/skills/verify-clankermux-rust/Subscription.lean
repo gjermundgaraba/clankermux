@@ -115,11 +115,17 @@ def replyFor (oldest latest : Std.U64) (page : Page) : Decision → Subscribed
   | .gap => ⟨none, none, oldest, latest, some true⟩
   | _ => ⟨none, none, oldest, latest, some false⟩
 
-def selected (first : Bool) (oldest latest : Std.U64) (page : Page)
+def reason (p : SubscribeParams) (active : Bool) (latest : Std.U64) :=
+  match p.after, p.incarnation with
+  | some a, some _ => if active then "already subscribed"
+    else s!"after {a.val} is above the latest event, {latest.val}"
+  | _, _ => "after and incarnation go together"
+
+def selected (p : SubscribeParams) (first : Bool) (oldest latest : Std.U64) (page : Page)
     (out : Result (core.result.Result Subscribed (ErrorCode × String) × Option Std.U64 × Bool))
     (d : Nat) (choice : Decision) : Prop :=
   match choice with
-  | .invalidRequest => ∃ msg, out = ok (.Err (.InvalidRequest, msg), none, first)
+  | .invalidRequest => out = ok (.Err (.InvalidRequest, reason p (!first) latest), none, first)
   | .resume n => ∃ a : Std.U64, a.val = n ∧ d ≤ n ∧
       out = ok (.Ok (replyFor oldest latest page choice), some a, first)
   | _ => out = ok (.Ok (replyFor oldest latest page choice), none, first)
@@ -128,21 +134,21 @@ theorem selection {r : Registry} {xs d s} (h : Valid r.config.limits xs d s)
     (bound : xs.length < Std.U64.max) (active : Bool) (p : SubscribeParams) (page : Page) :
     ∃ oldest latest : Std.U64,
       oldest.val = (publicationCut r.config.limits xs).oldest ∧ latest.val = xs.length ∧
-      selected (!active) oldest latest page (r.select s (!active) p page) d (decision r xs active p) := by
+      selected p (!active) oldest latest page (r.select s (!active) p page) d (decision r xs active p) := by
   obtain ⟨oldest, latest, cur, ov, lv⟩ := cursor h bound
   refine ⟨oldest, latest, by rw [(refinesCut h).1]; exact ov, lv, ?_⟩
   obtain ⟨_ | after, _ | prev⟩ := p
   all_goals simp only [decision, (refinesCut h).1, Option.map, V2.Journal.subscribe,
     Nat.add_sub_cancel]
   · simp [selected, Registry.select, cur, replyFor]
-  · simp [selected, Registry.select, cur, alloc.string.String.Insts.CoreConvertFromShared0Str.from]
-  · simp [selected, Registry.select, cur, alloc.string.String.Insts.CoreConvertFromShared0Str.from]
+  · simp [selected, Registry.select, cur, diagnostic, reason]
+  · simp [selected, Registry.select, cur, diagnostic, reason]
   have paired := subscribe h bound (!active) after prev page
   dsimp only at paired
   split at paired
   · rcases ‹(!active) = false ∨ _› with duplicate | ⟨same, future⟩
-    · cases active <;> simp_all [selected]
-    · simpa [selected, same, future] using paired
+    · cases active <;> simp_all [selected, reason]
+    · cases active <;> simpa [selected, same, future, reason, lv] using paired
   · obtain ⟨o, l, ho, hl, body⟩ := paired
     rw [UScalar.eq_of_val_eq (ho.trans ov.symm), UScalar.eq_of_val_eq (hl.trans lv.symm)] at body
     simp only [h.minimal.2] at body
@@ -156,9 +162,10 @@ theorem selection {r : Registry} {xs d s} (h : Valid r.config.limits xs d s)
       · simpa [fresh, same, past, Nat.lt_of_not_ge fits, selected, replyFor, fits] using body
     · simpa [fresh, same, selected, replyFor] using body
 
-def firstCall (id : Std.I64) (oldest latest : Std.U64) (page : Page) (choice : Decision) : Call :=
+def firstCall (id : Std.I64) (p : SubscribeParams) (active : Bool) (oldest latest : Std.U64)
+    (page : Page) (choice : Decision) : Call :=
   match choice with
-  | .invalidRequest => .Reject id .InvalidRequest
+  | .invalidRequest => .Reject id .InvalidRequest (reason p active latest)
   | _ => .Reply id (replyFor oldest latest page choice)
 
 abbrev Subscribers := alloc.vec.Vec Writer
@@ -168,7 +175,7 @@ def serves (r : Registry) (s : State) (xs : List Frame) (w : Writer) (id : Std.I
     (oldest latest : Std.U64) (choice : Decision) : Prop :=
   let due := choice.replay xs
   let install := choice.install active (complete w due)
-  let trace := w.trace.items ++ [firstCall id oldest latest page choice]
+  let trace := w.trace.items ++ [firstCall id p active oldest latest page choice]
   let last := attempts {w with trace := {w.trace with items := trace}} due
   ∃ next, journal.request r w id p active s page prior = ok (last, active || install, next) ∧
     next.val = prior.val ++ (if install then [last] else [])
@@ -190,8 +197,8 @@ theorem dispatch {r : Registry} {xs d s} (h : Valid r.config.limits xs d s)
   generalize eq : decision r xs active p = choice at result ⊢
   cases choice with
   | invalidRequest =>
-    obtain ⟨msg, fail⟩ := result
-    simp [serves, firstCall, journal.request, Registry.subscribe, fail, Writer.reject, Writer.record,
+    simp only [selected, Bool.not_not] at result
+    simp [serves, firstCall, journal.request, Registry.subscribe, result, Writer.reject, Writer.record,
       Decision.install, Decision.replay, attempts]
   | resume n =>
     obtain ⟨a, rfl, retained, response⟩ := result

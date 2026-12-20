@@ -146,6 +146,9 @@ def alloc.fmt.format (_ : core.fmt.Arguments) := ok ""
 
 def alloc.string.String.Insts.CoreConvertFromShared0Str.from (_ : Str) := ok ""
 
+def entry.journal.ahead (after latest : Std.U64) :=
+  ok ("after " ++ toString after.val ++ " is above the latest event, " ++ toString latest.val)
+
 def core.str.error.Utf8Error.Insts.CoreFmtDebug.fmt := core.fmt.DebugUnit.fmt
 
 def core.str.converts.from_utf8 (s : Slice Std.U8) : Result (core.result.Result Str core.str.error.Utf8Error) :=
@@ -226,7 +229,7 @@ def reply (w : Writer) (id : Std.I64) (r : proto.message.Subscribed) :=
   ok (record w (.Reply id r))
 
 def reject (w : Writer) (id : Std.I64) (e : proto.message.ErrorCode × String) :=
-  ok (record w (.Reject id e.1))
+  ok (record w (.Reject id e.1 e.2))
 
 def send (w : Writer) (frame : alloc.vec.Vec Std.U8) : Result (Bool × Writer) :=
   ok (!w.remaining.items.isEmpty,
@@ -246,6 +249,15 @@ def alloc.string.String.len (s : String) := UScalar.tryMk .Usize s.utf8ByteSize
 
 def decodeStr (s : Slice Std.U8) :=
   String.fromUTF8Lossy ⟨(s.val.map fun b => UInt8.ofNat b.val).toArray⟩
+
+theorem decodeStr_toStr (text : String) (size : text.toByteArray.size ≤ Std.U32.max) :
+    decodeStr (toStr text size) = text := by
+  simp only [decodeStr, toStr, RustString.bytes, Slice.val, Slice.from, Data.ListN.ListN.from_to_inverse,
+    List.map_map, Function.comp_def]
+  change String.fromUTF8Lossy ⟨(text.toByteArray.data.toList.map (fun b : UInt8 => UInt8.ofNat b.toNat)).toArray⟩ = text
+  simp
+  exact String.fromUTF8Lossy_eq_of_isValidUTF8 text.isValidUTF8
+def entry.journal.literal (s : Str) := ok (decodeStr s)
 
 def core.str.Str.floor_char_boundary (s : Str) (max : Std.Usize) :=
   UScalar.tryMk .Usize (V2.truncate (decodeStr s) max.val).utf8ByteSize

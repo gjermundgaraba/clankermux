@@ -46,6 +46,10 @@ context = (source[:cap] + source[page:state] + source[sessions:seq] + source[ter
 if sha256(context).hexdigest() != "f45e851d0de23194a7b55826178f2d879eceb2b89fc7b9e8db28e57f351bc9d7":
     raise SystemExit("Review registry.rs and control.rs, including selection, writer clones and replay returns")
 
+selection, count = re.subn(rb'("[^"\n]*")\.into\(\)', rb'literal(\1)', source[after_page:response])
+if count != 2:
+    raise SystemExit("Review subscription diagnostic literals")
+
 Path("journal.rs").write_bytes(
     b"""use std::collections::VecDeque;
 use proto::{Subscribed, ErrorCode, Limits};
@@ -56,7 +60,9 @@ struct Registry { config: Config, incarnation: String }
     + source[state:sessions]
     + source[seq:terminal]
     + source[cursor:registry]
-    + b"""fn init() -> State { State::default() }
+    + b"""fn literal(_s: &str) -> String { unreachable!() }
+fn ahead(_after: u64, _latest: u64) -> String { unreachable!() }
+fn init() -> State { State::default() }
 
 impl Registry {
     fn emit(&self, state: &mut State, bytes: Vec<u8>) {
@@ -66,7 +72,8 @@ impl Registry {
     + b"""    fn select(&self, state: &State, first: bool, params: proto::SubscribeParams, page: proto::Page)
             -> (Result<Subscribed, (ErrorCode, String)>, Option<u64>, bool) {
 """
-    + source[bounds:page_read] + source[after_page:response]
+    + source[bounds:page_read] + selection.replace(
+        b'format!("after {after} is above the latest event, {latest}")', b"ahead(after, latest)", 1)
     + b"""        (result, replay, first)
     }
 
@@ -91,7 +98,7 @@ fn replay_events(state: &State, after: u64, writer: &mut Writer) -> bool {
 
 enum Call {
     Reply(i64, Subscribed),
-    Reject(i64, ErrorCode),
+    Reject(i64, ErrorCode, String),
     Send(Vec<u8>),
 }
 struct Writer { id: u64, trace: VecDeque<Call>, remaining: VecDeque<()> }

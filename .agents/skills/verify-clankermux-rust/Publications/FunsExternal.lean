@@ -24,8 +24,6 @@ def retain {T F : Type} (p : FnMut F T (Bool × T)) (v : alloc.vec.Vec T) (f : F
   let (all, kept) ← visit p v.val f
   if h : kept.length ≤ Std.Usize.max then ok (⟨all, 0⟩, .from kept h) else fail .panic
 
-def literal (s : Str) := ok (String.ofList ((show Slice Std.U8 from s).val.map fun b => Char.ofNat b.val))
-
 def closed_text (reason : proto.message.ClosedReason) : Result String := ok (match reason with
   | .Closed => "closed"
   | .Removed => "removed"
