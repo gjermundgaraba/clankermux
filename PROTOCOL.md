@@ -889,7 +889,7 @@ key encodings. From a read-only attachment it fails with `read_only`.
 
 A client never sends its own terminal's output as `INPUT`: the engine's
 write-to-PTY effect (`GHOSTTY_TERMINAL_OPT_WRITE_PTY`) must be left unset
-or discarded on a client, or every query is answered twice. A client that
+or discarded on a client to avoid duplicate replies. A client that
 passes PTY bytes to an outer terminal does not forward that terminal's
 answers to the program's queries either. A client never resizes its
 terminal except at a `RESIZED` marker; a local resize desynchronises it
@@ -989,16 +989,14 @@ it omits is unchanged (`resize` carries neither). The profile and the cell
 size apply under every policy. The session's profile
 and cell size are those of the latest reports that carried them. They
 persist while no attachment is open. They are not saved when the session
-is parked, since there is no process to answer. When
-the answer to the colour scheme query
-changes and mode 2031 is set, the server writes the colour scheme report
-to the PTY. Default colours are not part of the stream: a client that
+is parked, since there is no process to answer.
+Default colours are not part of the stream: a client that
 reports a profile sets the same defaults on its own terminal, as the server
 does on the session's.
 
 ## Queries
 
-The server's terminal answers every query from the PTY.
+Only the server handles queries from the PTY, according to this table.
 
 <!-- generated: rule queries -->
 [Parameters](spec/V2/Queries.lean)
@@ -1010,7 +1008,7 @@ The server's terminal answers every query from the PTY.
 | XTVERSION                       | `clankermux <version>` |
 | XTGETTCAP                       | Ghostty's terminfo for `xterm-ghostty` |
 | OSC 10, 11, 12                  | Effective foreground, background and cursor colours; fallbacks `#ffffff`, `#282c34` and `#ffffff` |
-| CSI ? 996 n colour scheme       | `profile.scheme`; else from `profile.bg` when set, dark below relative luminance 0.5; else no answer |
+| CSI ? 996 n and mode 2031       | `profile.scheme`; else from `profile.bg` when set, dark below relative luminance 0.5; else no answer. With the mode enabled, attempt a report on a change to a known answer, never on clearing |
 | XTWINOPS size reports           | Session size; the session's cell size, else 0 |
 | OSC 7501 `?`                    | Supported; the effect is installed |
 | OSC 52 read                     | Not answered |
@@ -1026,6 +1024,13 @@ respectively, to their current defaults.
 
 Colour overrides do not affect the colour scheme. CSI ? 996 n queries
 the scheme whether or not mode 2031 is set.
+
+With mode 2031 enabled, the server attempts to queue a report to the PTY
+each time the answer changes to a known scheme. Otherwise it attempts no
+report. Applying a profile with neither `scheme` nor `bg` clears the answer
+silently. CSI ? 996 n then gets no reply. Omitting the profile keeps the
+current answer. The next known scheme counts as a change even if it
+matches the one before the clear.
 
 OSC 52 writes are not relayed by the server: every client's engine sees the
 same bytes and raises its own clipboard effect, which the client applies or

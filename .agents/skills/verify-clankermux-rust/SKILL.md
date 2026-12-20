@@ -1481,21 +1481,25 @@ the extracted before and after selectors.
 
 [ProfileTurn](ProfileTurn.lean) compares those calls against
 [the profile rules](../../../spec/V2/Palette.lean). The engine supplies
-color-call results and mode reads. A changed, known answer with mode 2031
-on requests a report. [Observed.cleared](PaletteProof.lean) records the
-implementation’s silence when clearing a known answer, not a protocol
-requirement.
+color-call results and mode reads. Check the translated request against
+`V2.Queries.notify`: only a change to a known answer with mode 2031 on
+requires an attempt.
 
 [ProfileReport](ProfileReport.lean) starts with a live, unexited session
 and fresh size and profile traces. Replay the profile observed by
 `Sizing.applyReport` on the matching handler. Omitting the profile keeps
 the answer. An empty profile requests all three fallback defaults and clears the
-answer. Check the direct query independently of mode 2031. For two
-successive profile steps, carry the handler, revision and submission trace
-forward. Both steps use the same mode, colour, encoder, available permits
-and sender observations. This does not show that two enqueues fit without
-a drain.
-These are projections of the profile steps, not two entire resize calls.
+answer. `PaletteProof.silent` checks the direct query and unchanged offer
+trace on clearing or repeating an answer. `PaletteProof.resume` follows
+an empty profile, an omitted profile and a known answer in order. With
+mode 2031 on, only the last step attempts a report. In a scratch copy of
+palette.rs, make the `let Some(scheme)` branch use the previous answer
+when the new answer is absent. Re-extract and check that
+`PaletteProof.updates` fails in the clearing case.
+Successive steps carry the handler, revision and submission trace forward.
+They use the same mode, colour, encoder, available permits and sender
+observations. This does not show that two enqueues fit without a drain.
+These are projections of the profile steps, not entire resize calls.
 They don't establish object identity, count duplicate writes to the same
 trace slot or cover intervening operations.
 

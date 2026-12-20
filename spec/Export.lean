@@ -3,7 +3,7 @@ import V2.Access
 import V2.Listener
 import V2.Finality
 import V2.SessionJson
-import V2.Queries
+import V2.Palette
 import Lean.Data.Json
 
 open Lean
@@ -153,7 +153,7 @@ def queryLabel : Queries.Family → String
   | .version => "XTVERSION"
   | .capabilities => "XTGETTCAP"
   | .colors => "OSC 10, 11, 12"
-  | .scheme => "CSI ? 996 n colour scheme"
+  | .scheme => s!"CSI ? 996 n and mode {Queries.schemeMode}"
   | .size => "XTWINOPS size reports"
   | .program => "OSC 7501 `?`"
   | .clipboard => "OSC 52 read"
@@ -174,7 +174,8 @@ def queryAnswer : Queries.Source → String
     "Effective foreground, background and cursor colours; fallbacks " ++ defaultColor .foreground ++ ", " ++ defaultColor .background ++
     " and " ++ defaultColor .cursor
   | .scheme =>
-    "`profile.scheme`; else from `profile.bg` when set, dark below relative luminance 0.5; else no answer"
+    "`profile.scheme`; else from `profile.bg` when set, dark below relative luminance 0.5; else no answer. " ++
+    "With the mode enabled, attempt a report on a change to a known answer, never on clearing"
   | .dimensions => "Session size; the session's cell size, else 0"
   | .support => "Supported; the effect is installed"
   | .silent => "Not answered"

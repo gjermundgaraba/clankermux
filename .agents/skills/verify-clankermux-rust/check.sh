@@ -237,7 +237,7 @@ audit() {
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
     if [[ $claim == V2.Refresh.replay || $claim == V2.Refresh.applied ||
-          $claim == V2.Queries.replace || $claim == V2.Queries.omitted ||
+          $claim == V2.Queries.cleared || $claim == V2.Queries.replace || $claim == V2.Queries.omitted ||
           $claim == RGBProof.fields || $claim == PaletteProof.raw ||
           $claim == V2.Queries.noRead || $claim == QueryProof.fields ||
           $claim == OpenProof.fields || $claim == V2.Opening.Registry.wrap ||
@@ -355,7 +355,7 @@ audit() {
           $claim == SnapshotCapture.discard ||
           $claim == V2.SnapshotTransfer.During.conserves || $claim == SnapshotTransferProof.wireBytes ||
           $claim == V2.Queries.override || $claim == V2.Queries.reset ||
-          $claim == V2.Queries.independent || $claim == PaletteProof.Observed.cleared ||
+          $claim == V2.Queries.independent || $claim == V2.Queries.unchanged ||
           $claim == V2.Program.Clock.filter || $claim == V2.Program.Clock.clean ||
           $claim == V2.Program.segment || $claim == V2.Program.survivors ||
           $claim == V2.Publication.catalog || $claim == V2.Publication.kindIndex ||
@@ -1734,7 +1734,7 @@ extract Palette --start-from crate::_::set_profile --opaque crate::Rgb --include
   --opaque crate::color_scheme_report --include core::option::_::and_then --include core::option::_::map -- \
   --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" "${args[@]}" palette.rs
 translate Palette TypesExternal Types FunsExternal Funs
-audit PaletteProof PaletteProof.Observed.{changed,cleared} PaletteProof.{fallback,three,current,updates}
+audit PaletteProof V2.Queries.{changed,cleared,unchanged} PaletteProof.{fallback,three,current,updates}
 audit ProfileTurn PaletteProof.{raw,fields,defaults,attempted,parked,live,idle,pushed}
 
 cp -R "$skill/Rgb" .
@@ -1744,7 +1744,7 @@ extract Rgb --opaque crate::strip --opaque crate::slice --start-from crate::pars
   --crate-type lib --edition 2024 -Dwarnings rgb.rs
 translate Rgb TypesExternal Types FunsExternal Funs
 audit RGBProof V2.Hex.{accepted,tolerance} RGBProof.{fields,parse,matched,strict,values,turn}
-audit ProfileReport V2.Queries.{replace,omitted} PaletteProof.{queried,reportCall,viewport,consecutive}
+audit ProfileReport V2.Queries.{replace,omitted} PaletteProof.{queried,reportCall,viewport,consecutive,silent,cleared,resume}
 rustc --edition 2024 -Dwarnings verify-rgb.rs
 lean -DwarningAsError=true --run HexVectors.lean | ./verify-rgb
 
