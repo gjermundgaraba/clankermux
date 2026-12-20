@@ -37,6 +37,11 @@ inputs() (
 )
 inputs > "$out/inputs"
 
+(
+  cd "$out"
+  mkdir Utf8Step
+  python3 "$skill/chunk.py" "$(rustc --print sysroot)/lib/rustlib/src/rust/library" | tee sources
+)
 spec/check.sh "$out"
 cp crates/server/src/{stream,attach,control,wait,vt,registry,session,park,records,commands,log,ws,registry/runner}.rs "$out/"
 cp crates/clankermux/src/main.rs "$out/cli-main.rs"
@@ -61,7 +66,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
 (
   cd "$out"
   python3 "$skill/snapshot.py"
-  sha256sum *.rs proto/*.rs vectors/messages.json LIB_VERSION | tee sources
+  sha256sum *.rs proto/*.rs vectors/messages.json LIB_VERSION | tee -a sources
   python3 "$skill/gate.py"
   python3 "$skill/pending.py"
   python3 "$skill/send.py"
@@ -271,7 +276,7 @@ audit() {
           $claim == V2.Carrier.override || $claim == V2.Carrier.noCommand ||
           $claim == ActivationProof.actions || $claim == OpenProof.grow || $claim == V2.Activation.deferred ||
           $claim == V2.Opening.expired || $claim == V2.Opening.noReport ||
-          $claim == V2.Read.rejoinLines || $claim == ReadCharges.table ||
+          $claim == V2.Read.rejoinLines || $claim == ReadCharges.table || $claim == Utf8Width.table ||
           $claim == Wait.SameArm.preserves || $claim == V2.Wait.exitWins || $claim == V2.Wait.floorBound ||
           $claim == Wait.outputSome || $claim == Wait.shift ||
           $claim == Wait.sameClock || $claim == V2.Recent.newest || $claim == V2.Recent.longest || $claim == RecentProof.empty ||
@@ -362,7 +367,9 @@ audit() {
           $claim == V2.Client.retained || $claim == InboxProof.replyFields || $claim == InputProof.overflow || $claim == InputProof.notRunning ||
           $claim == InputProof.stateFields || $claim == InputProof.unitFields || $claim == InputProof.distinctCallbacks ]]; then
       axioms="propext"
-    elif [[ $claim == Carrier.unixPeer || $claim == Carrier.localBind || $claim == Carrier.upgrade ||
+    elif [[ $claim == V2.Utf8.translation || $claim == Utf8Width.invalid || $claim == Utf8Width.source ||
+          $claim == Utf8Width.fetched ||
+          $claim == Carrier.unixPeer || $claim == Carrier.localBind || $claim == Carrier.upgrade ||
           $claim == Carrier.certFiles || $claim == Carrier.outbound || $claim == Carrier.transport ||
           $claim == V2.Refresh.reset || $claim == V2.Refresh.caughtUp || $claim == V2.Refresh.rescan ||
           $claim == V2.Refresh.interrupted || $claim == V2.Refresh.appliedPrefix || $claim == V2.Refresh.afterDelay ||
@@ -1363,6 +1370,16 @@ rustc --edition 2024 -Dwarnings --extern "proto=$proto" --extern "proto=${proto%
   "${args[@]}" verify-readtext.rs -o verify-readtext
 ./verify-readtext | tee -a diagnostics
 
+extract Utf8Step --start-from crate::step -- --crate-type lib --crate-name utf8step --edition=2024 -Dwarnings utf8step.rs
+translate Utf8Step Width Types Funs
+sha256sum Utf8Step.llbc Utf8Step/Width.lean >> sources
+cp "$skill"/{Utf8Width,Utf8Advance,Utf8Damaged,Utf8Run}.lean .
+audit Utf8Width Utf8Width.{table,mask,second}
+audit Utf8Advance Utf8Width.checked
+audit Utf8Damaged V2.Utf8.{two,three,four,twoBytes,threeBytes,fourBytes,translation,consumed,accept} \
+  Utf8Width.{invalid,source,matchesStep,converted}
+audit Utf8Run Utf8Width.{fetched,suffix,complete}
+
 mkdir TextFilter
 cp "$skill"/TextFilter/{TypesExternal,FunsExternal}.lean TextFilter/
 cp "$skill"/{TextFilter.lean,Ground.lean,TailStream.lean,TailEnd.lean,TailByte.lean,TailLoop.lean,TextFilterOracle.lean,TextFilterOracle.rs} .
@@ -1727,6 +1744,7 @@ import LastReplay
 import RecentProof
 import ReadCharges
 import ReadRegions
+import Utf8Run
 import Record
 import Payload
 import Discovery
