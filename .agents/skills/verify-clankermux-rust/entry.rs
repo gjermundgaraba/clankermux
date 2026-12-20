@@ -1,5 +1,6 @@
 mod accept;
 mod journal;
+mod pages;
 mod plain;
 mod read;
 mod reconnect;

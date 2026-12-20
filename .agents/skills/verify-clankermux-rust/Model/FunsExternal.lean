@@ -1,6 +1,7 @@
 module
 public import Library
 public import Model.Types
+public import V2.PagesText
 @[expose] public section
 open Aeneas Aeneas.Std Result entry
 noncomputable section
@@ -249,3 +250,71 @@ def send (w : Writer) (frame : alloc.vec.Vec Std.U8) : Result (Bool × Writer) :
 
 def Insts.CoreCloneClone.clone (w : Writer) := ok w
 end entry.journal.Writer
+
+def core.slice.Slice.last {T : Type} (s : Slice T) := ok s.val.getLast?
+
+def entry.core.option.Option.ok_or_else {T E F : Type} (f : FnOnce F Unit E) (x : Option T) (ctx : F) :
+    Result (core.result.Result T E) := do
+  match x with
+  | none => do
+    let e ← f.call_once ctx ()
+    ok (.Err e)
+  | some y => ok (.Ok y)
+
+def Shared0T.Insts.CoreFmtDisplay.fmt {T : Type} (d : core.fmt.Display T) := d.fmt
+def alloc.string.String.Insts.CoreFmtDisplay.fmt (_ : String) (f : core.fmt.Formatter) :
+    Result (core.result.Result Unit core.fmt.Error × core.fmt.Formatter) := ok (.Ok (), f)
+
+
+def alloc.string.String.len (s : String) := UScalar.tryMk .Usize s.utf8ByteSize
+
+def decodeStr (s : Slice Std.U8) :=
+  String.fromUTF8Lossy ⟨(s.val.map fun b => UInt8.ofNat b.val).toArray⟩
+
+def core.str.Str.floor_char_boundary (s : Str) (max : Std.Usize) :=
+  UScalar.tryMk .Usize (V2.truncate (decodeStr s) max.val).utf8ByteSize
+
+def alloc.string.String.truncate (s : String) (n : Std.Usize) : Result String :=
+  let cut := V2.truncate s n.val
+  if cut.utf8ByteSize = min s.utf8ByteSize n.val then ok cut else fail .panic
+
+def alloc.vec.Vec.clear {T : Type} (_ : Type) (_ : alloc.vec.Vec T) := ok (alloc.vec.Vec.new T)
+
+def entry.pages.GuardSession.Insts.CoreCloneClone.clone (s : entry.pages.Guard entry.pages.Session) := ok s
+
+def entry.pages.serde_json.to_writer (encode : pages.Codec proto.message.Session)
+    (buf : alloc.vec.Vec Std.U8) (s : proto.message.Session) :
+    Result (Option Unit × alloc.vec.Vec Std.U8) :=
+  let bytes := buf.val ++ encode s
+  if h : bytes.length ≤ Std.Usize.max then ok (some (), .from bytes h) else fail .panic
+
+namespace entry.pages
+
+def Index.find_row (idx : Index) (id : String) :=
+  ok ((idx.val.find? (fun row => row.1 == id)).map Prod.snd)
+
+def Index.range (idx : Index) (bounds : entry.core.ops.range.Bound String × entry.core.ops.range.Bound String) :
+    Result Range :=
+  match bounds.2 with
+  | .Unbounded =>
+    let xs := idx.val.filter fun row => match bounds.1 with
+      | .Unbounded => true
+      | .Excluded key => decide (key < row.1)
+      | .Included key => decide (key ≤ row.1)
+    ok (.from xs ((List.length_filter_le ..).trans idx.slice.property))
+  | _ => fail .panic
+
+def collect {X Y F : Type} (p : FnMut F X (Option Y)) :
+    List X → F → Result (List Y)
+  | [], _ => ok []
+  | x :: xs, f => do
+    let (o, f') ← p.call_mut f x
+    let ys ← collect p xs f'
+    ok (o.toList ++ ys)
+
+def Range.filter_map {F : Type} (p : FnMut F (String × runner.Entry) (Option (Guard Session)))
+    (r : Range) (f : F) : Result (alloc.vec.Vec (Guard Session)) := do
+  let ys ← collect p r.val f
+  if h : ys.length ≤ Std.Usize.max then ok (.from ys h) else fail .panic
+
+end entry.pages

@@ -22,7 +22,7 @@ rules=(
   Finality Limits Wire Output Decoder
   Wait Command
   Stream
-  Journal
+  Journal Status
   Errors Access
   SnapshotTransfer
   Log SessionState Lifecycle MarkerFile
@@ -31,6 +31,7 @@ rules=(
   Read
   Connection ControlJson
   Pending
+  PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
 )
 for rule in "${rules[@]}"; do
   lean -DwarningAsError=true -o "$out/V2/$rule.olean" "V2/$rule.lean"
