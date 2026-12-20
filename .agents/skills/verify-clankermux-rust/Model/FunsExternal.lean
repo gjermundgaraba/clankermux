@@ -241,6 +241,24 @@ def send (w : Writer) (frame : alloc.vec.Vec Std.U8) : Result (Bool × Writer) :
 def Insts.CoreCloneClone.clone (w : Writer) := ok w
 end entry.journal.Writer
 
+def alloc.collections.vec_deque.iter.Iter.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorSharedT.next_back
+    {T : Type} (xs : List T) := ok (xs.getLast?, xs.dropLast)
+
+def core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.find
+    {I P T : Type}
+    (d : core.iter.traits.double_ended.DoubleEndedIterator I T)
+    (p : core.ops.function.FnMut P T Bool)
+    (it : core.iter.adapters.rev.Rev I) (f : P) :
+    Result (Option T × core.iter.adapters.rev.Rev I) := do
+  let (x, rest) ← core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next d it
+  match x with
+  | none => ok (none, rest)
+  | some x =>
+    let (hit, f') ← p.call_mut f x
+    if hit then ok (some x, rest) else
+      core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.find d p rest f'
+partial_fixpoint
+
 def core.slice.Slice.last {T : Type} (s : Slice T) := ok s.val.getLast?
 
 def Shared0T.Insts.CoreFmtDisplay.fmt {T : Type} (d : core.fmt.Display T) := d.fmt

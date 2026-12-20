@@ -1,5 +1,7 @@
 mod accept;
+mod history;
 mod journal;
+mod last;
 mod pages;
 mod plain;
 mod read;

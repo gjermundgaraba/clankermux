@@ -32,7 +32,7 @@ rules=(
   Printable AttachmentEnd
   Size Launch Shutdown
   Base64 Json Payload
-  Read Recent
+  Read Recent ReadText Last Tail Recorded
   Connection ControlJson Channel
   Detach
   Pending

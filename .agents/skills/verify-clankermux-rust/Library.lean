@@ -29,6 +29,12 @@ def core.option.Option.ok_or_else {T E F : Type} (f : core.ops.function.FnOnce F
   | none => let e ← f.call_once err (); ok (.Err e)
   | some v => ok (.Ok v)
 
+def core.option.Option.unwrap_or_else {T F : Type} (fallback : core.ops.function.FnOnce F Unit T)
+    (x : Option T) (f : F) : Result T :=
+  match x with
+  | some v => ok v
+  | none => fallback.call_once f ()
+
 def core.option.Option.as_ref {T : Type} (x : Option T) := ok x
 def core.option.Option.as_mut {T : Type} (x : Option T) := ok (x, id (α := Option T))
 

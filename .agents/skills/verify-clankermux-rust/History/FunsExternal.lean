@@ -7,8 +7,6 @@ noncomputable section
 namespace alloc.collections.vec_deque
 def VecDeque.Insts.CoreConvertFromVec.from {T : Type} (A : Type)
     (v : alloc.vec.Vec T) : Result (VecDeque T A) := ok ⟨v.val, 0⟩
-def iter.Iter.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorSharedT.next_back
-    {T : Type} (xs : List T) := ok (xs.getLast?, xs.dropLast)
 end alloc.collections.vec_deque
 
 def core.iter.traits.double_ended.DoubleEndedIterator.rfind.default {I P T : Type}
