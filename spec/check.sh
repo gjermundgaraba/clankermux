@@ -31,7 +31,7 @@ rules=(
   Log SessionState Lifecycle MarkerFile Drain OutputLog StreamSource
   WaitGrowth WaitGrowthExample
   Printable AttachmentEnd
-  Size Launch Shutdown
+  Size Colors Launch Shutdown
   Base64 Json Payload
   Read Recent ReadText Last Tail Recorded
   Connection ControlJson Channel

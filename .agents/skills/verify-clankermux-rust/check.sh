@@ -229,6 +229,7 @@ audit() {
           $claim == ReportProof.projection || $claim == Observed.reasonProjection ||
           $claim == Shell.projection || $claim == V2.Command.Observed.stale || $claim == V2.MarkerFile.persisted ||
           $claim == V2.SnapshotCapture.coherent ||
+          $claim == V2.Queries.reported || $claim == V2.Queries.profileDefaults ||
           $claim == V2.StreamSource.exampleSignal || $claim == V2.Launch.parkable ||
           $claim == V2.Lifecycle.plain || $claim == V2.Lifecycle.created || $claim == V2.Lifecycle.hidden ||
           $claim == V2.Read.defaults || $claim == Rendezvous.sameFrame ||
@@ -303,6 +304,8 @@ audit() {
           $claim == V2.SnapshotCapture.parkImage || $claim == V2.SnapshotCapture.retryExample ||
           $claim == SnapshotCapture.discard ||
           $claim == V2.SnapshotTransfer.During.conserves || $claim == SnapshotTransferProof.wireBytes ||
+          $claim == V2.Queries.override || $claim == V2.Queries.reset ||
+          $claim == V2.Queries.independent ||
           $claim == V2.Program.Clock.filter || $claim == V2.Program.Clock.clean ||
           $claim == V2.Program.segment || $claim == V2.Program.survivors ||
           $claim == V2.Publication.catalog || $claim == V2.Publication.kindIndex ||
@@ -582,6 +585,9 @@ audit Search V2.Wait.noOverlap V2.Wait.splitProjection V2.Wait.restart V2.Wait.e
   Wait.findRegex Wait.startSearch Wait.extend Wait.compact Wait.regexStep Wait.locate \
   Wait.firstLiteral Wait.trackInitial Wait.continueLiteral Wait.searchLiteral Wait.readReady \
   Wait.liveRegex Wait.liveLiteral Wait.Example.regexWitness
+
+echo 'import V2.Colors' > ColorRules.lean
+audit ColorRules V2.Queries.{reported,override,reset,independent,profileDefaults}
 
 cp "$skill/Rows.lean" .
 audit Rows V2.Read.defaults V2.Read.scrollbackOnly Read.formatOf Read.select

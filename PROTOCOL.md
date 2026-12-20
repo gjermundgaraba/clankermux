@@ -973,12 +973,12 @@ A report carries a size and may carry a `profile` and a cell size; what
 it omits is unchanged (`resize` carries neither). The profile and the cell
 size apply under every policy. The session's profile
 and cell size are those of the latest reports that carried them. They
-answer the queries below and persist while no attachment is open; a
-parked session has no process to answer, so they are not parked. When
+persist while no attachment is open. They are not saved when the session
+is parked, since there is no process to answer. When
 the answer to the colour scheme query
 changes and mode 2031 is set, the server writes the colour scheme report
 to the PTY. Default colours are not part of the stream: a client that
-reports a profile sets the same colours on its own terminal, as the server
+reports a profile sets the same defaults on its own terminal, as the server
 does on the session's.
 
 ## Queries
@@ -991,11 +991,22 @@ The server's terminal answers every query from the PTY.
 | Kitty keyboard, kitty graphics     | From the server's terminal                         |
 | XTVERSION                          | `clankermux <version>`                             |
 | XTGETTCAP                          | Ghostty's terminfo for `xterm-ghostty`             |
-| OSC 10, 11, 12                     | The session's profile; `#ffffff`, `#282c34` and `#ffffff` if unset |
-| CSI ? 996 n colour scheme          | `profile.scheme`; else from `bg` when set, dark below relative luminance 0.5; else no answer |
+| OSC 10, 11, 12                     | Effective foreground, background and cursor colours; fallbacks `#ffffff`, `#282c34` and `#ffffff` |
+| CSI ? 996 n colour scheme          | `profile.scheme`; else from `profile.bg` when set, dark below relative luminance 0.5; else no answer |
 | XTWINOPS size reports              | Session size; the session's cell size, else 0      |
 | OSC 7501 `?`                       | Supported; the effect is installed                 |
 | OSC 52 read                        | Not answered                                       |
+
+The session profile supplies the defaults for OSC 10, 11 and 12 from
+`fg`, `bg` and `cursor`, respectively. Missing values use the fallbacks
+above. A program can override each colour with the corresponding OSC
+command. Queries return the override if set, otherwise the default. A new
+profile changes the defaults, not the overrides.
+OSC 110, 111 and 112 reset the foreground, background and cursor,
+respectively, to their current defaults.
+
+Colour overrides do not affect the colour scheme. CSI ? 996 n queries
+the scheme whether or not mode 2031 is set.
 
 OSC 52 writes are not relayed by the server: every client's engine sees the
 same bytes and raises its own clipboard effect, which the client applies or
