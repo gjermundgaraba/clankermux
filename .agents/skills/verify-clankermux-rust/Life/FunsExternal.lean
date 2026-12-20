@@ -61,10 +61,6 @@ def core.option.Option.unwrap {T : Type} (o : Option T) : Result (T × (T → Op
 
 def core.option.Option.expect {T : Type} (o : Option T) (_ : Str) := core.option.Option.unwrap o
 
-def core.mem.take {T : Type} (d : core.default.Default T) (x : T) := do
-  let y ← d.default
-  ok (x, y)
-
 def alloc.vec.Vec.Insts.CoreIterTraitsCollectExtend.extend
     {T : Type} (_ : Type) {I : Type}
     (_ : core.iter.traits.collect.IntoIterator (alloc.vec.Vec T) T I)

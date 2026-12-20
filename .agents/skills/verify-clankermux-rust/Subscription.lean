@@ -44,7 +44,7 @@ theorem refinesCut {l xs d s} (h : Valid l xs d s) :
   unfold k at eq
   simp [publicationCut, V2.Journal.cut, eq, h.frames]
 
-private theorem copyFrame (b : Frame) :
+theorem copyFrame (b : Frame) :
     alloc.vec.CloneVec.clone core.clone.CloneU8 b = ok b := by
   have h := Slice.clone_spec (s := b.slice) (clone := core.clone.CloneU8.clone) (by intros; rfl)
   unfold alloc.vec.CloneVec.clone

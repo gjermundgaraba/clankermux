@@ -32,6 +32,7 @@ rules=(
   Connection ControlJson
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
+  EventKind Publication PublicationEffects PublicationOffsets
 )
 diff -u <(find V2 -name '*.lean' | LC_ALL=C sort) <(printf 'V2/%s.lean\n' "${rules[@]}" | LC_ALL=C sort)
 for rule in "${rules[@]}"; do

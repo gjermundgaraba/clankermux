@@ -22,6 +22,13 @@ reviewed = {
         ("proto::frame::FrameType::from_u8", "find", "core::iter::adapters::copied::Copied", "TraitDefault"),
     ],
     "Model": [
+        ("entry::journal::publication::pieces", "filter", "core::ops::range::Range", "TraitDefault"),
+        ("entry::journal::publication::pieces", "map", "core::iter::adapters::filter::Filter", "TraitDefault"),
+        ("entry::journal::publication::pieces", "filter", "core::iter::adapters::map::Map", "TraitDefault"),
+        ("entry::journal::publication::pieces", "chain", "core::iter::adapters::filter::Filter", "TraitDefault"),
+        ("entry::journal::publication::resume", "map", "alloc::vec::into_iter::IntoIter", "TraitDefault"),
+        ("entry::journal::publication::hold", "take_while", slice_iter, "TraitDefault"),
+        ("entry::journal::publication::hold", "count", "core::iter::adapters::take_while::TakeWhile", "TraitDefault"),
         ("entry::pages::Session::to_proto", "map", slice_iter, "TraitDefault"),
         ("entry::pages::Session::to_proto", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
         ("entry::roots", "peekable", deque, "TraitDefault"),
@@ -127,6 +134,8 @@ if charon:
 expected = reviewed.get(model, [])
 methods = {method for _, method, _, _ in expected}
 warnings = overflowing if model == "B64" else methods
+if model == "Model":
+    warnings = methods | overflowing
 log = re.sub(r"\x1b\[[0-9;]*m", "", Path(model + ".log").read_text())
 messages = [line for line in log.splitlines()
             if line and not line.startswith(("[Info ] ", "Source: ", "Compiler source: "))]

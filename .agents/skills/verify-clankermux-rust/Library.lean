@@ -7,6 +7,7 @@ abbrev tokio.sync.oneshot.Sender (_ : Type) := Nat
 abbrev tokio.sync.oneshot.Receiver (_ : Type) := Nat
 
 abbrev core.time.Duration := Nat
+abbrev std.time.Instant := Nat
 
 def core.time.Duration.from_millis (n : Std.U64) : Result core.time.Duration :=
   ok (1000000 * n.val)
@@ -82,6 +83,10 @@ def core.result.Result.is_err {T E : Type} (r : core.result.Result T E) : Result
   | .Ok _ => ok false
   | .Err _ => ok true
 
+def core.mem.take {T : Type} (d : core.default.Default T) (x : T) := do
+  let y ← d.default
+  ok (x, y)
+
 def Aeneas.Std.alloc.vec.Vec.Insts.CoreDefaultDefault.default (T : Type _) : Result (alloc.vec.Vec T) :=
   ok (alloc.vec.Vec.new T)
 
@@ -124,3 +129,18 @@ def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next {I : Ty
   | some x =>
     let (y, f) ← p.call_mut m.f x
     ok (some y, ⟨i, f⟩)
+
+@[trait_default]
+def core.iter.traits.iterator.Iterator.filter.default {I : Type _} {P : Type _} {T : Type _}
+    (_ : Iterator I T) (_ : FnMut P T Bool) (it : I) (p : P) := ok (it, p)
+
+def core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.next {I : Type _} {P : Type _} {T : Type _}
+    (it : Iterator I T) (test : FnMut P T Bool) (f : I × P) : Result (Option T × I × P) := do
+  let (head, rest) ← it.next f.1
+  match head with
+  | none => ok (none, rest, f.2)
+  | some x =>
+    let (keep, p) ← test.call_mut f.2 x
+    if keep then ok (some x, rest, p) else
+      core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.next it test (rest, p)
+partial_fixpoint
