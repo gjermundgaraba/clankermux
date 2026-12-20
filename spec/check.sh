@@ -27,7 +27,7 @@ rules=(
   Errors Access
   Input Write
   Lossy WaitMark WaitArm Decision WaitDriver WaitTrace
-  SnapshotTransfer
+  SnapshotTransfer Serve
   Log SessionState Lifecycle MarkerFile Drain OutputLog StreamSource
   Printable AttachmentEnd
   Size Launch Shutdown
