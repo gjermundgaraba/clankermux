@@ -15,12 +15,6 @@ def core.option.Option.or_else {T F : Type} (k : core.ops.function.FnOnce F Unit
   | some _ => ok x
   | none => k.call_once f ()
 
-def core.result.Result.is_ok_and {T E F : Type} (k : core.ops.function.FnOnce F T Bool)
-    (r : core.result.Result T E) (f : F) : Result Bool :=
-  match r with
-  | .Ok y => k.call_once f y
-  | .Err _ => Aeneas.Std.Result.ok false
-
 def os.bytes (s : Slice Std.U8) : List UInt8 := s.val.map (fun n => UInt8.ofNat n.val)
 def os.text (s : Str) := String.fromUTF8! (ByteArray.mk (os.bytes s).toArray)
 def os.Env.var_os (env : os.Env) (s : Str) := ok (env (os.text s))

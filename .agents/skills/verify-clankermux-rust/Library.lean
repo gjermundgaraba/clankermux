@@ -216,6 +216,22 @@ def core.iter.traits.iterator.Iterator.find.default {I P T : Type}
       core.iter.traits.iterator.Iterator.find.default d p rest f'
 partial_fixpoint
 
+def core.option.Option.map_or_else {T U D F : Type}
+    (cd : core.ops.function.FnOnce D Unit U) (cf : core.ops.function.FnOnce F T U)
+    (o : Option T) (d : D) (f : F) := match o with
+  | some v => cf.call_once f v
+  | none => cd.call_once d ()
+
+def core.result.Result.is_ok_and {T E F : Type} (k : core.ops.function.FnOnce F T Bool)
+    (r : core.result.Result T E) (f : F) : Result Bool :=
+  match r with
+  | .Ok y => k.call_once f y
+  | .Err _ => Aeneas.Std.Result.ok false
+
+def alloc.vec.Vec.truncate {T : Type _} (_A : Type _) (v : alloc.vec.Vec T) (n : Std.Usize) :
+    Result (alloc.vec.Vec T) :=
+  ok (.from (v.val.take n.val) (by simp))
+
 def core.result.Result.map_or {T E U F : Type} (op : core.ops.function.FnOnce F T U)
     (r : core.result.Result T E) (d : U) (f : F) : Result U :=
   match r with

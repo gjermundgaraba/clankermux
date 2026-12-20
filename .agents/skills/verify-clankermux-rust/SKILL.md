@@ -21,7 +21,7 @@ On each change run:
 .agents/skills/verify-clankermux-rust/check.sh
 ```
 
-[The check](check.sh) prints its working directory and source hashes. It copies the selected Rust sources and builds the locked regex, tokio and proto crates, with proto’s Rust intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks:
+[The check](check.sh) prints its working directory and source hashes. It copies the selected Rust sources and builds the locked regex, tokio, rustix, jiff and proto crates, with Rust intermediate representation (MIR) for rustix and proto available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks:
 
 - [Connection admission, handshake and request envelopes](Conn.lean).
 - [Request cancellation, reuse and PTY acknowledgements](Pending.lean).
@@ -429,6 +429,24 @@ Compare [read.rs](../../../crates/server/src/read.rs) with tail_native.rs and te
 - `cutResume` and `changedOnResume`: write X A B C CR ESC [ to a six-byte ring. Read from zero, append K LF and resume at five. The skipped CR suppresses LF on resume. A fresh truncated read emits LF. This rules out general page reassembly after eviction.
 
 To challenge the claims, change one branch at a time in a disposable server-read.rs. Check the digest first, then refresh just the copy of [the adapter](TextFilter.py) after review. Run the TextFilter block through translation, the affected audit and the native probe separately. Reject one instead of zero, increase the margin by one, invert parked truncation, reject at the live end, take the minimum with the retained start, ignore unfinished or return Internal instead of LimitExceeded. Push X instead of the scalar or set the cut flag on interrupt. Each change should break the relevant proof and probe. With a frozen charge table, charging one for a quote in proto::json_char_len affects the native comparison, not the proof against the modeled helper. Regenerating the ASCII table with that change also breaks `ReadCharges.table`. Change the helper’s cost for U+00E9 instead to leave the table alone. Reject exact fits in run, emit C1 or invert the final pending test. Require the step proof or settlement to fail as well as the native comparison. Passing X instead of U+FFFD at the lifted call tests the adapter with the native probe alone. Restore and rerun.
+
+### Shutdown refusals
+
+Check [the error priority](../../../spec/V2/ShutdownGate.lean) and [the projected calls](ShutdownGateProof.lean).
+Close the launch tracker with an outstanding token. Keep the connection alive. On a control
+connection with logging and a known session, issue create, run, remove, label and a no-op ack.
+Expect internal. Now omit the log directory, use a missing label or ack target, and try an
+overlong label. These fail earlier. Removing a missing session still gets internal. Try a
+restricted connection and an occupied OPEN channel. A registered wait can finish despite the
+refusal. Release the token and check the final save separately.
+
+Use bounded strings, a representable configured log path and the projected closed tracker.
+Typed validity is an input. The generic edit checks that rejection skips the callback.
+For the wait composition require a free ticket serial, a supplied completion and no intervening
+change to its pending map. This checks the call sequence, not scheduling, transport or delivery.
+For OPEN this block checks only the previous handle. Challenge the priority by evaluating the
+label limit after the gate, checking removal after lookup or consulting a different tracker.
+Require failures after regeneration as well as guard failures.
 
 ### Loading saved sessions
 
@@ -1205,6 +1223,71 @@ Compare [the slices](SnapshotTransfer.py) with [bootstrap, serve, pull and send_
 The task starts at the supplied cut. For an eligible live turn at a genuine cursor, `liveBatch` joins [the stream proof](#exact-replay-from-a-genuine-cursor) to the transfer at the same channel, frame limit and cursor. The actual remaining budget plus output payload length equals 65,536. This supplies a live step of `Served`; that relation also allows externally supplied batches with matching credit. Neither the choice of turn nor control precedence, capture, ATTACHED serialization, queue behavior, cancellation, delivery or display follows.
 
 To challenge the split in a disposable checkout, change `sent: ready` to `sent: ready - 1` in bootstrap. The first history frame would repeat byte 19 in the example. Expect the earlier [context guard](turn.py) to reject the edit. To isolate the proof, run a disposable copy of [check.sh](check.sh) with the original Rust sources. Insert the mutation of `$out/attach.rs` immediately before `mkdir SnapshotTransfer` in that copy. This gives [the slice](SnapshotTransfer.py) the changed bootstrap in a fresh output directory without changing the earlier extractions. Require `start` to fail. Restore the clean sources and rerun the full check. Rebootstrap starts a new attempt, not a requirement to finish the old one.
+
+### Signals and managed command cleanup
+
+For `end` and `signal`, compare [dispatch and send_signal](../../../crates/server/src/control.rs)
+with [the request proof](Signals.lean). Run [the extractor](signals.py) on the copied
+sources. Review the generated `signals.rs` beside [pty.rs](../../../crates/server/src/pty.rs)
+and [the supervisor](../../../crates/server/src/registry/runner.rs).
+
+- [The table](../../../spec/V2/Signals.lean) takes an optional single `SIG` prefix.
+  Check both directions against compiled Linux x86-64 libc constants. The Darwin table
+  has a model round trip, not an extracted constant check. The [external operations](Signals/FunsExternal.lean)
+  model rustix PID conversion, HUP, TERM, KILL and named signals for the listed Linux
+  numbers. For an unknown name, check `invalid_request` priority and no signal attempts.
+  Check [control.rs](../../../crates/server/src/control.rs) for the order of lookup.
+  For a recognized signal, compare the slot lookup and locked running check with the
+  eligibility rule. A running terminal can have no PID. Supply its group and path.
+- Compare the entire ordered attempt list and result code, not just eventual success.
+  The protocol uses group existence. The implementation tries holders after **any**
+  group failure. [routeWhen](Signals.lean) proves exactly when the traces agree:
+  existence matches group success, or there are no valid holders. To see the gap,
+  supply an existing group 71 that rejects HUP and one holder 99 that accepts it.
+  The model expects a failed group attempt. Rust attempts both and reports success.
+  This is an observation-level counterexample, not a claim that a particular OS denied
+  the call. The success bits do not distinguish EPERM from ESRCH. In contrast,
+  [holderAccepted](Signals.lean) takes group 71 as absent and checks a successful
+  dispatch to holder 99 after the failed group attempt. [hangup](SignalTurn.lean) carries the stopping reason and the HUP arguments
+  from the close step to the same dispatcher, using supplied group and path lookups.
+- [Holder selection](Signals/Holders.lean) checks Linux directory and descriptor
+  filters and the Darwin branches for capacity, complete entries, vnode kind and
+  exact path. Supply the entry name and result of following its path separately.
+  For Darwin supply buffer contents and syscall counts. Check both the allocation
+  count and truncation at the returned byte count. The external model handles the iterator plumbing,
+  paths and conversions. It does not verify kernel data, ABI layout, memory safety,
+  process identity or delivery. Use PID and descriptor widths 4 and 8 for Darwin.
+- [completed](SignalTurn.lean) follows the selected supervisor branch to the final
+  exit and the managed reader's publication calls. [The prelude](ChildProof.lean)
+  checks the cast and conversion of the supplied child ID. Require a PID from
+  1 to 2147483647. Missing and zero IDs panic in the model. Do not infer release
+  behavior for negative raw PIDs from rustix’s debug assertion. Check each
+  command signal’s group traversal at the PID snapshot supplied for that call. The leader
+  comes first. Repeated groups remain repeated. Assume nonnegative enumerated PIDs.
+  Supply the selected wait or cancellation arm, timeout outcome and any later wait.
+  Check the five-second duration and cleanup KILL, not elapsed time, successful
+  termination or that the child task ever returns. Translating the original
+  `supervise` future stops at the Charon output type check.
+
+In separate disposable inputs invert the group-success branch, select only the
+leader group inside the additional-group loop, or shorten `STOP_AFTER`. Regenerate
+the slices and compare the changed functions. Expect failures in `route`,
+`groupStep` or `supervisor`. Change the Darwin allocation divisor independently of
+the truncation divisor. Read a link by entry name rather than by path. Replace
+the leader ID before casting. Expect `darwinHolders`, `links` and `leader` to fail
+respectively. Restore and rerun.
+
+### Child status and timestamps
+
+After the leader exits, a descendant can still write to the PTY. Compare [terminal](../../../crates/server/src/registry.rs), [Output::wait](../../../crates/server/src/registry/runner.rs) and [Session::end and to_proto](../../../crates/server/src/session.rs) with [child.rs extraction](child.py).
+
+- [ChildProof.history](ChildProof.lean) follows a successful terminal launch through a completed create drain. Read the initial PID, then a running session without PID, exit or exit time after the locked clear. Ending it preserves the creation time and exposes the finish stamp and actual completion exit. The clear also preserves the process group. A missing ID at launch panics in the translation.
+- Supply the two clock readings, a Unix wait observation, one handle and a drain under [the output bounds](#command-and-terminal-output). Assume successful locks, a live body, the same session at each step and [valid page inputs](#session-pages-and-metadata). The adapter projects the initializer, locked write and two end assignments, not the surrounding tasks. The proof checks what an inspection at each cut would return. It does not establish process liveness at delivery, that an intermediate inspection happens or that the reader finishes.
+- Check the actual result of the signal conversion in both the final callback and the page. [The reporting rule](../../../spec/V2/ChildClock.lean) requires the original code or symbolic name. On Linux x86-64 the proof covers names in the signal table. A wait error or missing code and signal produces code −1, not evidence of a reaped status. To see a counterexample to naming, create a kept session running Python with `import os,signal; os.kill(os.getpid(),signal.SIGPWR)`. Inspect after exit: `signal` is `"30"`, not a name.
+- [Clock observations](Child/TypesExternal.lean) supply the Jiff timestamp at each guarded `Timestamp::now()`. The [external model](Child/FunsExternal.lean) passes the reading to an arbitrary display function. The formatter argument itself carries no text. Check the Jiff Display instance in Child/Funs.lean. The proof checks forwarding and storage, not the OS clock, accurate conversion, monotonicity, a valid restored file or formatter correctness. Jiff reads system time, not the scheduling instant. Out-of-range system time can panic, and negative years print with a sign and six digits.
+- [The UTC parser](../../../spec/V2/ChildClock.lean) checks the four-digit Gregorian date, time through 59 seconds, optional decimal fraction and Z. It describes a sufficient RFC 3339 subset, not a receiver rule. The rendering law recovers the fields through seconds and checks fraction syntax. [The probe](verify-child.rs) checks a live sample and compares Jiff with [Lean vectors](ChildVectors.lean): January 2 in years 0000–9999 and 11 nanosecond values at each month end in 1900, 2000, 2024 and 9998. To try translating Display, add `--include jiff::timestamp::_::fmt` to the Child extraction. Aeneas rejects the mutable borrow in Jiff 1.1.1 timestamp.rs:2353.
+
+In separate disposable inputs store PID zero, retain a PID after wait, replace either timestamp with an empty string after calling `now`, or save code zero after cloning the actual exit. Check the digest first. Review the changed slices, update only the scratch digest, and repeat the Child block. Expect `spawn`, `cleared` or `finished` to fail. Remove the trailing Z from the clock result and run the probe separately. Restore and rerun.
 
 ### Assumptions
 
