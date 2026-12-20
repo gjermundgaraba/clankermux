@@ -20,7 +20,7 @@ mkdir -p "$out/V2"
 export LEAN_PATH=$out
 rules=(
   Finality Limits Wire Output Decoder Client
-  Wait Command
+  Wait Command Shell
   Stream
   Journal Status Program
   Writer Traffic

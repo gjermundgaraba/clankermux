@@ -170,7 +170,7 @@ audit() {
           $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
-          $claim == V2.MarkerFile.persisted ||
+          $claim == Shell.projection || $claim == V2.Command.Observed.stale || $claim == V2.MarkerFile.persisted ||
           $claim == V2.StreamSource.exampleSignal ||
           $claim == V2.Lifecycle.plain || $claim == V2.Lifecycle.created || $claim == V2.Lifecycle.hidden ||
           $claim == V2.Read.defaults || $claim == Rendezvous.sameFrame ||
@@ -180,7 +180,8 @@ audit() {
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
     elif [[ $claim == V2.Recent.newest || $claim == V2.Recent.longest || $claim == RecentProof.empty ||
-          $claim == V2.Read.scrollbackOnly || $claim == V2.Command.latest || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
+          $claim == V2.Command.stable || $claim == V2.Command.Observed.coalesced ||
+          $claim == V2.Command.Observed.redraw || $claim == V2.Read.scrollbackOnly || $claim == V2.Command.latest || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
           $claim == V2.ErrorCode.keeps_iff || $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
           $claim == V2.Log.known || $claim == V2.Log.incompleteRecord || $claim == V2.Log.zeroBytes ||
           $claim == V2.Log.unsavedSignal || $claim == V2.Log.fullWindow || $claim == V2.Log.invalidFirst ||
@@ -217,7 +218,8 @@ audit() {
           $claim == V2.StreamExample.skipped || $claim == V2.Journal.restart ||
           $claim == V2.Journal.once || $claim == V2.Journal.boundaries ]]; then
       axioms="propext"
-    elif [[ $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
+    elif [[ $claim == V2.Command.Observed.missedRetained ||
+          $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
           $claim == V2.OutputLog.deadline || $claim == V2.OutputLog.prefixLength ||
           $claim == V2.Lifecycle.pending || $claim == V2.Log.noAdvance || $claim == Rendezvous.readFrame ||
           $claim == V2.offsetRoundTrip || $claim == V2.offsetInverse || $claim == V2.shortOutput ||
@@ -736,6 +738,26 @@ audit ProgramProof V2.Program.noFreshReport V2.Program.ackOnce V2.Program.stored
   ProgramProof.discarded ProgramProof.load ProgramProof.restoredAck ProgramProof.projection
 audit AckProof ProgramProof.sessionAck ProgramProof.controlAck ProgramProof.restore ProgramProof.Example.restoreAck
 
+mkdir Shell
+cp "$skill"/{Shell.lean,verify-commands.rs} .
+cp "$skill/Shell/FunsExternal.lean" Shell/
+printf 'module\npublic import History.TypesExternal\npublic import Recent.Types\npublic import Status.Types\n' >Shell/TypesExternal.lean
+rustc --edition 2024 -Dwarnings -A dead_code --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" \
+  "${args[@]}" verify-commands.rs -o verify-commands
+./verify-commands
+extract Shell --start-from crate::_::flush_turn --start-from crate::_::semantic_prompt \
+  --start-from crate::_::command_end --start-from crate::init --opaque crate::_::current \
+  --include proto::message::_::eq -- \
+  --crate-name shell --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" shell.rs
+translate Shell TypesExternal Types FunsExternal Funs
+audit Shell \
+  V2.Command.applyCeiling V2.Command.Observed.flushCeiling \
+  V2.Command.appliesWithin V2.Command.stable V2.Command.Observed.bounded V2.Command.Observed.ordered \
+  V2.Command.Observed.coalesced V2.Command.Observed.redraw V2.Command.Observed.missedRetained V2.Command.Observed.stale \
+  Shell.projection Shell.initial Shell.current Shell.push Shell.applyMark Shell.same Shell.changed Shell.mark Shell.retain \
+  Shell.primary Shell.callbacks Shell.delivery Shell.flushTurn Shell.batchAfterLoad Shell.persistedAfterLoad \
+  Shell.callbackHistory Shell.Example.history Shell.Example.reducedLimit
+
 lean -DwarningAsError=true --stdin <<'LEAN'
 import Pending
 import Conn
@@ -748,6 +770,7 @@ import Output
 import Forwarding
 import Writer
 import Commands
+import Shell
 import RecentProof
 import Record
 import Payload
