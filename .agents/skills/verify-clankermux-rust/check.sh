@@ -51,6 +51,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/snapshot.py"
   sha256sum *.rs proto/*.rs vectors/messages.json | tee sources
   python3 "$skill/gate.py"
+  python3 "$skill/pending.py"
   python3 "$skill/accept.py"
   python3 "$skill/session.py"
   python3 "$skill/turn.py"
@@ -125,6 +126,7 @@ translate() {
   shift
   local namespace=()
   if [[ $model == OptimizedWire ]]; then namespace=(-namespace Optimized); fi
+  if [[ $model == History ]]; then namespace=(-namespace Saved); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${namespace[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
@@ -144,18 +146,28 @@ audit() {
     if [[ $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
+          $claim == V2.MarkerFile.persisted ||
+          $claim == V2.Lifecycle.plain || $claim == V2.Lifecycle.created || $claim == V2.Lifecycle.hidden ||
           $claim == V2.Read.defaults || $claim == Rendezvous.sameFrame ||
           $claim == Admission.errorName || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
-    elif [[ $claim == V2.Read.scrollbackOnly || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
+    elif [[ $claim == V2.Read.scrollbackOnly || $claim == V2.Command.latest || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
           $claim == V2.ErrorCode.keeps_iff || $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
           $claim == V2.Log.known || $claim == V2.Log.incompleteRecord || $claim == V2.Log.zeroBytes ||
           $claim == V2.Log.unsavedSignal || $claim == V2.Log.fullWindow || $claim == V2.Log.invalidFirst ||
+          $claim == V2.Pending.winner || $claim == V2.Pending.inactive || $claim == V2.Pending.completed ||
+          $claim == V2.Pending.persists || $claim == V2.Pending.noLateReply ||
+          $claim == V2.Pending.sameSession || $claim == V2.Pending.plain || $claim == V2.Pending.armed ||
           $claim == V2.Connection.scopeAdvertised || $claim == V2.Connection.closeDoesNotWrite ||
           $claim == V2.Connection.overflowStops || $claim == V2.Connection.timeoutFirst || $claim == V2.Connection.timerDisabled ||
-          $claim == V2.Log.noResult ||
+          $claim == V2.Log.noResult || $claim == V2.MarkerFile.publication || $claim == V2.MarkerFile.recovered ||
+          $claim == V2.Lifecycle.active || $claim == V2.Lifecycle.closed ||
+          $claim == V2.Lifecycle.stopPending || $claim == V2.Lifecycle.stopKnown ||
+          $claim == V2.Lifecycle.survives || $claim == V2.Lifecycle.retires || $claim == V2.Lifecycle.once ||
+          $claim == V2.Lifecycle.savedUsesDisk || $claim == V2.Lifecycle.unsavedAfterRetire ||
+          $claim == V2.Lifecycle.repeated || $claim == V2.Lifecycle.keepsResult ||
           $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
           $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
@@ -165,7 +177,7 @@ audit() {
           $claim == V2.Journal.once || $claim == V2.Journal.boundaries ]]; then
       axioms="propext"
     elif [[ $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
-          $claim == V2.Log.noAdvance || $claim == Rendezvous.readFrame ||
+          $claim == V2.Lifecycle.pending || $claim == V2.Log.noAdvance || $claim == Rendezvous.readFrame ||
           $claim == V2.offsetRoundTrip || $claim == V2.offsetInverse || $claim == V2.shortOutput ||
           $claim == V2.wordRoundTrip || $claim == V2.bytesRoundTrip || $claim == seqPredicate ||
           $claim == V2.History.Genuine.mark || $claim == V2.History.Delivers.write ||
@@ -337,9 +349,15 @@ lean -DwarningAsError=true --run Chars.lean > chars.bin
 
 mkdir Gate
 cp "$skill"/Gate/{TypesExternal,FunsExternal}.lean Gate/
-cp "$skill"/{Access,Conn}.lean .
+cp "$skill"/{Access,Conn,Pending}.lean .
 json=$(metadata serde_json)
 extract Gate \
+  --start-from crate::first --start-from crate::disconnect --start-from crate::schedule \
+  --start-from crate::inspected --include core::option::_::take \
+  --start-from crate::fresh --start-from crate::_::clear --start-from crate::register \
+  --start-from crate::finish --start-from crate::cancelling --start-from crate::arm_send \
+  --start-from crate::follow_ticket --start-from crate::wait_ticket --start-from crate::sent \
+  --start-from crate::after_queue --start-from crate::after_write --include core::option::_::as_ref \
   --start-from crate::_::deadline --start-from crate::_::read \
   --start-from crate::_::start --start-from crate::_::hello --start-from crate::_::route \
   --start-from crate::_::drop_close --start-from crate::_::envelope \
@@ -373,7 +391,13 @@ audit Conn V2.Connection.scopeAdvertised V2.Connection.versionFirst V2.Connectio
   Rendezvous.outcome Rendezvous.envelope Rendezvous.gateFields Rendezvous.close Rendezvous.receive \
   Rendezvous.sameFrame Rendezvous.parsedRoute Rendezvous.decodedRoute Rendezvous.handshakeThenRequest \
   Rendezvous.Example.helloList Rendezvous.requestHead Rendezvous.welcome Rendezvous.deadline Rendezvous.readFrame Rendezvous.startDefaults
-printf 'import Conn\nimport Reconnect\nimport StreamProof\nimport Decode\nimport Output\n' | lean -DwarningAsError=true --stdin
+audit Pending V2.Pending.winner V2.Pending.inactive V2.Pending.completed V2.Pending.persists \
+  V2.Pending.noLateReply V2.Pending.reuse V2.Pending.plain V2.Pending.armed Ticket.initial Ticket.clear \
+  Ticket.register Ticket.finish Ticket.cancel Ticket.canceledCannotWin Ticket.cancelling Ticket.reuse \
+  Ticket.queue Ticket.acknowledged Ticket.launch Ticket.arm Ticket.waited Ticket.stopped \
+  Ticket.acknowledgedAfterCancel Ticket.sendReuse V2.Pending.sameSession V2.Pending.plainOutstanding \
+  Ticket.schedule Ticket.chain Ticket.exhausted Ticket.isolated Ticket.blocked
+printf 'import Pending\nimport Conn\nimport Reconnect\nimport StreamProof\nimport Decode\nimport Output\n' | lean -DwarningAsError=true --stdin
 
 (cd "$repo" && cargo build --locked --ignore-rust-version -p base64@0.23.1 --message-format=json) > base64.json
 jq -e -s 'length == 2 and .[0].reason == "compiler-artifact" and
@@ -408,8 +432,7 @@ rustc --edition 2024 -Dwarnings --extern "base64=$b64" --extern "base64=${b64%.r
 ./verify-base64
 
 mkdir History
-cp "$skill/History/FunsExternal.lean" History/
-cp Model/TypesExternal.lean History/
+cp "$skill"/History/{TypesExternal,FunsExternal}.lean History/
 cp "$skill/Commands.lean" .
 echo 'mod history;' > commands-entry.rs
 extract History \
@@ -421,7 +444,9 @@ extract History \
   --crate-name entry --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" commands-entry.rs
 translate History TypesExternal Types FunsExternal Funs
 audit Commands History.current History.currentOutput History.currentNone History.allCommands \
-  History.loadCommands History.allAfterLoad History.restoredCurrent History.Example.selection
+  History.loadCommands History.allAfterLoad History.restoredCurrent History.Example.selection \
+  V2.Command.latest History.currentV2 History.persistV2 History.Example.projected
+printf 'import Commands\nimport StreamProof\n' | lean -DwarningAsError=true --stdin
 
 mkdir Log
 cp "$skill"/Log/{TypesExternal,FunsExternal}.lean Log/
@@ -474,7 +499,47 @@ audit SnapshotTransferProof \
   V2.SnapshotTransfer.{scanBounds,Started.frontier,During.conserves,Complete.conserves,InFlight.interrupt,Complete.interrupt} \
   SnapshotTransferProof.{wireBytes,scan,ready,priority,charge,chargedPriority,inactive,delay,boundary,advertise,start,chunk} \
   SnapshotTransferProof.{liveBatch,Served.follows,progress,complete,Example.history,Example.truncated,Example.urgent}
-printf 'import Conn\nimport StreamProof\nimport Record\nimport Payload\nimport Search\nimport Subscription\nimport Reconnect\nimport SnapshotTransferProof\n' | lean -DwarningAsError=true --stdin
+printf 'import Pending\nimport Conn\nimport StreamProof\nimport Record\nimport Payload\nimport Search\nimport Subscription\nimport Reconnect\nimport SnapshotTransferProof\n' | lean -DwarningAsError=true --stdin
+
+mkdir Life
+cp "$skill"/Life/*External.lean Life/
+cp "$skill"/Life.lean .
+python3 "$skill/lifecycle.py"
+extract Life \
+  --start-from crate::ended --start-from crate::remove_now --opaque crate::Trace --opaque crate::_::emit \
+  --start-from crate::_::get --start-from crate::register --start-from crate::register_command \
+  --start-from crate::keep_log --opaque crate::tempfile --opaque crate::_::clone --include core::option::_::clone \
+  --start-from crate::_::end --opaque crate::Stream --opaque crate::_::add_marker \
+  --opaque crate::_::flush_effects --opaque crate::_::drop_transient_records --opaque crate::_::to_proto \
+  --opaque crate::announced --opaque crate::_::notify_waiters --opaque crate::_::notify_one \
+  --include proto::message::_::clone --start-from crate::_::status --start-from crate::_::gone --start-from crate::_::running \
+  --start-from crate::_::terminal --start-from crate::retire --start-from crate::stop_command \
+  --start-from crate::observe --opaque crate::watch::_::borrow \
+  --opaque crate::watch::_::clone --opaque crate::_::cancel \
+  --include core::option::_::is_some_and --include core::option::_::branch \
+  --include core::option::_::cloned --include core::option::_::and_then --include core::option::_::filter --include proto::message::_::eq -- \
+  --crate-name lifecycle --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" lifecycle.rs
+translate Life TypesExternal Types FunsExternal Funs
+audit Life \
+  V2.Lifecycle.{active,closed,plain,created,hidden,stopPending,stopKnown,survives,retires,once} \
+  V2.Lifecycle.{pending,savedUsesDisk,unsavedAfterRetire,repeated,keepsResult} \
+  Life.{classify,endCall,releaseHeld,close,guards,ended,receiver,visible,observe,query,get,retain} \
+  Life.{registerScreen,registerCommand,cancel,withdraw,removeNow,dispatch,afterRemoval}
+
+mkdir Marker
+cp "$skill"/Marker/{TypesExternal,FunsExternal}.lean Marker/
+cp "$skill"/MarkerFile.lean .
+python3 "$skill/marker.py"
+extract Marker --start-from crate::completion --start-from crate::publish --start-from crate::create \
+  --opaque crate::env --include libc --include core::io::error::_::eq -- \
+  --crate-name marker --crate-type lib --edition 2024 \
+  --extern "proto=$proto" --extern "libc=$(metadata libc tokio)" "${args[@]}" marker.rs
+translate Marker TypesExternal Types FunsExternal Funs
+audit MarkerFile V2.MarkerFile.persisted V2.MarkerFile.publication V2.MarkerFile.recovered \
+  MarkerFile.create MarkerFile.publish MarkerFile.opening MarkerFile.notFound MarkerFile.completion \
+  MarkerFile.diskResponses MarkerFile.afterRemoval \
+  MarkerFile.Example.found MarkerFile.Example.interrupted MarkerFile.Example.writeRefused
+printf 'import Conn\nimport Rows\nimport Decode\nimport Output\nimport ResizeControl\nimport Subscription\nimport SnapshotTransferProof\nimport Record\nimport Life\nimport MarkerFile\n' | lean -DwarningAsError=true --stdin
 
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp attachment.rs "$repo/crates/client/src/attachment.rs"

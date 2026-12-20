@@ -1,5 +1,6 @@
+import V2.Command
 import History.Funs
-open Aeneas Aeneas.Std Result entry
+open Aeneas Aeneas.Std Result Saved
 
 namespace History
 
@@ -83,5 +84,34 @@ theorem selection :
     current, older, newer, prompt]
 
 end Example
+
+def view (c : proto.message.Command) : V2.Command :=
+  ⟨c.start.val, c.output.map (·.val), c.end.map (·.val), c.exit.map (·.val)⟩
+
+theorem Example.projected :
+    V2.Command.current ([Example.older, Example.newer, Example.prompt].map view) =
+      some ⟨5, some 6, some 7, some (-1)⟩ := by
+  simp [V2.Command.current, view, Example.older, Example.newer, Example.prompt]
+
+theorem currentV2 (s : history.Commands) :
+    (do let c ← s.current; ok (c.map view)) =
+      ok (V2.Command.current (s.list.items.map view)) := by
+  rw [current, bind_ok]
+  generalize s.list.items = xs
+  induction xs using List.reverseRecOn with
+  | nil => rfl
+  | append_singleton xs c ih =>
+    cases h : c.output <;> simp [V2.Command.latest, view, h] at *
+    exact ih
+
+theorem persistV2 (s : history.Commands) (fit : s.list.items.length ≤ Std.Usize.max) :
+    ∃ v t, s.all = ok v ∧ history.Commands.load v = ok t ∧
+      v.val.map view = s.list.items.map view ∧ t.list.items.map view = s.list.items.map view ∧
+      (do let c ← t.current; ok (c.map view)) =
+        ok (V2.Command.current (s.list.items.map view)) := by
+  obtain ⟨v, all, vals⟩ := allCommands s fit
+  obtain ⟨t, load, items⟩ := loadCommands v
+  exact ⟨v, t, all, load, congrArg _ vals, congrArg _ (items.trans vals),
+    by rw [currentV2, items, vals]⟩
 
 end History
