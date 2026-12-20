@@ -241,13 +241,13 @@ theorem publish {d : core.cmp.Eq K} (law : Agrees d)
     · have costEq := total d xs 0#usize (by scalar_tac)
       simp only [UScalar.ofNatCore_val_eq, Nat.zero_add, checkedMk space] at costEq
       simp [iterator, cost, xs, y] at costEq amount kept
-      simp [recent.insert, recent.alloc.sync.Arc.new, maxBytes, small,
+      simp [recent.insert, alloc.sync.Arc.new, maxBytes, small,
         recent.alloc.collections.vec_deque.VecDeque.retain, retained law, VecDeque.iter,
         core.iter.traits.iterator.Iterator.map.default, recent.core.iter.traits.iterator.Iterator.sum.default,
         Usize.Insts.CoreIterTraitsAccumSumUsize.sum, costEq, amount, kept,
         recent.alloc.sync.Arc.Insts.CoreCloneClone.clone, VecDeque.push_back, fresh]
     · rw [post]; exact V2.Recent.bounded ((valid q).mp bound) _
-  · exact ⟨q, by simp [recent.insert, recent.alloc.sync.Arc.new, maxBytes, small], bound,
+  · exact ⟨q, by simp [recent.insert, alloc.sync.Arc.new, maxBytes, small], bound,
       List.subset_append_left _ _, by simp [V2.Recent.insert, Nat.lt_of_not_ge small]⟩
 
 theorem Example.stale (id : String) :

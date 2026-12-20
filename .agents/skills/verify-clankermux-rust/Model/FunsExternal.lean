@@ -306,3 +306,5 @@ def Range.filter_map {F : Type} (p : FnMut F (String × runner.Entry) (Option (G
   if h : ys.length ≤ Std.Usize.max then ok (.from ys h) else fail .panic
 
 end entry.pages
+
+def alloc.sync.Arc.new {T : Type} (value : T) : Result (alloc.sync.Arc T) := ok value

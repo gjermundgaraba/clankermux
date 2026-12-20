@@ -36,6 +36,7 @@ rules=(
   Detach
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
+  SnapshotCapture
   EventKind Publication PublicationEffects PublicationOffsets
   ErrorJson Discovery Writing
 )

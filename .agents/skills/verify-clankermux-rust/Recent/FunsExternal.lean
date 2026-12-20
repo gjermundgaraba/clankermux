@@ -13,8 +13,6 @@ def std.sync.poison.mutex.Mutex.Insts.CoreDefaultDefault.default {T : Type}
 abbrev core.option.Option.Insts.CoreOpsTry_traitTry.branch {T : Type} :=
   @entry.core.option.Option.Insts.CoreOpsTry_traitTry.branch T
 
-def alloc.sync.Arc.new {T : Type} (value : T) : Result (alloc.sync.Arc T) := ok value
-
 def alloc.sync.Arc.Insts.CoreCloneClone.clone {T A : Type}
     (_ : core.alloc.AllocatorClone A) (value : alloc.sync.Arc T) := ok value
 
