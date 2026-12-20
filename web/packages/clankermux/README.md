@@ -57,7 +57,7 @@ For streaming snapshots, use the packaged `ghostty-vt.wasm` or a compatible buil
 
 ## `Client`
 
-Each method is the protocol method of the same name (PROTOCOL.md has their params, results and errors):
+The browser `Client` wraps selected protocol methods. On unscoped connections it manages its own event subscription, and you can use `describe()` to see the full catalog. To call a method without a browser wrapper, such as `run`, use `ControlClient.call` from `./control` with the required permissions.
 
 | Method | Protocol |
 | --- | --- |
@@ -87,6 +87,8 @@ A method rejects with a `ClientError`:
 - `kind: "server"` when the server refuses, with `code` (and `server`, its `ERROR`): `no_such_session`, `not_running`, `running`, `cancelled` for a cancelled wait, and the rest of PROTOCOL.md's codes;
 - `kind: "closed"` when there is no connection (before the first, between a loss and the reconnect, after the server ended it), when the connection is lost meanwhile, and after `close()`;
 - `kind: "protocol"` for a malformed server frame or a request that exceeds the server’s advertised limits.
+
+The clients use JavaScript numbers for offsets and sequence numbers. The binary `OUTPUT` parser rejects offsets above `Number.MAX_SAFE_INTEGER`. JSON decoding can silently round integers above that limit.
 
 The browser and control clients check the UTF-8 byte length of the complete JSON request, including the id, method and parameters, against both `control_body` and `max_frame`. An oversized request fails locally without sending any of it or interrupting other calls on the same connection.
 
@@ -143,7 +145,11 @@ A session's `attention`, when present, is the program status record that most wa
 
 ## `onEvent`
 
-On unscoped connections, `client.onEvent(listener)` reports [server events](https://github.com/gjermundgaraba/clankermux/blob/main/PROTOCOL.md#events) across all sessions in `seq` order. After a reconnect, the client subscribes from the last event it received (`subscribe {after, incarnation}`). The server replays missed events before sending later ones.
+On unscoped connections, `client.onEvent(listener)` reports [server events](https://github.com/gjermundgaraba/clankermux/blob/main/PROTOCOL.md#events) across all sessions in `seq` order.
+
+The worker sets its replay cursor to `latest` on the first subscription and on a gap. As it starts handling each event, the worker records its `seq` before posting the event to the page. This is the last event the worker counts as applied, whether or not a listener has run.
+
+On reconnect, the worker sends `subscribe` with that sequence as `after` and the `WELCOME.incarnation` it came from. If replay is possible, the server sends missed events before later ones.
 
 If the server restarted or no longer retains the missed events, the client refreshes the session list. Once `onSessions` has the current list, the event listener receives `{event: "gap", incarnation}`. A connection loss during the initial list or a refresh restarts the list on reconnect and preserves the event cursor.
 

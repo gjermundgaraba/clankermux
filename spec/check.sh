@@ -47,6 +47,7 @@ rules=(
   EventKind Publication PublicationEffects PublicationOffsets StatusEvents
   Recovery Restore Restart
   Withdrawal CloseSave
+  Refresh Subscriber RefreshView RefreshTrace RefreshReplay
   ErrorJson Discovery Writing Dispatch
   CallErrors
   PayloadFields SessionShape
