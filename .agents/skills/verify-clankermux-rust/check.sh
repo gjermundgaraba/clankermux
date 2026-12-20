@@ -1057,6 +1057,9 @@ audit Threshold WriterServeProof.Example.{exited,threshold}
 audit Closed WriterServeProof.{refused,exhausted,closedDrain}
 audit WriterRecovery WriterServeProof.{missed,distinctHandles,observedPrefix,recoverLive,Example.repeated}
 audit Pause WriterServeProof.pauseBefore
+cp "$skill"/{Captured,CapturedExample}.lean .
+audit Captured WriterServeProof.{retained,captured}
+audit CapturedExample WriterServeProof.Example.exitCaptured
 
 extract WriteTurn --start-from crate::write_input --opaque crate::_::ready --opaque crate::Key -- \
   --crate-type lib --edition 2024 -Dwarnings pty_writer.rs
@@ -1300,6 +1303,7 @@ import Beginning
 import Publish
 import CleanBridge
 import OpeningExample
+import CapturedExample
 import PublicationRetirement
 import Threshold
 import Closed

@@ -1028,6 +1028,16 @@ A retry can see a different screen. [The model](../../../spec/V2/SnapshotCapture
 
 In disposable copies, change the retry comparison to include equality, use milliseconds for the window, remove the InvalidValue conversion or ignore the hit. Also try a stale revision, a skipped increment, a zero cursor and an inverted parked recheck. Require a source guard to reject each edit. Mutate the projected Rust separately and require fresh translation to break the relevant proof.
 
+### From OPEN through the first pull
+
+[WriterServeProof.captured](Captured.lean) starts with a successful offer and activation, not proof of permission. Supply observations of the same live session and viewer, a reachable stream, its intervening writes, a failed or absent resume and a coherent image with a complete READY. The proof follows the cursor assigned by [send_attached](Beginning.lean) and the bytes through READY. Viewer membership is checked at capture. The later page supplies the exit stamp, stream and viewers.
+
+For the [first turn](Together.lean), the close mailbox must report empty, the cut must still be retained and the matching writer must be at or below high water. Supply the [scan and transfer bounds](#snapshot-transfer), a frame cap above eight bytes and room for the batch vector. Both the later byte count and the cut offset plus 65,536 must fit in u64. The fresh pull starts at the installed cut. The chunk and Release results describe what the call does if reached. A disconnected writer can stop the task first.
+
+[The exited example](CapturedExample.lean) starts earlier. It uses [the same HELLO and OPEN](OpeningExample.lean) as the parked example, with the decoded request supplied. The registry now contains an exited live terminal. The checked permission, capacity, registration, event, handle insertion request and initial task use that same target. Viewer 1 sees a cut at offset 0, marker 1. ATTACHED advertises 21 bytes. READY ends at 20. An empty pull marks completion without publishing it. The idle branch attempts byte 42 and END, and the final chunk requests a Release store. The bytes are synthetic, not an engine fixture. This does not prove table insertion, decoding, lock identity, visibility or delivery.
+
+Change the expected installed marker to zero, READY to 19 or the final payload byte to 43 in separate copies of the example. These failures check the witness. For the Rust comparison, use a disposable generated `transfer.rs`: omit END or change the READY tag to SNAPSHOT. Require changed frame attempts and a proof failure after fresh translation.
+
 ### Snapshot transfer
 
 If the first READY ends at byte 20 of a 30-byte image, a nine-byte payload cap gives 9, 9 and 2 bytes, then READY. In `Example.history`, a translated pull now sends the eight bytes from f to m and the remaining markers. Only the bytes reduce the budget, leaving 65,528. The remaining snapshot history takes 9 bytes and 1 byte, then END. [The example](SnapshotTransferProof.lean) uses synthetic records to isolate splitting, not a valid terminal image or a realistic JSON frame limit.
