@@ -77,6 +77,12 @@ theorem toStr_inj {x y : String} {hx hy} :
 
 end RustString
 
+class ByteWidth (T : Type) where
+  bytes : Result Std.Usize
+
+def core.mem.size_of (T : Type) [ByteWidth T] : Result Std.Usize :=
+  ByteWidth.bytes T
+
 def core.result.Result.is_err {T E : Type} (r : core.result.Result T E) : Result Bool :=
   match r with
   | .Ok _ => ok false
@@ -84,6 +90,10 @@ def core.result.Result.is_err {T E : Type} (r : core.result.Result T E) : Result
 
 def Aeneas.Std.alloc.vec.Vec.Insts.CoreDefaultDefault.default (T : Type _) : Result (alloc.vec.Vec T) :=
   ok (alloc.vec.Vec.new T)
+
+def core.result.Result.ok {T E : Type} : core.result.Result T E → Result (Option T)
+  | .Ok t => Aeneas.Std.Result.ok (some t)
+  | .Err _ => Aeneas.Std.Result.ok none
 
 def Shared0T.Insts.CoreBorrowBorrow.borrow {T : Type _} (x : T) : Result T := ok x
 

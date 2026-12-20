@@ -47,3 +47,60 @@ impl Attachment {
 """
     + "".join(pieces) + "}\n"
 )
+
+limit = get(src, r"^const MAX_HELD_BYTES:.*?;\n")
+state = get(src, r"^enum State<.*?^}\n")
+attachment = get(src, r"^pub struct Attachment<.*?^}\n")
+end = get(src, r"^    fn end\(.*?^    }\n")
+snapshot_end = get(src, r"^    fn snapshot_end\(.*?^    }\n")
+handle = get(src, r"^    pub fn handle\(.*?^    }\n")
+kind = get(handle, r"^        let kind = frame\.header\.frame_type;\n        match kind \{\n")
+replay = get(handle, r"^            FrameType::SnapshotEnd => \{.*?(?=^            FrameType::Gap =>)")
+final = get(handle, r"^        }\n        Ok\(\(\)\)\n    }\n$")
+protocol = get(conn, r"^    Protocol\(String\),\n")
+Path("client.rs").write_text(
+    "use proto::{FrameType, Header, Resume, Session};\n"
+    + """
+pub trait Handler {}
+impl Handler for () {}
+pub struct Terminal<H>(H);
+struct Decoder<H> {
+    terminal: Option<Terminal<H>>,
+    drain: Result<(), ()>,
+    finished: bool,
+    into: Result<Terminal<H>, ()>,
+}
+impl<H: Handler> Decoder<H> {
+    fn terminal(&mut self) -> Option<&mut Terminal<H>> { self.terminal.as_mut() }
+    fn drain_pages(&mut self) -> Result<(), ()> { self.drain }
+    fn finished(&self) -> bool { self.finished }
+    fn into_terminal(self) -> Result<Terminal<H>, ()> { self.into }
+}
+fn engine(_: ()) -> Error { Error::Protocol("engine".into()) }
+"""
+    + frame + "pub enum Error {\n" + protocol + error + "}\n"
+    + limit + state + attachment
+    + """
+struct Record {
+    attempted: Vec<Frame>,
+    error_at: Option<usize>,
+}
+impl<H: Handler + Default> Attachment<H> {
+"""
+    + end + snapshot_end
+    + """    fn handle(&mut self, frame: Frame, emit: &mut Record) -> Result<(), Error> {
+"""
+    + kind + replay + "            _ => unreachable!(),\n" + final
+    + """    fn stream(&mut self, frame: &Frame, emit: &mut Record) -> Result<(), Error> {
+        emit.attempted.push(Frame { header: frame.header, payload: frame.payload.clone() });
+        if let Some(i) = emit.error_at && emit.attempted.len() == i {
+            return Err(Error::Desync("observer failure".into()));
+        }
+        Ok(())
+    }
+}
+pub fn width() -> usize {
+    const { size_of::<Frame>() }
+}
+"""
+)

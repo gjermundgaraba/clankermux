@@ -26,7 +26,7 @@ On each change run:
 - [Connection admission, handshake and request envelopes](Conn.lean).
 - [Request cancellation, reuse and PTY acknowledgements](Pending.lean).
 - [Connection permissions and attachment errors](Access.lean).
-- [Stream retention and reads](Proof.lean), [one replay turn](Frames.lean), [batches](Batch.lean), [native cursors](Native.lean) and [reconnect after writes](Reconnect.lean).
+- [Stream retention and reads](Proof.lean), [one replay turn](Frames.lean), [batches](Batch.lean), [native cursors](Native.lean), [bootstrap dispatch](Bootstrap.lean) and [reconnect after writes](Reconnect.lean).
 - [Wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [literal matches](Literal.lean) and [wait search](Search.lean).
 - [Plain tail prefixes](Tail.lean), [follow cursors](Follow.lean), [session and command lifetime](Life.lean), [command exit files](MarkerFile.lean), [command selection](Commands.lean), [viewport decisions](#viewport-decisions) and [event subscriptions](Subscription.lean).
 - [Session pages](Pages.lean), [label, inspect and first subscription page](PagesDispatch.lean).
@@ -442,6 +442,20 @@ Check these claims in [StreamProof.lean](StreamProof.lean):
 | `Example.reconnect`, `Example.growing` | The five bytes and exit 7 come from a translated run. The second example pulls a zero byte and resize, then byte 255 and signal TERM. |
 
 The [batch bounds](#a-batch-of-turns) and [source assumptions](#exit-across-batches) still apply. `Segment` ends at a discontinuity: take the new cut before proving the next segment. `V2.History.Delivers.interrupt` splits at a complete descriptor, not inside a frame. Neither a completed batch nor a prefix proves enqueue, delivery or client application.
+
+### Native bootstrap dispatch
+
+A resize during history replay can invalidate the remaining pages. Check that the native client holds that resize and later output in order, then attempts the held frames only after finishing the snapshot. Compare [the Rust receiver](../../../crates/client/src/attachment.rs), [the model](../../../spec/V2/Client.lean) and [the proof](Bootstrap.lean).
+
+- `Bootstrap.firstOutput` dispatches an OUTPUT with no held frames. `Bootstrap.buffered` checks RESIZED, EXITED and any later stream frame. Assume the held charge matches the payload lengths plus native frame widths and fits 4 MiB. Each new cost must fit usize. Exactly 4 MiB is accepted. Overflow ends the attachment without appending the new frame.
+- `Bootstrap.finish` checks the supplied terminal presence, page drain result, FINISH, terminal transfer and session status. For SNAPSHOT_END, supply FINISH and transfer as observed **after** draining pages. The source digest guards that order: the decoder observer does not update FINISH during the drain. `Bootstrap.rejectedEnd` checks that a failed finish leaves the receiver in Opening without dispatching held frames. `Bootstrap.unexpectedEnd` rejects an END outside bootstrap without changing the receiver. Check `Bootstrap.completedExit` with an already exited session: a nonempty held list then fails before stream dispatch.
+- `Bootstrap.replayQueue` starts with an empty buffer, takes a marker and an arbitrary sequence of stream frames within budget, and runs SNAPSHOT_END. Supply a completed decoder, non-exited session and empty attempt log. On success all held frames reach the stream observer in order. On error include the failed attempt but nothing later. `Bootstrap.Example.replay` queues RESIZED and two OUTPUTs and checks success and failure on the second attempt.
+
+[accept.py](accept.py) copies the state, end methods and relevant handle arms into client.rs. Compare both extracted files with the originals. Check Held/Funs.lean for the mutually recursive handle and held loop. The observer records each whole frame passed to stream, can fail at a supplied one-based index and leaves the receiver unchanged. These are dispatch checks, not proofs of stream effects, an EXITED transition inside stream, VT writes, action delivery or decoder behavior. See [native cursors](#native-cursor-checks) for the separate cursor checks. Error text is erased.
+
+Check FrameLayout/Funs.lean against `size_of::<Frame>()` using the copied [Frame](../../../crates/client/src/connection.rs). Only that extraction evaluates constants. [ByteWidth](Library.lean) uses [this checked result](Held/FunsExternal.lean) for the frame type; `Bootstrap.limits` checks 40 bytes on the pinned x86-64 build. The model accepts a width parameter. This is not a portable ABI guarantee or a bound on allocations. [The type aliases](Held/TypesExternal.lean) share Resume and Exit with Model.
+
+In disposable copies replace `>` by `>=` at the cap, let later output bypass the held list or ignore a recursive error. Re-extract client.rs and require the proof to fail. Run `ZIG=$(mise which zig) cargo test --locked -p client --lib attachment` for the decoder and actions. A screen can already be visible before SNAPSHOT_READY. Check the browser separately; it charges a different frame overhead.
 
 ### Native cursor checks
 

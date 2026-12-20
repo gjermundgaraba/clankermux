@@ -131,11 +131,12 @@ extract Model \
 translate() {
   local model=$1 log=$1.log
   shift
-  local namespace=()
-  if [[ $model == Packet ]]; then namespace=(-namespace Packed); fi
-  if [[ $model == OptimizedWire ]]; then namespace=(-namespace Optimized); fi
-  if [[ $model == History ]]; then namespace=(-namespace Saved); fi
-  aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${namespace[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
+  local options=()
+  if [[ $model == Packet ]]; then options=(-namespace Packed); fi
+  if [[ $model == OptimizedWire ]]; then options=(-namespace Optimized); fi
+  if [[ $model == History ]]; then options=(-namespace Saved); fi
+  if [[ $model == Held ]]; then options=(-loops-to-rec); fi
+  aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${options[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
   }
@@ -170,6 +171,7 @@ audit() {
           $claim == V2.Pending.sameSession || $claim == V2.Pending.plain || $claim == V2.Pending.armed ||
           $claim == V2.Connection.scopeAdvertised || $claim == V2.Connection.closeDoesNotWrite ||
           $claim == V2.Connection.overflowStops || $claim == V2.Connection.timeoutFirst || $claim == V2.Connection.timerDisabled ||
+          $claim == V2.Client.attemptedPrefix ||
           $claim == V2.Log.noResult || $claim == V2.MarkerFile.publication || $claim == V2.MarkerFile.recovered ||
           $claim == V2.Lifecycle.active || $claim == V2.Lifecycle.closed ||
           $claim == V2.Lifecycle.stopPending || $claim == V2.Lifecycle.stopKnown ||
@@ -192,7 +194,7 @@ audit() {
           $claim == V2.History.Genuine.mark || $claim == V2.History.Delivers.write ||
           $claim == V2.History.Delivers.mark || $claim == V2.History.Delivers.agree ||
           $claim == V2.SnapshotTransfer.Started.frontier || $claim == V2.SnapshotTransfer.InFlight.interrupt ||
-          $claim == V2.StreamExample.reconnect ||
+          $claim == V2.StreamExample.reconnect || $claim == V2.Client.charged ||
           $claim == V2.StreamExample.due || $claim == StreamProof.bytes_preserved ||
           $claim == StreamProof.genuine || $claim == StreamProof.observe ||
           $claim == V2.Size.noReports || $claim == Sizing.consume ||
@@ -570,6 +572,22 @@ extract Life \
   --include core::option::_::cloned --include core::option::_::and_then --include core::option::_::filter --include proto::message::_::eq -- \
   --crate-name lifecycle --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" lifecycle.rs
 translate Life TypesExternal Types FunsExternal Funs
+
+mkdir FrameLayout Held
+cp "$skill"/Held/{TypesExternal,FunsExternal}.lean Held/
+cp "$skill"/Bootstrap.lean .
+client=(--crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" client.rs)
+extract FrameLayout --start-from crate::width --consts values -- "${client[@]}"
+translate FrameLayout Types Funs
+extract Held \
+  --start-from crate::_::handle --include proto::frame::_::eq --include core::hint::must_use \
+  --include core::option::_::as_ref --opaque proto::message::Resume --opaque proto::message::Exit -- "${client[@]}"
+translate Held TypesExternal Types FunsExternal Funs
+audit Bootstrap V2.Client.charged V2.Client.dispatch V2.Client.fits V2.Client.attemptedPrefix V2.Client.finish_iff \
+  Bootstrap.limits Bootstrap.ending Bootstrap.firstOutput Bootstrap.buffered Bootstrap.finish Bootstrap.replay \
+  Bootstrap.rejectedEnd Bootstrap.unexpectedEnd \
+  Bootstrap.drain Bootstrap.inactive Bootstrap.completedExit Bootstrap.replayQueue Bootstrap.Example.replay
+
 audit Life \
   V2.Lifecycle.{active,closed,plain,created,hidden,stopPending,stopKnown,survives,retires,once} \
   V2.Lifecycle.{pending,savedUsesDisk,unsavedAfterRetire,repeated,keepsResult} \
@@ -594,6 +612,7 @@ lean -DwarningAsError=true --stdin <<'LEAN'
 import Pending
 import Conn
 import Reconnect
+import Bootstrap
 import StreamProof
 import Decode
 import Output

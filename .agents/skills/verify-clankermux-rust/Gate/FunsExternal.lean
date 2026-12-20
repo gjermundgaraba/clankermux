@@ -110,10 +110,6 @@ def alloc.string.String.Insts.CoreCmpPartialEqShared0Str.ne (s : String) (t : St
 def gate.alloc.string.String.Insts.CoreConvertFromShared0Str.from (s : Str) : Result String :=
   ok (String.fromUTF8Lossy ⟨((Slice.val s).map (fun b => UInt8.ofNat b.val)).toArray⟩)
 
-def core.result.Result.ok {T E : Type} : core.result.Result T E → Result (Option T)
-  | .Ok t => Aeneas.Std.Result.ok (some t)
-  | .Err _ => Aeneas.Std.Result.ok none
-
 def serde_json.value.Value.get {I : Type} (index : serde_json.value.index.Index I)
     (v : Value) (key : I) := index.index_into key v
 
