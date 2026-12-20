@@ -60,6 +60,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/accept.py"
   python3 "$skill/session.py"
   python3 "$skill/StreamSource.py"
+  python3 "$skill/input.py"
   python3 "$skill/turn.py"
   python3 "$skill/plain.py"
   python3 "$skill/history.py"
@@ -152,7 +153,7 @@ translate() {
   if [[ $model == Packet ]]; then options=(-namespace Packed); fi
   if [[ $model == OptimizedWire ]]; then options=(-namespace Optimized); fi
   if [[ $model == History ]]; then options=(-namespace Saved); fi
-  if [[ $model == Held ]]; then options=(-loops-to-rec); fi
+  if [[ $model == Held || $model == WriteTurn ]]; then options=(-loops-to-rec); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${options[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
@@ -226,7 +227,9 @@ audit() {
           $claim == V2.Publication.registrationOrder || $claim == V2.Publication.lateClose ||
           $claim == V2.Publication.pieceBounds ||
           $claim == V2.StreamExample.skipped || $claim == V2.Journal.restart ||
-          $claim == V2.Journal.once || $claim == V2.Journal.boundaries ]]; then
+          $claim == V2.Journal.once || $claim == V2.Journal.boundaries || $claim == V2.Input.total ||
+          $claim == InputProof.overflow || $claim == InputProof.notRunning ||
+          $claim == InputProof.stateFields || $claim == InputProof.unitFields || $claim == InputProof.distinctCallbacks ]]; then
       axioms="propext"
     elif [[ $claim == V2.Command.Observed.missedRetained ||
           $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
@@ -262,7 +265,8 @@ audit() {
           $claim == V2.Program.Clock.store || $claim == V2.Program.loadClock ||
           $claim == V2.Program.reportSorted || $claim == V2.Program.restoredLimit || $claim == ProgramProof.discarded ||
           $claim == Journal.nextNumbers || $claim == V2.Journal.longest ||
-          $claim == V2.Journal.continuous || $claim == V2.Journal.replayBeforeLive ]]; then
+          $claim == V2.Journal.continuous || $claim == V2.Journal.replayBeforeLive ||
+          $claim == V2.Input.bound || $claim == WriteProof.receiptFields ]]; then
       axioms="propext, Quot.sound"
     fi
     echo "'$claim' depends on axioms: [$axioms]" >> "$file.expected"
@@ -850,6 +854,24 @@ audit AttachmentEnd \
   AttachmentEnd.{allFinished,closeFinished,closeAll,gate,requested,stopped,retired,elapsed,cleanup} \
   AttachmentEnd.{closeRequest,received,registryId,reasonLimit,cleaned,search,detached}
 
+mkdir Queue WriteTurn
+cp "$skill"/Queue/{TypesExternal,FunsExternal}.lean Queue/
+cp "$skill"/WriteTurn/{TypesExternal,FunsExternal}.lean WriteTurn/
+cp "$skill"/{InputProof.lean,WriteProof.lean,pty_writer.rs} .
+extract Queue \
+  --start-from crate::_::queue_input --include core::option::_::as_ref -- \
+  --crate-type lib --edition 2024 -Dwarnings --extern "proto=$proto" --extern "tokio=$(metadata tokio tokio)" \
+  "${args[@]}" input.rs
+translate Queue TypesExternal Types FunsExternal Funs
+audit InputProof V2.Input.{bounded,receiverGone,overlap} InputProof.{unitFields,distinctCallbacks,stateFields} \
+  InputProof.{notRunning,overflow,offer,bridge,queue,inactive,receiverGone}
+
+extract WriteTurn --start-from crate::write_input --opaque crate::_::ready --opaque crate::Key -- \
+  --crate-type lib --edition 2024 -Dwarnings pty_writer.rs
+translate WriteTurn TypesExternal Types FunsExternal Funs
+audit WriteProof V2.Input.total V2.Input.bound \
+  WriteProof.{callbackFields,complete,append,next,turn,run,write,receiptFields,ordered,Example.retry}
+
 lean -DwarningAsError=true --stdin <<'LEAN'
 import Pending
 import Conn
@@ -878,6 +900,8 @@ import Rows
 import ResizeControl
 import Life
 import PublicationRetirement
+import InputProof
+import WriteProof
 import DetachProof
 import MarkerFile
 import OutputLog
