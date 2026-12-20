@@ -10,8 +10,25 @@ slice_iter = "core::slice::iter::Iter"
 overflowing = {"forward_overflowing", "backward_overflowing"}
 reviewed = {
     "Status": [
+        ("statuscheck::Records::resolved", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
+        ("statuscheck::Records::attention", "filter_map", "alloc::collections::btree::map::Values", "TraitDefault"),
+        ("statuscheck::Records::attention", "min_by_key", "core::iter::adapters::filter_map::FilterMap", "TraitDefault"),
+        ("statuscheck::Records::all", "map", "alloc::collections::btree::map::Values", "TraitDefault"),
+        ("statuscheck::Records::all", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
+        ("statuscheck::Records::all", "map", "alloc::vec::into_iter::IntoIter", "TraitDefault"),
+        ("statuscheck::Records::all", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
+        ("statuscheck::Session::apply_status_report", "collect", "core::option::IntoIter", "TraitDefault"),
+        ("statuscheck::Records::evict", "min_by_key", "alloc::collections::btree::map::Iter", "TraitDefault"),
+        ("statuscheck::Records::drop_transient", "filter", "alloc::collections::btree::map::Values", "TraitDefault"),
+        ("statuscheck::Records::drop_transient", "map", "core::iter::adapters::filter::Filter", "TraitDefault"),
+        ("statuscheck::Records::drop_transient", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
         ("statuscheck::Session::ack", "map", slice_iter, "TraitDefault"),
         ("statuscheck::Session::ack", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
+        ("statuscheck::Records::resolved_since", "filter", "alloc::collections::btree::map::Values", "TraitDefault"),
+        ("statuscheck::Records::resolved_since", "map", "core::iter::adapters::filter::Filter", "TraitDefault"),
+        ("statuscheck::Records::beneath", "filter", "alloc::collections::btree::map::Keys", "TraitDefault"),
+        ("statuscheck::Records::beneath", "map", "core::iter::adapters::filter::Filter", "TraitDefault"),
+        ("statuscheck::Records::beneath", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
     ],
     "Gate": [
         ("gate::Connection::permits", "any", "std::collections::hash::map::Values", "TraitDefault"),
@@ -108,7 +125,7 @@ def dispatches(crate, methods):
             if name(callee) != trait(method) + "::" + method or item["default"]["id"] != target:
                 raise SystemExit(f"Review default for {name(callee)}")
             ty = receiver(regular["generics"]["types"][0])
-            if method == "filter_map" or (model == "Packet" and method == "map"):
+            if (model == "Model" and method == "filter_map") or (model == "Packet" and method == "map"):
                 return ty
             ref = regular["generics"]["trait_refs"][0]["skip_binder"]["Value"][1]
             if ref["trait_decl_ref"]["id"] != trait_id:

@@ -170,6 +170,7 @@ audit() {
           $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
+          $claim == ReportProof.projection || $claim == Observed.reasonProjection ||
           $claim == Shell.projection || $claim == V2.Command.Observed.stale || $claim == V2.MarkerFile.persisted ||
           $claim == V2.StreamSource.exampleSignal ||
           $claim == V2.Lifecycle.plain || $claim == V2.Lifecycle.created || $claim == V2.Lifecycle.hidden ||
@@ -213,6 +214,8 @@ audit() {
           $claim == V2.AttachmentEnd.rejoin ||
           $claim == V2.Size.noResize || $claim == V2.Size.coalesce ||
           $claim == V2.SnapshotTransfer.During.conserves || $claim == SnapshotTransferProof.wireBytes ||
+          $claim == V2.Program.Clock.filter || $claim == V2.Program.Clock.clean ||
+          $claim == V2.Program.segment || $claim == V2.Program.survivors ||
           $claim == V2.Publication.catalog || $claim == V2.Publication.kindIndex ||
           $claim == V2.Publication.exitThenRemoval || $claim == Publication.variant || $claim == Publication.discriminator ||
           $claim == V2.Publication.classified || $claim == V2.Publication.ordered ||
@@ -252,7 +255,8 @@ audit() {
           $claim == V2.Pages.progress || $claim == V2.Pages.firstException ||
           $claim == V2.Publication.afterRemoval || $claim == V2.Publication.bells ||
           $claim == V2.Publication.complete ||
-          $claim == V2.Program.restoredLimit || $claim == ProgramProof.discarded ||
+          $claim == V2.Program.Clock.store || $claim == V2.Program.loadClock ||
+          $claim == V2.Program.reportSorted || $claim == V2.Program.restoredLimit || $claim == ProgramProof.discarded ||
           $claim == Journal.nextNumbers || $claim == V2.Journal.longest ||
           $claim == V2.Journal.continuous || $claim == V2.Journal.replayBeforeLive ]]; then
       axioms="propext, Quot.sound"
@@ -744,9 +748,14 @@ audit StreamSourceProof V2.StreamSource.{run_append,sealed,initial,preserve,vali
 
 mkdir Status
 cp "$skill"/Status/{TypesExternal,FunsExternal}.lean Status/
-cp "$skill"/{ProgramProof,AckProof}.lean .
+cp "$skill"/{ProgramProof,AckProof,RemovalProof,ReportProof,AttentionProof}.lean .
 extract Status \
+  --start-from crate::initial --include proto::limits::cap \
   --include core::option::_::and_then \
+  --start-from crate::_::resolved --start-from crate::_::attention --start-from crate::_::all \
+  --start-from crate::_::apply_status_report --start-from crate::_::prompt_cleanup --start-from crate::_::exit_cleanup \
+  --opaque crate::slash --opaque crate::slashes --opaque crate::starts \
+  --include proto::message::_::eq --include proto::message::_::ACKABLE --include proto::message::_::can_ack \
   --include core::option::_::branch --include core::bool::_::then_some \
   --include core::option::_::clone \
   --start-from crate::edit --start-from crate::_::restored --start-from crate::_::tick \
@@ -758,6 +767,23 @@ audit ProgramProof V2.Program.noFreshReport V2.Program.ackOnce V2.Program.stored
   V2.Program.restoredLimit ProgramProof.clone ProgramProof.acknowledge ProgramProof.insert \
   ProgramProof.discarded ProgramProof.load ProgramProof.restoredAck ProgramProof.projection
 audit AckProof ProgramProof.sessionAck ProgramProof.controlAck ProgramProof.restore ProgramProof.Example.restoreAck
+
+audit RemovalProof V2.Program.rootClear V2.Program.clearBoundary V2.Program.survivors \
+  V2.Program.transientOnce V2.Program.evictionOldest V2.Program.noEviction \
+  RemovalProof.beneath RemovalProof.clear RemovalProof.dropTransient RemovalProof.eviction \
+  RemovalProof.Example.removals
+audit ReportProof V2.Program.replacement V2.Program.putOrder V2.Program.preservesOrder \
+  V2.Program.reportBound ReportProof.update ReportProof.session ReportProof.cleanup \
+  ReportProof.prompt ReportProof.onExit ReportProof.initial ReportProof.projection
+audit AttentionProof V2.Program.segment V2.Program.winner V2.Program.inspectOrder V2.Program.reportSorted \
+  AttentionProof.slashParent AttentionProof.app AttentionProof.resolved AttentionProof.all \
+  AttentionProof.priority AttentionProof.lex AttentionProof.scoreOf AttentionProof.attention \
+  V2.Program.Clock.store V2.Program.loadClock V2.Program.Clock.filter V2.Program.Clock.report \
+  V2.Program.Clock.clean V2.Program.Clock.acknowledge V2.Program.Clock.complete \
+  AttentionProof.inspectComplete AttentionProof.Example.views
+
+cp "$skill/Observed.lean" .
+audit Observed Observed.reasonProjection Observed.session Observed.announcement Observed.report Observed.Example.eviction
 
 mkdir Shell
 cp "$skill"/{Shell.lean,verify-commands.rs} .
@@ -831,6 +857,8 @@ import OutputLog
 import PagesDispatch
 import PublicationPieces
 import AckProof
+import AttentionProof
+import Observed
 LEAN
 
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"

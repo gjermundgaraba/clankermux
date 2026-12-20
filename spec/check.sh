@@ -22,7 +22,7 @@ rules=(
   Finality Limits Wire Output Decoder Client
   Wait Command Shell
   Stream
-  Journal Status Program
+  Journal Status Program Removal Report Attention Clock
   Writer Traffic
   Errors Access
   SnapshotTransfer
