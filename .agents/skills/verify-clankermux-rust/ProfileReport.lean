@@ -39,13 +39,13 @@ theorem reportCall (l : Live) (p : Option Payload) (o : Seen) (r r' : Std.U64)
     observed live.term.effects ∧ answer live.term.effects = after ∧ direct live after ∧
     choices live.term.driver = choices l.term.driver ++ (paint.toList.flatMap V2.Queries.Profile.defaults) ∧
     ∃ request,
-      selected request = Observed.notify before after (modes l.term) ∧
+      selected request = V2.Queries.notify before after (modes l.term) ∧
       calls l p o r = afterCall ⟨.Live live,r'⟩ live o request := by
   cases p with
   | none =>
     change r' = r at valid
     subst r'
-    exact ⟨shade,rfl,queried _ shade,by simp [next],none,by simp [Observed.notify,V2.Queries.latest,selected],rfl⟩
+    exact ⟨shade,rfl,queried _ shade,by simp [next],none,(V2.Queries.unchanged _ _).symm,rfl⟩
   | some x =>
     obtain ⟨request,set,same,notify,run⟩ := RGBProof.turn l x o r r' valid.1 valid.2 shade
     have final := queried (next l (some x)).term.effects shade
@@ -66,7 +66,7 @@ theorem viewport (s : entry.size.Session) (body : entry.size.Live)
       s.apply_report v src = ok (changed,out) ∧ out.trace.profile = v.profile ∧
       let live := next l out.trace.profile
       calls l out.trace.profile o r = afterCall ⟨.Live live,r'⟩ live o request ∧
-      selected request = Observed.notify (answer l.term.effects) after (modes l.term) ∧
+      selected request = V2.Queries.notify (answer l.term.effects) after (modes l.term) ∧
       direct live after := by
   obtain ⟨changed,out,_,run,_,_,profile,_⟩ := Sizing.applyReport s body v src live active fresh
   have recorded : out.trace.profile = v.profile := by rw [profile,empty]; cases v.profile <;> rfl
@@ -114,8 +114,8 @@ theorem consecutive (l : Live) (p q : Option Payload) (o : Seen) (r r' r'' : Std
     ∃ x y o' o'', calls l p o r = ok (⟨.Live middle,r'⟩,o') ∧
       calls middle q o' r' = ok (⟨.Live final,r''⟩,o'') ∧
       direct middle a ∧ direct final b ∧
-      selected x = Observed.notify (answer l.term.effects) a (modes l.term) ∧
-      selected y = Observed.notify a b (modes middle.term) ∧
+      selected x = V2.Queries.notify (answer l.term.effects) a (modes l.term) ∧
+      selected y = V2.Queries.notify a b (modes middle.term) ∧
       submission middle o o' accept x ∧ submission final o' o'' accept y := by
   have middle := retained l p accept sent
   obtain ⟨shade',same,one,_,x,n1,a1⟩ := reportCall l p o r r' first shade
@@ -125,5 +125,61 @@ theorem consecutive (l : Live) (p q : Option Payload) (o : Seen) (r r' r'' : Std
   rw [same,V2.Queries.replace] at n2
   rw [same,V2.Queries.replace] at two
   exact ⟨x,y,o',o'',a1.trans call,a2.trans call',one,two,n1,n2,posted,posted'⟩
+
+theorem silent (l : Live) (p : Payload) (o : Seen) (r r' : Std.U64)
+    (valid : ready (some p) r r') (shade : observed l.term.effects)
+    (quiet : (RGBProof.colors p).selected = none ∨ (RGBProof.colors p).selected = answer l.term.effects) :
+    let live := next l (some p)
+    calls l (some p) o r = ok (⟨.Live live,r'⟩,o) ∧
+      direct live (RGBProof.colors p).selected := by
+  obtain ⟨_,_,query,_,k,selected,run⟩ := reportCall l (some p) o r r' valid shade
+  change PaletteProof.selected k =
+    V2.Queries.notify (answer l.term.effects) (RGBProof.colors p).selected (modes l.term) at selected
+  have noRequest : PaletteProof.selected k = none := by
+    rw [selected]
+    rcases quiet with clear | same
+    · rw [clear,V2.Queries.cleared]
+    · rw [same,V2.Queries.unchanged]
+  cases k with
+  | none => exact ⟨run,query⟩
+  | some k => cases noRequest
+
+theorem cleared (l : Live) (o : Seen) (r r' : Std.U64)
+    (room : r + 1#u64 = ok r') (shade : observed l.term.effects) :
+    let p : Payload := ⟨none,none,none,none⟩
+    let live := next l (some p)
+    calls l (some p) o r = ok (⟨.Live live,r'⟩,o) ∧
+    calls live none o r' = ok (⟨.Live live,r'⟩,o) ∧
+    answer live.term.effects = none ∧ direct live none := by
+  intro p live
+  have valid : ready (some p) r r' := by
+    exact ⟨⟨by simp [Fits,convert,p],by simp [Fits,convert,p],by simp [Fits,convert,p]⟩,room⟩
+  obtain ⟨run,query⟩ := silent l p o r r' valid shade (.inl rfl)
+  exact ⟨run,rfl,rfl,query⟩
+
+theorem resume (l : Live) (p : Payload) (o : Seen) (r r' r'' : Std.U64)
+    (room : r + 1#u64 = ok r') (valid : ready (some p) r' r'')
+    (shade : observed l.term.effects) (enabled : modes l.term 2031)
+    (s : V2.Size.Scheme) (known : (RGBProof.colors p).selected = some s)
+    (bound : bounded o) (accept : V2.Input.UnitData → Nat → Bool) (sent : sender l accept) :
+    let empty : Payload := ⟨none,none,none,none⟩
+    let middle := next l (some empty)
+    let live := next middle (some p)
+    calls l (some empty) o r = ok (⟨.Live middle,r'⟩,o) ∧
+    calls middle none o r' = ok (⟨.Live middle,r'⟩,o) ∧ direct middle none ∧
+    ∃ k out, calls middle (some p) o r' = ok (⟨.Live live,r''⟩,out) ∧
+      direct live (some s) ∧ selected (some k) = some s ∧ submission live o out accept (some k) := by
+  intro empty middle live
+  obtain ⟨clear,skipped,absent,query⟩ := cleared l o r r' room shade
+  obtain ⟨_,_,direct,_,request,eq,run⟩ := reportCall middle (some p) o r' r'' valid shade
+  change PaletteProof.direct live (RGBProof.colors p).selected at direct
+  rw [known] at direct
+  have someReq : selected request = some s :=
+    eq.trans ((V2.Queries.changed _ _ _ _).2 ⟨known,by rw [absent]; exact ⟨by simp,enabled⟩⟩)
+  cases request with
+  | none => cases someReq
+  | some k =>
+    obtain ⟨out,call,posted,_⟩ := submit ⟨.Live live,r''⟩ live o (some k) accept sent bound
+    exact ⟨clear,skipped,query,k,out,run.trans call,direct,someReq,posted⟩
 
 end PaletteProof

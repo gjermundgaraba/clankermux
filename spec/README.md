@@ -93,7 +93,8 @@ supplies generated tables outside `rule` regions and the
   [SessionJson.lean](V2/SessionJson.lean) names them on the wire.
   [Export.lean](Export.lean) supplies the descriptions.
 - [Queries](V2/queries.json): [Queries.lean](V2/Queries.lean) selects the
-  answer source for each family. The exporter supplies the query names and
+  answer source for each family. [Palette.lean](V2/Palette.lean) defines when
+  to attempt a scheme report. The exporter supplies the query names and
   descriptions and formats the fallback colours from [Colors.lean](V2/Colors.lean).
   See [client coverage](coverage/client.md) for the Rust handlers and what
   remains open in Ghostty.

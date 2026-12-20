@@ -49,12 +49,9 @@ def modes (t : Terminal) (n : Nat) :=
 
 theorem attempted (a b : Option ColorScheme) (t : Terminal) :
     selected (report a b (readMode t)) =
-    PaletteProof.Observed.notify (selected a) (selected b) (modes t) := by
-  have same : modes t 2031 = readMode t := by rfl
-  unfold PaletteProof.Observed.notify
-  rw [same]
-  unfold report
-  split <;> rfl
+    V2.Queries.notify (selected a) (selected b) (modes t) := by
+  have same : modes t V2.Queries.schemeMode = readMode t := by rfl
+  cases b <;> simp [V2.Queries.notify,report,selected,same,ne_comm]
 
 theorem parked (r : Std.U64) (p : Profile) (parse : Parse) (o : Seen) :
     Session.set_profile ⟨.Parked,r⟩ p parse o = ok (⟨.Parked,r⟩,o) := by rfl
@@ -66,7 +63,7 @@ theorem live (l : Live) (p : entry.proto.message.Profile) (parse : Parse) (o : S
     ∃ request,
       choices next.term.driver = choices l.term.driver ++ paint.defaults ∧
       answer next.term.effects = paint.selected ∧
-      selected request = PaletteProof.Observed.notify (answer l.term.effects) paint.selected (modes l.term) ∧
+      selected request = V2.Queries.notify (answer l.term.effects) paint.selected (modes l.term) ∧
       Session.set_profile ⟨.Live l,r⟩ (convert p) parse o =
         afterCall ⟨.Live next,r'⟩ next o request := by
   intro paint next

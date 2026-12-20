@@ -5,24 +5,6 @@ import V2.Palette
 open Aeneas Aeneas.Std Result palette
 namespace PaletteProof
 
-namespace Observed
-open V2.Size (Scheme)
-
-def notify (before after : Option Scheme) (reads : Nat → Bool) : Option Scheme :=
-  if after ≠ before ∧ reads 2031 then after else none
-
-theorem changed (before after : Option Scheme) (reads : Nat → Bool) (s : Scheme) :
-    notify before after reads = some s ↔
-    after = some s ∧ V2.Queries.reportKnown before s reads := by
-  unfold notify V2.Queries.reportKnown
-  split <;> simp_all
-  all_goals grind
-
-theorem cleared (before : Option Scheme) (reads : Nat → Bool) :
-    notify before none reads = none := by simp [notify]
-
-end Observed
-
 abbrev Key := Option String
 abbrev Fits (x : Key) := ∀ s, x = some s → s.toByteArray.size ≤ Std.U32.max
 

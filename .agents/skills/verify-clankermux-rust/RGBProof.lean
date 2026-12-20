@@ -182,7 +182,7 @@ theorem turn (l : palette.Live) (p : entry.proto.message.Profile) (o : palette.S
     ∃ request,
       PaletteProof.choices next.term.driver = PaletteProof.choices l.term.driver ++ paint.defaults ∧
       PaletteProof.answer next.term.effects = paint.selected ∧
-      PaletteProof.selected request = PaletteProof.Observed.notify
+      PaletteProof.selected request = V2.Queries.notify
         (PaletteProof.answer l.term.effects) paint.selected (PaletteProof.modes l.term) ∧
       palette.Session.set_profile ⟨.Live l,r⟩ (PaletteProof.convert p) decode o =
         PaletteProof.afterCall ⟨.Live next,r'⟩ next o request :=
