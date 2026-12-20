@@ -9,6 +9,11 @@ deque = "alloc::collections::vec_deque::iter::Iter"
 slice_iter = "core::slice::iter::Iter"
 overflowing = {"forward_overflowing", "backward_overflowing"}
 reviewed = {
+    "Recovery": [
+        ("startup::load", "flatten", "std::fs::ReadDir", "TraitDefault"),
+        ("startup::load", "map", "core::iter::adapters::flatten::Flatten", "TraitDefault"),
+        ("startup::pick", "rev", slice_iter, "TraitDefault"),
+    ],
     "Persist": [("persist::write", "flatten", "persist::os::ReadDir", "TraitDefault")],
     "Status": [
         ("statuscheck::Records::resolved", "collect", "core::iter::adapters::map::Map", "TraitDefault"),

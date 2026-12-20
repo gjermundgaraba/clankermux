@@ -22,7 +22,7 @@ rules=(
   Finality Limits Settings Wire Output Decoder Client
   Wait Command Shell
   Stream
-  Journal Status Program Removal Report Attention Clock RetainedReports
+  Journal Identity Status Program Removal Report Attention Clock RetainedReports
   Writer Traffic
   Errors Access
   Input Write
@@ -43,6 +43,7 @@ rules=(
   Opening RegistryIds Registration Activation Channels
   Parking Persist SaveCut SaveFile SaveTurn SaveCapture
   EventKind Publication PublicationEffects PublicationOffsets StatusEvents
+  Recovery Restore Restart
   ErrorJson Discovery Writing
   PayloadFields SessionShape
   ReadReply ReadDriver ReadFailure ReadJson ReadShape TailJson TailShape

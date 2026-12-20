@@ -48,6 +48,10 @@ cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/client/src/{attachment,connection}.rs "$out/"
 cp crates/ghostty-vt/src/{formatter,terminal}.rs "$out/"
 cp crates/ghostty-vt/src/error.rs "$out/ghostty-error.rs"
+cp crates/ghostty-vt/src/lib.rs "$out/ghostty-lib.rs"
+cp crates/ghostty-vt-sys/build.rs "$out/ghostty-build.rs"
+cp crates/ghostty-vt-sys/src/lib.rs "$out/ghostty-sys.rs"
+cp vendor/libghostty-vt/LIB_VERSION "$out/"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
 cp -R crates/proto/src "$out/proto"
 mkdir "$out/vectors"
@@ -55,7 +59,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
 (
   cd "$out"
   python3 "$skill/snapshot.py"
-  sha256sum *.rs proto/*.rs vectors/messages.json | tee sources
+  sha256sum *.rs proto/*.rs vectors/messages.json LIB_VERSION | tee sources
   python3 "$skill/gate.py"
   python3 "$skill/pending.py"
   python3 "$skill/settings.py"
@@ -82,6 +86,8 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/read.py"
   python3 "$skill/last.py"
   echo 'include!("last-replay.rs");' >>read.rs
+  python3 "$skill/recovery.py"
+  python3 "$skill/restore.py"
 )
 proto_hash=$(cd "$out" && sha256sum proto/*.rs vectors/messages.json | sha256sum | cut -d' ' -f1)
 cargo rustc --lib --locked --ignore-rust-version -p regex --message-format=json >"$out/regex.json"
@@ -216,6 +222,8 @@ audit() {
           $claim == ReadProof.format || $claim == V2.Payload.uniqueErrors ||
           $claim == Wait.recordProjection ||
           $claim == V2.Channels.rollover || $claim == V2.Channels.replaced ||
+          $claim == V2.Restore.admitted || $claim == V2.Restore.resets ||
+          $claim == V2.Restore.selected || $claim == V2.Restore.ignoresStale ||
           $claim == V2.Parking.activity || $claim == V2.Parking.neverManaged ||
           $claim == V2.Parking.editFinal || $claim == V2.Parking.metadataRetry ||
           $claim == V2.Persist.emptyFallback || $claim == V2.Persist.transfer ||
@@ -247,6 +255,10 @@ audit() {
           $claim == Wait.outputSome || $claim == Wait.shift ||
           $claim == Wait.sameClock || $claim == V2.Recent.newest || $claim == V2.Recent.longest || $claim == RecentProof.empty ||
           $claim == V2.Last.prompt || $claim == V2.Last.marked ||
+          $claim == V2.Recovery.noRetry || $claim == V2.Recovery.rootListing ||
+          $claim == V2.Restore.removed || $claim == V2.Restore.status ||
+          $claim == V2.Restore.noTimer || $claim == V2.Restore.gone ||
+          $claim == V2.Restore.noRecords || $claim == Restore.rowProjection ||
           $claim == V2.Parking.requestAdmitted || $claim == V2.Persist.xdgPriority ||
           $claim == V2.Persist.restrictiveMask || $claim == V2.Persist.admitted || $claim == V2.Persist.exclusion ||
           $claim == V2.Persist.publication || $claim == V2.Persist.cleanupPreservesPublication ||
@@ -326,6 +338,9 @@ audit() {
           $claim == V2.Read.logicalLinesSelected || $claim == ReadDispatch.format || $claim == ReadIndex.injective ||
           $claim == V2.Command.Observed.missedRetained ||
           $claim == V2.Read.longestSuffix || $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
+          $claim == V2.Recovery.completePair || $claim == V2.Recovery.neededLookup ||
+          $claim == Recovery.absence || $claim == V2.Restart.renamed || $claim == V2.Restore.loadedChanges ||
+          $claim == Restore.normalized ||
           $claim == V2.Parking.everyFiveMinutes || $claim == V2.Parking.writesOnlyReady ||
           $claim == Parking.interval || $claim == Parking.admission || $claim == V2.Persist.ordered ||
           $claim == V2.Persist.beforeRename || $claim == V2.Persist.preservesSelected ||
@@ -333,6 +348,7 @@ audit() {
           $claim == V2.Persist.noRollbackAfterSuccess || $claim == V2.Persist.retainOnFailure ||
           $claim == V2.SaveCut.sameCut || $claim == SaveCapture.rawBytes ||
           $claim == V2.SaveCut.stable || $claim == V2.SaveCut.replace || $claim == V2.SaveCut.staleAfterEdit ||
+          $claim == IdentityProof.boot || $claim == IdentityProof.issued || $claim == IdentityProof.terminal ||
           $claim == V2.Launch.commandValid || $claim == V2.Shutdown.admittedLaunches ||
           $claim == V2.Shutdown.blockedLaunch || $claim == V2.Shutdown.blockedWatch ||
           $claim == V2.Shutdown.barriers || $claim == V2.Shutdown.failedJoins ||
@@ -1376,6 +1392,68 @@ audit SaveCaptureProof V2.SaveCut.sameCut V2.SaveCut.attempted V2.SaveCut.before
   SaveCapture.returned SaveCapture.ready SaveCapture.requested SaveCapture.noLive SaveCapture.abort \
   SaveCapture.rejected SaveCapture.Example.removed
 
+mkdir Recovery
+cp "$skill"/Recovery/*.lean Recovery/
+cp "$skill/Recovery.lean" .
+GHOSTTY_VT_VERSION=$(cat LIB_VERSION) extract Recovery \
+  --start-from crate::load --opaque crate::invalid --opaque crate::read_session_json \
+  --opaque crate::utf8 --start-from crate::string --include core::str::_::parse -- \
+  --crate-name startup --crate-type lib --edition 2024 -A dead_code startup.rs
+translate Recovery TypesExternal Types FunsExternal Funs Files Listing Pick
+audit Recovery V2.Recovery.canonical V2.Recovery.generationBound V2.Recovery.completePair V2.Recovery.neededLookup \
+  V2.Recovery.ordered V2.Recovery.newest V2.Recovery.noCandidate V2.Recovery.lookupFailure \
+  V2.Recovery.noFallback V2.Recovery.pruneOther V2.Recovery.noRetry V2.Recovery.rootListing \
+  V2.Recovery.listedError V2.Recovery.preserved V2.Recovery.loadedNewest \
+  V2.Recovery.Example.aliases V2.Recovery.Example.retry Recovery.borrowBytes Recovery.absence \
+  Recovery.directoryName Recovery.completeness Recovery.metadata Recovery.decode \
+  Recovery.comparison Recovery.sortEntries ProgramProof.push Recovery.enumeration Recovery.prune \
+  Recovery.selection Recovery.perSession Recovery.startupResult Recovery.demandResult \
+  Recovery.loadAll Recovery.Example.run Recovery.Example.discardOlder
+
+mkdir Restore
+cp "$skill"/Restore/*.lean Restore/
+cp "$skill/Restore.lean" .
+extract Restore --start-from crate::_::restore --start-from crate::timer \
+  --start-from crate::startup --start-from crate::installed::_::gone --include proto::limits::cap \
+  --include proto::message::_::eq --include proto::message::_::clone \
+  --include core::option::_::clone --include core::option::_::default \
+  --include core::option::_::unwrap_or_default -- --crate-name restoring --crate-type lib \
+  --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" restoring.rs
+translate Restore TypesExternal Types FunsExternal Funs Fields
+audit Restore V2.Restore.loadedChanges V2.Restore.admitted V2.Restore.removed V2.Restore.status V2.Restore.noTimer \
+  V2.Restore.gone V2.Restore.resets V2.Restore.selected V2.Restore.noRecords V2.Restore.ignoresStale \
+  Restore.lifecycle Restore.announced Restore.normalized Restore.admission Restore.transfer \
+  Restore.installedState Restore.startupOrder Restore.observed
+for name in Convert Load Views Session; do
+  lean -DwarningAsError=true -o "Restore/$name.olean" "Restore/$name.lean"
+done
+cp "$skill"/{Restored,RestoreExample}.lean .
+lean -DwarningAsError=true -o Restored.olean Restored.lean
+audit RestoreExample V2.Restore.bounded V2.Restore.preserved V2.Restore.noProcess \
+  Restore.convert_val Restore.pageProjection Restore.commandLoad Restore.rowProjection Restore.loaders \
+  Restore.summary Restore.commandView Restore.toProto Restore.commit Restore.installedView Restore.fields \
+  Restore.fromDirectory Restore.Example.valid Restore.Example.restored
+
+mkdir IdentityModel
+cp "$skill"/IdentityModel/{TypesExternal,FunsExternal}.lean IdentityModel/
+cp "$skill/IdentityProof.lean" .
+python3 "$skill/identity.py"
+extract IdentityModel --start-from crate::boot --start-from crate::issue \
+  --start-from crate::terminal --start-from crate::install -- \
+  --crate-type lib --edition 2024 -A dead_code identity.rs
+translate IdentityModel TypesExternal Types FunsExternal Funs
+audit IdentityProof V2.Identity.{spelling,nonreuse,restart,separate,continued,malformed,repeated} \
+  IdentityProof.{boot,issued,terminal,history,welcome,foreign,install,replay,recovered,bounds,create,run} \
+  IdentityProof.Example.{valid,pipe,watched,afterRestore}
+cp "$skill/IdentityRestore.lean" .
+audit IdentityRestore IdentityProof.selected IdentityProof.registered IdentityProof.sameDirectory \
+  IdentityProof.afterStartup IdentityProof.Example.createAfterStartup
+
+cp "$skill"/{RestartProof,RestartExample}.lean .
+lean -DwarningAsError=true -o RestartProof.olean RestartProof.lean
+audit RestartExample V2.Restart.renamed V2.Restart.recoverRetained V2.Restart.restartArchive \
+  Restart.install Restart.roundTrip Restart.Example.restart
+
 lean -DwarningAsError=true --stdin <<'LEAN'
 import ReadSender
 import ReadCache
@@ -1449,6 +1527,8 @@ import OutputLog
 import Launch
 import Shutdown
 import SaveCaptureProof
+import RestartExample
+import IdentityRestore
 import PagesDispatch
 import SessionSender
 import PublicationVocabulary
@@ -1458,6 +1538,10 @@ import AttentionProof
 import Observed
 LEAN
 
+cmp ghostty-lib.rs "$repo/crates/ghostty-vt/src/lib.rs"
+cmp ghostty-build.rs "$repo/crates/ghostty-vt-sys/build.rs"
+cmp ghostty-sys.rs "$repo/crates/ghostty-vt-sys/src/lib.rs"
+cmp LIB_VERSION "$repo/vendor/libghostty-vt/LIB_VERSION"
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp attachment.rs "$repo/crates/client/src/attachment.rs"
 cmp connection.rs "$repo/crates/client/src/connection.rs"
