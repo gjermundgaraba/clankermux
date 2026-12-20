@@ -1,4 +1,5 @@
-{"methods":
+{"scoped": ["inspect", "read", "tail", "send"],
+ "methods":
  [{"name": "run", "class": "mutation", "access": "control"},
   {"name": "follow", "class": "read", "access": "control"},
   {"name": "stop", "class": "mutation", "access": "control"},

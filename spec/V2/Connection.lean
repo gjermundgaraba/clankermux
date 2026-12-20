@@ -10,6 +10,8 @@ structure Peer where
   version : String
   deriving DecidableEq, Repr
 
+def defaultCapabilities : List String := []
+
 structure Hello where
   client : Peer
   engine : Option String

@@ -44,6 +44,10 @@ enum RuleData {
         initial: String,
         transitions: Vec<Transition>,
     },
+    Pairs {
+        columns: [String; 2],
+        rows: Vec<[String; 2]>,
+    },
     Header {
         length: usize,
         parts: [HeaderPart; 4],
@@ -71,21 +75,27 @@ struct HeaderPart {
 struct Limit {
     name: String,
     value: u64,
-    bytes: bool,
+    unit: LimitUnit,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LimitUnit {
+    Bytes,
+    Count,
+    Milliseconds,
 }
 
 impl Limit {
     fn display(&self) -> String {
         let n = self.value;
-        if self.bytes && n > 0 {
-            if n.is_multiple_of(1 << 20) {
-                return format!("{} MiB", n >> 20);
-            }
-            if n.is_multiple_of(1024) {
-                return format!("{} KiB", n / 1024);
-            }
+        match self.unit {
+            LimitUnit::Bytes if n > 0 && n.is_multiple_of(1 << 20) => format!("{} MiB", n >> 20),
+            LimitUnit::Bytes if n > 0 && n.is_multiple_of(1024) => format!("{} KiB", n / 1024),
+            LimitUnit::Bytes => format!("{n} bytes"),
+            LimitUnit::Count => n.to_string(),
+            LimitUnit::Milliseconds => format!("{n} ms"),
         }
-        n.to_string()
     }
 }
 
@@ -108,6 +118,17 @@ impl RuleData {
                 Ok(format!(
                     "{scope}\nStart in `{initial}`. {link}\n\n{}",
                     table(&["Phase", "Frame", "Next phase"], rows)
+                ))
+            }
+            RuleData::Pairs { columns, rows } => {
+                if rows.is_empty() {
+                    return Err(format!("empty table from {source}"));
+                }
+                let headings = columns.each_ref().map(String::as_str);
+                let rows = rows.into_iter().map(Vec::from);
+                Ok(format!(
+                    "[Parameters]({source})\n\n{}",
+                    table(&headings, rows)
                 ))
             }
             RuleData::Header { length, parts } => {
@@ -293,13 +314,18 @@ fn render(what: &str, catalog: &Catalog) -> Result<String, String> {
                     ]
                 }),
             ),
-            "errors" => table(
-                &["Code", "Meaning"],
-                catalog
+            "errors" => {
+                let kept = codes(crate::KEEPS_ATTACHMENT);
+                let rows = catalog
                     .errors
                     .iter()
-                    .map(|e| vec![format!("`{}`", e.code), one_line(&e.summary)]),
-            ),
+                    .map(|e| vec![format!("`{}`", e.code), one_line(&e.summary)]);
+                let errors = table(&["Code", "Meaning"], rows);
+                format!(
+                    "On an attachment channel, `ERROR` ends the attachment except for {kept}. \
+                     These codes refuse the frame and keep the attachment open.\n\n{errors}"
+                )
+            }
             _ => return Err(format!("nothing renders {what:?}")),
         },
     })

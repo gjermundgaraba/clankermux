@@ -64,7 +64,7 @@ private def check (row : Lean.Json) : Except String Unit := do
         | some m => pure (resultShape m)
     let canonical := accepted && !["error", "exit", "inspect"].contains kind
     unless shape.accepts .receive v == accepted && shape.accepts .send v == canonical do
-      throw s!"unexpected {kind} tolerance"
+      throw s!"unexpected {kind} tolerance for {raw.compress.take 128}: accepted={accepted}"
   | [.str kind, .str raw] =>
     let e ← checkFrame .event raw
     unless (e.member? "event").bind Json.string? == some kind do throw s!"event {kind}"

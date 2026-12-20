@@ -27,7 +27,7 @@ theorem modesRequested (parent : Option (Std.U64 × Bool)) :
       (create.map fun (id, mode) => (id.val, mode.val)) = directory (path parent) ∧
       socket.val = socketMode := by
   rcases parent with (_|⟨d,_|_⟩) <;>
-    simp [gate.parent_mode, gate.socket_mode, gate.core.option.Option.filter, directory, path,
+    simp [gate.parent_mode, gate.socket_mode, gate.core.option.Option.filter, directory, directoryMode, path,
       gate.parent_mode.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU64BoolBool.call_once, socketMode]
 
 def files (pair : Option (Std.U64 × Std.U64)) := pair.map fun (c, k) => (c.val, k.val)

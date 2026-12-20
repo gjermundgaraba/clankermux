@@ -60,7 +60,7 @@ done
 lean -DwarningAsError=true --run Export.lean "$work"
 lean -DwarningAsError=true --run PayloadExport.lean > "$work/payload.json"
 lean -DwarningAsError=true --run DiscoveryExport.lean > "$work/discovery.json"
-exports=(finality header default-limits frames access payload discovery)
+exports=(finality header default-limits frames access payload discovery carriers)
 for export in "${exports[@]}"; do
   if [[ ${1-} == --write ]]; then
     cp "$work/$export.json" "V2/$export.json"

@@ -7,12 +7,25 @@ def socket (runtime : Option (Nat × Bool)) : Option Nat × String :=
   | some (dir, false) => (some dir, "clankermux/sock")
   | _ => (none, "sock")
 
+def directoryMode := 448
+
 def directory (parent : Option (Nat × Bool)) : Option (Nat × Nat) :=
   match parent with
-  | some (dir, false) => some (dir, 448)
+  | some (dir, false) => some (dir, directoryMode)
   | _ => none
 
 def socketMode := 384
+
+inductive Transport where
+  | unixSocket | tcp | ssh | webSocket
+  deriving DecidableEq
+
+def Transport.all : List Transport := [.unixSocket, .tcp, .ssh, .webSocket]
+
+def Transport.barePort : Transport → Option Nat
+  | .tcp => some 7437
+  | .webSocket => some 7438
+  | .unixSocket | .ssh => none
 
 inductive Address where
   | node (ip port : Nat)

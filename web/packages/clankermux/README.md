@@ -211,7 +211,7 @@ Once connected:
 
 Nothing fires for:
 
-- the errors that keep an attachment (`read_only`, `not_running`, `input_overflow`);
+- the [errors that keep an attachment open](https://github.com/gjermundgaraba/clankermux/blob/main/PROTOCOL.md#errors);
 - a gap, until its new screen fires `connected`;
 - `attach` before its screen;
 - `dispose`.

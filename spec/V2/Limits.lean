@@ -48,23 +48,26 @@ def Limits.defaults : Limits where
   events := 4096
   attachments := 16
 
-def Limits.rows (limits : Limits) : List (String × Nat × Bool) := [
-    ("max_frame", limits.maxFrame, true),
-    ("control_body", limits.controlBody, true),
-    ("ring", limits.ring, true),
-    ("input_queue", limits.inputQueue, true),
-    ("scrollback", limits.scrollback, true),
-    ("continuation", limits.continuation, true),
-    ("label", limits.label, true),
-    ("text", limits.text, true),
-    ("markers", limits.markers, false),
-    ("records", limits.records, false),
-    ("commands", limits.commands, false),
-    ("page", limits.page, false),
-    ("hello_timeout", limits.helloTimeout, false),
-    ("remove_grace", limits.removeGrace, false),
-    ("events", limits.events, false),
-    ("attachments", limits.attachments, false)]
+inductive LimitUnit where
+  | bytes | count | milliseconds
+
+def Limits.rows (limits : Limits) : List (String × Nat × LimitUnit) := [
+    ("max_frame", limits.maxFrame, .bytes),
+    ("control_body", limits.controlBody, .bytes),
+    ("ring", limits.ring, .bytes),
+    ("input_queue", limits.inputQueue, .bytes),
+    ("scrollback", limits.scrollback, .bytes),
+    ("continuation", limits.continuation, .bytes),
+    ("label", limits.label, .bytes),
+    ("text", limits.text, .bytes),
+    ("markers", limits.markers, .count),
+    ("records", limits.records, .count),
+    ("commands", limits.commands, .count),
+    ("page", limits.page, .count),
+    ("hello_timeout", limits.helloTimeout, .milliseconds),
+    ("remove_grace", limits.removeGrace, .milliseconds),
+    ("events", limits.events, .count),
+    ("attachments", limits.attachments, .count)]
 
 theorem Limits.outputRoom : outputOffsetLen < defaults.maxFrame := by decide
 
