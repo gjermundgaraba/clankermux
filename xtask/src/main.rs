@@ -123,13 +123,13 @@ const RULES: &[&str] = &[
 fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     payload::check()?;
     let catalog = proto::catalog::catalog(None);
-    wire::check(&catalog)?;
     access::check(&catalog)?;
     discovery::check(&catalog)?;
     let doc_path = root.join("PROTOCOL.md");
     let doc = std::fs::read_to_string(&doc_path).expect("read PROTOCOL.md");
     let doc = proto::render::splice(&doc, &catalog, RULES, REGIONS)
         .map_err(|err| format!("{}: {err}", doc_path.display()))?;
+    wire::check(&catalog, &doc)?;
     discovery::method_table(&doc, &catalog)?;
     let package = root.join("web/packages/clankermux");
     Ok(vec![
@@ -143,6 +143,42 @@ fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             proto::typescript::test_vectors(),
         ),
     ])
+}
+
+fn region<'a>(doc: &'a str, name: &str) -> Result<&'a str, String> {
+    let (_, section) = doc
+        .split_once(&format!("<!-- generated: {name} -->\n"))
+        .ok_or_else(|| format!("missing {name} region"))?;
+    let (text, _) = section
+        .split_once("\n<!-- end generated -->")
+        .ok_or_else(|| format!("unterminated {name} region"))?;
+    Ok(text)
+}
+
+fn cells(row: &str) -> Option<impl DoubleEndedIterator<Item = &str>> {
+    let inner = row.strip_prefix('|')?.strip_suffix('|')?;
+    Some(inner.split('|').map(str::trim))
+}
+
+fn table_rows<'a>(table: &'a str, headings: &[&str]) -> Result<std::str::Lines<'a>, String> {
+    let mut rows = table.lines();
+    let header = rows.next().and_then(cells).ok_or("missing table header")?;
+    if !header.eq(headings.iter().copied()) {
+        return Err(format!("expected table headings {headings:?}"));
+    }
+    let separator = rows.next().ok_or("missing table separator")?;
+    let dividers = cells(separator.trim())
+        .ok_or("missing separator cells")?
+        .collect::<Vec<_>>();
+    let is_divider = |cell: &str| {
+        let cell = cell.strip_prefix(':').unwrap_or(cell);
+        let cell = cell.strip_suffix(':').unwrap_or(cell);
+        !cell.is_empty() && cell.bytes().all(|b| b == b'-')
+    };
+    if dividers.len() != headings.len() || !dividers.into_iter().all(is_divider) {
+        return Err(format!("invalid table separator: {separator}"));
+    }
+    Ok(rows)
 }
 
 #[test]

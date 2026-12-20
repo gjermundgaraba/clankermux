@@ -94,11 +94,7 @@ pub fn check(catalog: &Catalog) -> Result<(), String> {
 }
 
 fn metadata(row: &str) -> Option<(&str, &str, &str, &str)> {
-    let mut cells = row
-        .strip_prefix('|')?
-        .strip_suffix('|')?
-        .split('|')
-        .map(str::trim);
+    let mut cells = crate::cells(row)?;
     let fields = (
         cells.next()?,
         cells.next()?,
@@ -110,17 +106,10 @@ fn metadata(row: &str) -> Option<(&str, &str, &str, &str)> {
 }
 
 pub fn method_table(doc: &str, catalog: &Catalog) -> Result<(), String> {
-    let (_, region) = doc
-        .split_once("<!-- generated: methods -->\n")
-        .ok_or("missing methods table")?;
-    let (table, _) = region
-        .split_once("\n<!-- end generated -->")
-        .ok_or("unterminated methods table")?;
-    let mut rows = table.lines();
-    if rows.next().and_then(metadata) != Some(("Method", "Class", "Access", "Errors")) {
-        return Err("unexpected methods header".into());
-    }
-    rows.next();
+    let rows = crate::table_rows(
+        crate::region(doc, "methods")?,
+        &["Method", "Class", "Access", "Params", "Result", "Errors"],
+    )?;
     let mut remaining: std::collections::BTreeMap<_, _> = catalog
         .methods
         .iter()
