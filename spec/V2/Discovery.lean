@@ -2,7 +2,7 @@ import V2.PageJson
 import V2.ErrorJson
 import V2.Access
 import V2.Errors
-import V2.EventKind
+import V2.Publication
 import V2.Limits
 import V2.Payload
 import V2.SessionJson
@@ -66,7 +66,7 @@ def openParams := client "Open" [sessionField, strict "read_only" .boolean,
 def sizePolicy := choice "SizePolicy" ([.latest, .smallest, .fixed].map policyName)
 def onExit := choice "OnExit" ([.remove, .keep].map onExitName)
 def status := choice "Status" ([.running, .exited, .restored].map statusName)
-def programState := choice "ProgramState" ([.idle, .working, .done, .blocked, .error].map programName)
+def programState := choice "ProgramState" (ProgramState.all.map programName)
 
 def exit := Shape.named "Exit" (.union "code" "signal" (.record true [req "code" (.sint 32)])
   (.record true [req "signal" .text]))
@@ -105,7 +105,8 @@ def attached := server "Attached" (cursorFields ++ dimensions ++ [req "session" 
 
 def exited := server "Exited" [seqField, offset, req "exit" exit]
 def gap := server "Gap" [req "from" u64, req "to" u64]
-def closedReason := choice "ClosedReason" ["closed", "removed", "stopping", "detached"]
+def closedReason := choice "ClosedReason"
+  ([.closed, .removed, .stopping, .detached].map AttachmentEnd.Reason.name)
 def closedNotice := server "Closed" [req "reason" closedReason, opt "message" .text]
 
 def runParams := client "RunParams" [req "argv" strings, opt "cwd" .text,
@@ -180,10 +181,11 @@ def sent := server "Sent" [atCursor, opt "wait" waited]
 def subscribed := server "Subscribed" [opt "sessions" (.array session), opt "next" .text,
   req "oldest" u64, req "latest" u64, opt "gap" .boolean]
 
-def statusReason := choice "StatusReason" ["report", "clear", "prompt", "exit", "restore",
-  "evicted", "ack"]
+def statusReason := choice "StatusReason"
+  ([.report, .clear, .prompt, .exit, .restore, .evicted, .ack].map StatusReason.name)
 
-def progressState := choice "ProgressState" ["remove", "set", "error", "indeterminate", "pause"]
+def progressState := choice "ProgressState"
+  ([.remove, .set, .error, .indeterminate, .pause].map Publication.Progress.name)
 
 def eventBody (k : EventKind) : Shape :=
   let fields := match k with

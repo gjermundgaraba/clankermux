@@ -1,4 +1,5 @@
 import V2.SessionShape
+import V2.Program
 import Lean.Data.Json
 
 open V2 V2.Payload
@@ -134,12 +135,22 @@ private def sessionReplies (batch : Lean.Json) : Except String Unit := do
     unless session.accepts .send sent && (replyObject (-(2^63)) sent).compact == (← raw.getStr?) do
       throw s!"Session reply {index} has the wrong sender shape or bytes"
 
+private def eventNames (values : Lean.Json) : Except String Unit := do
+  let mut expected := #[]
+  for shape in [statusReason, progressState, closedReason, programState] do
+    let .named _ (.choice names) := shape | throw "expected a finite event vocabulary"
+    expected := expected.push (Lean.toJson names)
+  let ack := (ProgramState.all.filter Program.ackable).map programName
+  unless values == .arr (expected.push (Lean.toJson ack)) do
+    throw "event, status or ACK spelling differs from Discovery"
+
 def main : IO Unit := do
   let lines ← IO.FS.lines "catalog.jsonl"
-  if h : 2 < lines.size then
+  if h : 3 < lines.size then
     IO.ofExcept (Lean.Json.parse lines[0] >>= subscriptionFrames)
     IO.ofExcept (Lean.Json.parse lines[1] >>= sessionReplies)
-    for line in lines[2:] do
+    IO.ofExcept (Lean.Json.parse lines[2] >>= eventNames)
+    for line in lines[3:] do
       IO.ofExcept (Lean.Json.parse line >>= check)
   else
     throw <| IO.userError "incomplete catalog probe"

@@ -333,6 +333,8 @@ audit() {
           $claim == Wait.runPredicate || $claim == Wait.retainPredicate ||
           $claim == V2.Pages.longest || $claim == V2.Pages.bounds ||
           $claim == V2.Pages.progress || $claim == V2.Pages.firstException ||
+          $claim == Observed.validEvents ||
+          $claim == V2.Publication.cleanupReasons || $claim == V2.Publication.restoreReasons ||
           $claim == V2.Publication.afterRemoval || $claim == V2.Publication.bells ||
           $claim == V2.Publication.complete ||
           $claim == V2.Program.Clock.store || $claim == V2.Program.loadClock ||
@@ -627,7 +629,8 @@ audit Publication V2.Publication.kindIndex V2.Publication.catalog V2.Publication
 audit PublicationSources Publication.emitAll Publication.emitSession Publication.created Publication.ended \
   Publication.opening Publication.closing Publication.announceStart Publication.fields Publication.announcement
 audit PublicationEffects V2.Publication.notification V2.Publication.bellWindow \
-  V2.Publication.reportBeforeAnnouncement Publication.callbacks Publication.coalesce Publication.effectStep Publication.flush
+  V2.Publication.reportBeforeAnnouncement Publication.callbacks Publication.coalesce \
+  Publication.effectStep Publication.progressLimit Publication.flush
 audit PublicationOffsets V2.Publication.complete V2.Publication.pieceBounds V2.Publication.splitST \
   V2.Publication.otherByte Publication.Offsets.resumed Publication.Offsets.held
 audit PublicationPieces Publication.Offsets.cut Publication.Offsets.boundaries Publication.Offsets.write
@@ -942,7 +945,7 @@ audit RemovalProof V2.Program.rootClear V2.Program.clearBoundary V2.Program.surv
   RemovalProof.Example.removals
 audit ReportProof V2.Program.replacement V2.Program.putOrder V2.Program.preservesOrder \
   V2.Program.reportBound ReportProof.update ReportProof.session ReportProof.cleanup \
-  ReportProof.prompt ReportProof.onExit ReportProof.initial ReportProof.projection
+  ReportProof.allowed ReportProof.prompt ReportProof.onExit ReportProof.initial ReportProof.projection
 audit AttentionProof V2.Program.segment V2.Program.winner V2.Program.inspectOrder V2.Program.reportSorted \
   AttentionProof.slashParent AttentionProof.app AttentionProof.resolved AttentionProof.all \
   AttentionProof.priority AttentionProof.lex AttentionProof.scoreOf AttentionProof.attention \
@@ -996,6 +999,9 @@ audit AttachmentEnd \
   V2.AttachmentEnd.{explicitGrace,automaticGrace,grace,alreadyRemoved,rejoin} \
   AttachmentEnd.{allFinished,closeFinished,closeAll,gate,requested,stopped,retired,elapsed,cleanup} \
   AttachmentEnd.{closeRequest,received,registryId,reasonLimit,cleaned,search,detached}
+
+audit PublicationVocabulary V2.Publication.{ackReasons,reportReasons,restoreReasons,cleanupReasons} \
+  Observed.validEvents Publication.{stateName,ackNames,reasonName,closedName,progressName}
 
 cp "$skill"/{ActivationProof,RegistryIds,OpenProof,Offer,Registration,Process,Accepted,Inbound,OpeningExample,CleanBridge,Publish,Beginning}.lean .
 audit ActivationProof V2.Activation.{deferred,atExit,residual,fabricated} \
@@ -1256,6 +1262,7 @@ import Launch
 import Shutdown
 import PagesDispatch
 import SessionSender
+import PublicationVocabulary
 import PublicationPieces
 import AckProof
 import AttentionProof

@@ -8,6 +8,12 @@ inductive Reason where
   | closed | removed | stopping | detached
   deriving DecidableEq, Repr
 
+def Reason.name : Reason → String
+  | .closed => "closed"
+  | .removed => "removed"
+  | .stopping => "stopping"
+  | .detached => "detached"
+
 inductive Notice where
   | closed (reason : Reason) (message : Option String)
   | error (code : ErrorCode) (message : String)

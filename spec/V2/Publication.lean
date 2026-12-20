@@ -1,5 +1,5 @@
 import V2.EventKind
-import V2.Errors
+import V2.AttachmentEnd
 import V2.Journal
 import V2.PagesSession
 
@@ -8,6 +8,13 @@ namespace V2.Publication
 inductive Progress where
   | remove | set | error | indeterminate | pause
   deriving DecidableEq, Repr
+
+def Progress.name : Progress → String
+  | .remove => "remove"
+  | .set => "set"
+  | .error => "error"
+  | .indeterminate => "indeterminate"
+  | .pause => "pause"
 
 inductive Event where
   | sessionCreated (session : Session)
@@ -144,25 +151,24 @@ theorem attentionChanged (last : Announcement) (s : Session)
   exact ite_eq_right (fun e => h (congrArg Announcement.attention e))
 
 inductive End where
-  | closed | removed | stopping | detached | disconnected | error (code : ErrorCode)
+  | closed (why : AttachmentEnd.Reason)
+  | disconnected
+  | error (code : ErrorCode)
   deriving DecidableEq, Repr
 
 def End.reason : End → String
-  | .closed => "closed"
-  | .removed => "removed"
-  | .stopping => "stopping"
-  | .detached => "detached"
+  | .closed why => why.name
   | .disconnected => "disconnected"
   | .error code => code.name
 
 def close (s : Session) (handle : Nat) (cause : End) : List Event :=
   .attachmentClosed s.id handle cause.reason ::
-    (if cause = .removed then [] else [.sessionChanged s])
+    (if cause = .closed .removed then [] else [.sessionChanged s])
 
 theorem lateClose (s : Session) (handle latest : Nat) (cause : End) :
     publications latest ((close s handle cause).map (fun e => (fun _ => false, e))) =
       [⟨latest + 1, .attachmentClosed s.id handle cause.reason⟩] := by
-  cases cause <;> rfl
+  rcases cause with (_ | _ | _ | _) | _ | _ <;> rfl
 
 def bellDue (last : Option Nat) (now : Nat) : Bool :=
   match last with

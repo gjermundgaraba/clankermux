@@ -64,7 +64,7 @@ private theorem marked (r : ProgramStatus) (v : ProgramState) (now : String) :
     V2.Program.hasMark (record (updated r v now)) := by
   cases v <;> rfl
 
-private theorem allowed (v : ProgramState) :
+theorem allowed (v : ProgramState) :
     ProgramState.can_ack v = ok (V2.Program.ackable (state v)) := by
   simp only [ProgramState.can_ack, core.slice.Slice.contains, ProgramState.ACKABLE]
   have vals : ProgramState.ACKABLE.val = [.Done, .Error] := by

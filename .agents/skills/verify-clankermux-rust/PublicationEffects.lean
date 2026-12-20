@@ -61,6 +61,13 @@ structure Observation where
   changed : Bool
   tick : Nat
 
+def reported : ProgressState → V2.Publication.Progress
+  | .Remove => .remove
+  | .Set => .set
+  | .Error => .error
+  | .Indeterminate => .indeterminate
+  | .Pause => .pause
+
 def signal (o : Observation) : Nat × V2.Publication.Notice ProgramStatus PromptKind :=
   (o.offset.val, match o.notice with
     | .Report r => .report r
@@ -69,13 +76,7 @@ def signal (o : Observation) : Nat × V2.Publication.Notice ProgramStatus Prompt
     | .CommandEnded e => .ended (e.map IScalar.val) o.changed
     | .Bell => .bell o.tick
     | .Notification title body => .notification title body
-    | .Progress state n =>
-      .progress (match state with
-        | .Remove => .remove
-        | .Set => .set
-        | .Error => .error
-        | .Indeterminate => .indeterminate
-        | .Pause => .pause) (n.map UScalar.val))
+    | .Progress state n => .progress (reported state) (n.map UScalar.val))
 
 def fits (o : Observation) : Prop :=
   match o.notice with
@@ -121,8 +122,24 @@ theorem effectStep (s : Session) (v : View) (okState : tracks s v)
     simp [supply, clock, changes, Session.apply_status_report, Session.mark, Session.prompt_started,
       Log.push, VecDeque.pop_front, VecDeque.push_back, core.option.Option.unwrap,
       alloc.string.String.Insts.CoreCloneClone.clone, coalesce, signal, V2.Publication.effect,
-      tracks, project, action, calls, last, progress]
+      tracks, project, action, calls, last, progress, reported]
   split <;> simp_all [action, project]
+
+theorem progressLimit (s : Session) (v : View) (okState : tracks s v)
+    (now : String) (offset : Std.U64) (state : ProgressState) (n : Option Std.U8)
+    (it rest : It)
+    (next : IteratorIntoIter.next it = ok (some (offset, .Progress state n), rest)) :
+    let e := V2.Publication.Event.progress s.id (reported state) (n.map UScalar.val)
+    ∃ t, Session.flush_loop1.body now s.id it s v.changed = ok (.cont (rest, t, v.changed)) ∧
+      t.events.items.map action = v.actions.map some ++ [some (.emit e)] ∧
+      (e.valid ↔ ∀ k ∈ n, k.val ≤ 100) := by
+  dsimp only
+  let o : Observation := ⟨offset, .Progress state n, false, 0⟩
+  obtain ⟨t, step, ⟨acts, _⟩, _⟩ := effectStep s v okState now o trivial it rest next
+  refine ⟨t, ?_, ?_, ?_⟩
+  · simpa [supply, changes, clock, o, signal, V2.Publication.effect] using step
+  · simpa [o, signal, V2.Publication.effect] using acts
+  · simp [V2.Publication.Event.valid]
 
 def input (o : Observation) := (o.offset, o.notice)
 
