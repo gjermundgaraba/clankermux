@@ -28,3 +28,4 @@ inductive serde_json.value.Value where
 abbrev core.mem.maybe_uninit.MaybeUninit (T : Type) := Option T
 abbrev gate.core.num.error.ParseIntError := Unit
 abbrev core.sync.atomic.private.Align8 (T : Type) := T
+abbrev gate.proto.message.Viewport := entry.proto.message.Viewport
