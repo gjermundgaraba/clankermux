@@ -40,6 +40,7 @@ rules=(
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
   SnapshotCapture
   Opening RegistryIds Registration Activation Channels
+  Parking Persist SaveCut SaveFile SaveTurn SaveCapture
   EventKind Publication PublicationEffects PublicationOffsets StatusEvents
   ErrorJson Discovery Writing
   PayloadFields SessionShape

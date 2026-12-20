@@ -38,7 +38,7 @@ inputs() (
 inputs > "$out/inputs"
 
 spec/check.sh "$out"
-cp crates/server/src/{stream,attach,control,wait,vt,registry,session,records,commands,log,ws,registry/runner}.rs "$out/"
+cp crates/server/src/{stream,attach,control,wait,vt,registry,session,park,records,commands,log,ws,registry/runner}.rs "$out/"
 cp crates/clankermux/src/main.rs "$out/cli-main.rs"
 cp crates/server/src/lib.rs "$out/server-lib.rs"
 cp crates/server/src/pty.rs "$out/server-pty.rs"
@@ -215,6 +215,9 @@ audit() {
           $claim == ReadProof.format || $claim == V2.Payload.uniqueErrors ||
           $claim == Wait.recordProjection ||
           $claim == V2.Channels.rollover || $claim == V2.Channels.replaced ||
+          $claim == V2.Parking.activity || $claim == V2.Parking.neverManaged ||
+          $claim == V2.Parking.editFinal || $claim == V2.Parking.metadataRetry ||
+          $claim == V2.Persist.emptyFallback || $claim == V2.Persist.transfer ||
           $claim == V2.Publication.attentionChanged || $claim == V2.Publication.uniqueNames ||
           $claim == V2.Channel.endRace ||
           $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
@@ -239,6 +242,14 @@ audit() {
           $claim == Wait.outputSome || $claim == Wait.shift ||
           $claim == Wait.sameClock || $claim == V2.Recent.newest || $claim == V2.Recent.longest || $claim == RecentProof.empty ||
           $claim == V2.Last.prompt || $claim == V2.Last.marked ||
+          $claim == V2.Parking.requestAdmitted || $claim == V2.Persist.xdgPriority ||
+          $claim == V2.Persist.restrictiveMask || $claim == V2.Persist.admitted || $claim == V2.Persist.exclusion ||
+          $claim == V2.Persist.publication || $claim == V2.Persist.cleanupPreservesPublication ||
+          $claim == V2.Persist.keepNewest || $claim == V2.Persist.sweepGate || $claim == V2.Persist.skipNewer ||
+          $claim == V2.Persist.snapshotUnchanged || $claim == V2.Persist.syncFailure ||
+          $claim == V2.Persist.noPruneOnFailure || $claim == V2.Persist.examples || $claim == V2.SaveCut.editCut ||
+          $claim == V2.SaveCut.heldAfterRetirement || $claim == V2.SaveCut.editsAtStop ||
+          $claim == V2.SaveCut.recheck || $claim == V2.SaveCut.afterRewrite ||
           $claim == V2.Command.stable || $claim == V2.Command.Observed.coalesced ||
           $claim == V2.Command.Observed.redraw || $claim == V2.Read.scrollbackOnly || $claim == V2.Command.latest || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
           $claim == V2.ErrorCode.keeps_iff || $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
@@ -306,6 +317,13 @@ audit() {
           $claim == ReadDispatch.format || $claim == ReadIndex.injective ||
           $claim == V2.Command.Observed.missedRetained ||
           $claim == V2.Read.longestSuffix || $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
+          $claim == V2.Parking.everyFiveMinutes || $claim == V2.Parking.writesOnlyReady ||
+          $claim == Parking.interval || $claim == Parking.admission || $claim == V2.Persist.ordered ||
+          $claim == V2.Persist.beforeRename || $claim == V2.Persist.preservesSelected ||
+          $claim == V2.Persist.generationCrash || $claim == V2.Persist.metadataCrash ||
+          $claim == V2.Persist.noRollbackAfterSuccess || $claim == V2.Persist.retainOnFailure ||
+          $claim == V2.SaveCut.sameCut || $claim == SaveCapture.rawBytes ||
+          $claim == V2.SaveCut.stable || $claim == V2.SaveCut.replace || $claim == V2.SaveCut.staleAfterEdit ||
           $claim == V2.Launch.commandValid || $claim == V2.Shutdown.admittedLaunches ||
           $claim == V2.Shutdown.blockedLaunch || $claim == V2.Shutdown.blockedWatch ||
           $claim == V2.Shutdown.barriers || $claim == V2.Shutdown.failedJoins ||
@@ -1270,6 +1288,49 @@ rustc --edition 2024 -Dwarnings --crate-name read_native \
 ./read-native read-fixture >read-native.log
 test "$(wc -l <read-native.log)" = 211
 
+mkdir Parking
+cp "$skill"/Parking/{TypesExternal,FunsExternal}.lean Parking/
+cp "$skill/Parking.lean" .
+python3 "$skill/parking.py"
+extract Parking \
+  --include core::option::_::map_or --include core::convert::num::_::try_from \
+  --include core::num::error::TryFromIntError --include core::option::_::take --include proto::message::_::eq -- \
+  --crate-type lib --edition 2024 -A dead_code -Dwarnings \
+  --extern "proto=$proto" --extern "tokio=$(metadata tokio tokio)" "${args[@]}" parking.rs
+translate Parking TypesExternal Types FunsExternal Funs
+audit Parking V2.Parking.activity V2.Parking.earliest V2.Parking.defaultBounds V2.Parking.requestAdmitted \
+  V2.Parking.sameSchedule V2.Parking.everyFiveMinutes V2.Parking.neverManaged V2.Parking.editFinal \
+  V2.Parking.metadataRetry V2.Parking.leastGeneration V2.Parking.writesOnlyReady Parking.defaults \
+  Parking.initial Parking.touch Parking.due Parking.poll Parking.interval Parking.periodic Parking.detach \
+  Parking.admission Parking.sameSchedule Parking.noClockRoom Parking.ended Parking.edits Parking.edit \
+  Parking.labelOrAck Parking.beginSave Parking.finalSave Parking.rewritten Parking.captured Parking.overflow \
+  Parking.history Parking.retryFinal Parking.Example.running Parking.Example.backwardClock
+
+mkdir Persist
+cp "$skill"/Persist/{TypesExternal,FunsExternal}.lean Persist/
+cp "$skill"/{Persist,SaveFileProof,SaveTurnProof,SaveCaptureProof}.lean .
+python3 "$skill/persist.py"
+extract Persist --opaque crate::os --include core::option::_::filter \
+  --include core::option::_::map --include core::result::_::map_err -- \
+  --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" "${args[@]}" persist.rs
+translate Persist TypesExternal Types FunsExternal Funs
+audit Persist V2.Persist.xdgPriority V2.Persist.emptyFallback V2.Persist.exactMode V2.Persist.restrictiveMask \
+  V2.Persist.ordered V2.Persist.admitted V2.Persist.exclusion V2.Persist.transfer V2.Persist.publication \
+  V2.Persist.beforeRename V2.Persist.cleanupPreservesPublication V2.Persist.keepNewest V2.Persist.sweepGate \
+  V2.Persist.skipNewer V2.Persist.preservesSelected V2.Persist.snapshotUnchanged V2.Persist.generationCrash \
+  V2.Persist.metadataCrash V2.Persist.noRollbackAfterSuccess V2.Persist.retainOnFailure V2.Persist.syncFailure \
+  V2.Persist.noPruneOnFailure V2.Persist.examples Persist.state Persist.sessions Persist.sync Persist.fresh \
+  Persist.remove Persist.prunes Persist.eachEntry Persist.release Persist.acquire Persist.publish Persist.write \
+  Persist.rewrite Persist.conflict Persist.start Persist.Example.commit Persist.Example.postRename
+audit SaveFileProof V2.SaveCut.stable V2.SaveCut.replace V2.SaveCut.editCut Persist.ordered Persist.history \
+  Persist.archive
+audit SaveTurnProof V2.SaveCut.heldAfterRetirement V2.SaveCut.editsAtStop V2.SaveCut.staleAfterEdit \
+  V2.SaveCut.recheck V2.SaveCut.afterRewrite SaveTurn.permission SaveTurn.begin SaveTurn.erase \
+  SaveTurn.rewriteStep SaveTurn.metadata SaveTurn.ready SaveTurn.pair
+audit SaveCaptureProof V2.SaveCut.sameCut V2.SaveCut.attempted V2.SaveCut.beforeWrite SaveCapture.rawBytes \
+  SaveCapture.returned SaveCapture.ready SaveCapture.requested SaveCapture.noLive SaveCapture.abort \
+  SaveCapture.rejected SaveCapture.Example.removed
+
 lean -DwarningAsError=true --stdin <<'LEAN'
 import ReadSender
 import ReadCache
@@ -1337,6 +1398,7 @@ import MarkerFile
 import OutputLog
 import Launch
 import Shutdown
+import SaveCaptureProof
 import PagesDispatch
 import SessionSender
 import PublicationVocabulary
@@ -1365,6 +1427,7 @@ cmp terminal.rs "$repo/crates/ghostty-vt/src/terminal.rs"
 cmp ghostty-error.rs "$repo/crates/ghostty-vt/src/error.rs"
 cmp records.rs "$repo/crates/server/src/records.rs"
 cmp session.rs "$repo/crates/server/src/session.rs"
+cmp park.rs "$repo/crates/server/src/park.rs"
 cmp registry.rs "$repo/crates/server/src/registry.rs"
 cmp wait.rs "$repo/crates/server/src/wait.rs"
 cmp vt.rs "$repo/crates/server/src/vt.rs"

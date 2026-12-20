@@ -9,6 +9,7 @@ deque = "alloc::collections::vec_deque::iter::Iter"
 slice_iter = "core::slice::iter::Iter"
 overflowing = {"forward_overflowing", "backward_overflowing"}
 reviewed = {
+    "Persist": [("persist::write", "flatten", "persist::os::ReadDir", "TraitDefault")],
     "Status": [
         ("statuscheck::Records::resolved", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
         ("statuscheck::Records::attention", "filter_map", "alloc::collections::btree::map::Values", "TraitDefault"),
