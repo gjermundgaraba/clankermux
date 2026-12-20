@@ -18,8 +18,8 @@ pub(crate) struct WeakSender<T> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum SendError {
-    Full,
+pub(crate) enum SendError<T> {
+    Full(T),
     Closed,
 }
 
@@ -39,19 +39,19 @@ pub(crate) fn channel<T>(bytes: usize) -> (Sender<T>, Receiver<T>) {
 }
 
 impl<T> Sender<T> {
-    pub fn send(&self, value: T, bytes: usize) -> Result<(), SendError> {
+    pub fn send(&self, value: T, bytes: usize) -> Result<(), SendError<T>> {
         if self.tx.is_closed() {
             return Err(SendError::Closed);
         }
-        let charge = bytes
+        let Some(charge) = bytes
             .checked_add(size_of::<Queued<T>>())
             .and_then(|n| u32::try_from(n).ok())
-            .ok_or(SendError::Full)?;
-        let permit = self
-            .permits
-            .clone()
-            .try_acquire_many_owned(charge)
-            .map_err(|_| SendError::Full)?;
+        else {
+            return Err(SendError::Full(value));
+        };
+        let Ok(permit) = self.permits.clone().try_acquire_many_owned(charge) else {
+            return Err(SendError::Full(value));
+        };
         self.tx
             .send(Queued {
                 value,
@@ -76,7 +76,7 @@ impl<T> Sender<T> {
 }
 
 impl<T> WeakSender<T> {
-    pub fn send(&self, value: T, bytes: usize) -> Result<(), SendError> {
+    pub fn send(&self, value: T, bytes: usize) -> Result<(), SendError<T>> {
         let tx = self.tx.upgrade().ok_or(SendError::Closed)?;
         Sender {
             tx,
@@ -114,9 +114,9 @@ mod tests {
         let (tx, mut rx) = channel(2 * charge);
         tx.send(vec![0; 10], 10).unwrap();
         tx.send(vec![0; 10], 10).unwrap();
-        assert_eq!(tx.send(vec![0; 10], 10), Err(SendError::Full));
+        assert_eq!(tx.send(vec![0; 10], 10), Err(SendError::Full(vec![0; 10])));
         let in_flight = rx.rx.recv().await.unwrap();
-        assert_eq!(tx.send(vec![0; 10], 10), Err(SendError::Full));
+        assert_eq!(tx.send(vec![0; 10], 10), Err(SendError::Full(vec![0; 10])));
         drop(in_flight);
         tx.send(vec![0; 10], 10).unwrap();
         rx.recv().await.unwrap();
@@ -126,7 +126,7 @@ mod tests {
 
         let (tx, mut rx) = channel(size_of::<Queued<()>>());
         tx.send((), 0).unwrap();
-        assert_eq!(tx.send((), 0), Err(SendError::Full));
+        assert_eq!(tx.send((), 0), Err(SendError::Full(())));
         tx.end(());
         assert_eq!(rx.recv().await, Some(()));
         assert_eq!(rx.recv().await, Some(()));
