@@ -97,7 +97,7 @@ theorem scanLiteral (w : Waiter) (start : Std.U64) (chunk : alloc.vec.Vec Std.U8
       else ok (found, armed {input.2 with plain := p} needle)) := by
   simp [armed, Search.scan, Waiter.scan, entry.core.option.Option.as_ref,
     entry.core.option.Option.Insts.CoreOpsTry_traitTry.branch, core.option.Option.unwrap_or,
-    core.option.Option.is_none, lift]
+    _root_.Aeneas.Std.core.option.Option.is_none, lift]
 
 structure Pending (w : Waiter) (needle h : List Std.U8) (pos : List Nat) (d : Nat) : Prop where
   size : h.length = pos.length

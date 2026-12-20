@@ -13,9 +13,6 @@ def std.sync.poison.mutex.Mutex.Insts.CoreDefaultDefault.default {T : Type}
 abbrev core.option.Option.Insts.CoreOpsTry_traitTry.branch {T : Type} :=
   @entry.core.option.Option.Insts.CoreOpsTry_traitTry.branch T
 
-def alloc.sync.Arc.Insts.CoreCloneClone.clone {T A : Type}
-    (_ : core.alloc.AllocatorClone A) (value : alloc.sync.Arc T) := ok value
-
 open alloc.collections.vec_deque
 
 def alloc.collections.vec_deque.VecDeque.remove {T A : Type} (q : VecDeque T A) (i : Std.Usize) :

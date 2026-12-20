@@ -66,6 +66,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/input.py"
   python3 "$skill/turn.py"
   python3 "$skill/plain.py"
+  python3 "$skill/decision.py"
   python3 "$skill/history.py"
   python3 "$skill/log.py"
   python3 "$skill/event.py"
@@ -142,6 +143,13 @@ extract Model \
   --opaque crate::journal::publication::Slots \
   --opaque crate::journal::publication::retain --opaque crate::journal::literal \
   --opaque crate::journal::publication::closed_text --opaque crate::journal::publication::error_text \
+  --start-from crate::plain::decision::_::new \
+  --start-from crate::plain::decision::anchor \
+  --start-from crate::plain::decision::_::for_send \
+  --start-from crate::plain::decision::_::observe \
+  --start-from crate::plain::decision::_::resolve \
+  --opaque crate::plain::decision::_::app \
+  --exclude core::slice::iter::_::find \
   --start-from crate::roots --start-from crate::plain::_::resolve \
   --start-from crate::plain::_::unscanned --include core::option::_::as_ref --opaque memchr::memmem::find \
   --start-from crate::plain::_::scan --start-from crate::plain::_::trim \
@@ -167,7 +175,7 @@ extract Model \
   --start-from crate::journal::_::subscribe --include core::bool::_::then_some \
   --include core::option::_::default --include core::option::_::branch --include proto::limits::cap \
   --include proto::frame::OUTPUT_OFFSET_LEN --include proto::message::_::clone -- \
-  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" --extern "memchr=$(metadata memchr)" --extern "regex=$(metadata regex regex)" "${args[@]}" entry.rs
+  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" --extern "memchr=$(metadata memchr)" --extern "regex=$(metadata regex regex)" --extern "tokio=$(metadata tokio tokio)" "${args[@]}" entry.rs
 translate() {
   local model=$1 log=$1.log
   shift
@@ -181,6 +189,11 @@ translate() {
     exit 1
   }
   python3 "$skill/diagnostics.py" "$model" | tee -a diagnostics
+  compile "$model" "$@"
+}
+compile() {
+  local model=$1 name
+  shift
   for name in "$@"; do
     lean -DwarningAsError=true -o "$model/$name.olean" "$model/$name.lean"
   done
@@ -193,6 +206,7 @@ audit() {
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
     if [[ $claim == OpenProof.fields || $claim == V2.Opening.Registry.wrap || $claim == V2.Payload.uniqueErrors ||
+          $claim == Wait.recordProjection ||
           $claim == V2.Publication.attentionChanged || $claim == V2.Publication.uniqueNames ||
           $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
@@ -210,7 +224,9 @@ audit() {
       continue
     elif [[ $claim == ActivationProof.actions || $claim == OpenProof.grow || $claim == V2.Activation.deferred ||
           $claim == V2.Opening.expired || $claim == V2.Opening.noReport ||
-          $claim == V2.Recent.newest || $claim == V2.Recent.longest || $claim == RecentProof.empty ||
+          $claim == Wait.SameArm.preserves || $claim == V2.Wait.exitWins || $claim == V2.Wait.floorBound ||
+          $claim == Wait.outputSome || $claim == Wait.shift ||
+          $claim == Wait.sameClock || $claim == V2.Recent.newest || $claim == V2.Recent.longest || $claim == RecentProof.empty ||
           $claim == V2.Command.stable || $claim == V2.Command.Observed.coalesced ||
           $claim == V2.Command.Observed.redraw || $claim == V2.Read.scrollbackOnly || $claim == V2.Command.latest || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
           $claim == V2.ErrorCode.keeps_iff || $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
@@ -299,7 +315,8 @@ audit() {
           $claim == V2.StreamExample.due || $claim == StreamProof.bytes_preserved ||
           $claim == StreamProof.genuine || $claim == StreamProof.observe ||
           $claim == V2.Size.noReports || $claim == Sizing.consume ||
-          $claim == V2.Wait.keepsReach || $claim == Wait.byteValue ||
+          $claim == Wait.lifting || $claim == Wait.liftingMax || $claim == Wait.liftingMin ||
+          $claim == V2.Wait.eviction || $claim == V2.Wait.keepsReach || $claim == Wait.byteValue ||
           $claim == Wait.runPredicate || $claim == Wait.retainPredicate ||
           $claim == V2.Pages.longest || $claim == V2.Pages.bounds ||
           $claim == V2.Pages.progress || $claim == V2.Pages.firstException ||
@@ -347,7 +364,116 @@ extract Wire \
   --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
 translate Wire TypesExternal Types Tags FunsExternal Funs
 
-translate Model TypesExternal Types FunsExternal Funs
+translate Model TypesExternal Types
+
+mkdir Log
+cp "$skill"/Log/{TypesExternal,FunsExternal}.lean Log/
+cp "$skill"/{Follow,LogRefinement,Record}.lean .
+extract Log \
+  --start-from crate::read::record --opaque crate::log::completion --opaque crate::log::internal \
+  --opaque crate::log::_::join --opaque crate::read::_::new --opaque crate::read::_::run \
+  --start-from crate::read::_::follow --opaque crate::follow::_::has_changed --opaque crate::follow::_::borrow \
+  --include core::option::_::clone \
+  --start-from crate::progress --start-from crate::guard --opaque crate::open \
+  --opaque crate::internal --opaque crate::base64::engine::general_purpose::_::encode \
+  --include core::option::_::is_some_and --include core::option::_::map_or \
+  --include proto::limits::cap --include proto::message::TAIL_MAX_BYTES --include proto::message::_::clone -- \
+  --crate-name logcheck --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" follow.rs
+translate Log TypesExternal Types
+
+mkdir SnapshotTransfer
+cp "$skill"/SnapshotTransfer/{TypesExternal,FunsExternal}.lean SnapshotTransfer/
+cp "$skill/SnapshotTransferProof.lean" .
+python3 "$skill/SnapshotTransfer.py"
+extract SnapshotTransfer \
+  --start-from crate::boundary --opaque crate::snapshot::ready_end --start-from crate::advertise --start-from crate::_::delay \
+  --include core::option::_::branch --include core::bool::_::then_some \
+  --start-from crate::_::begin --start-from crate::_::send_snapshot_chunk \
+  --start-from crate::_::charge --start-from crate::_::priority \
+  --opaque crate::_::note_finished --include core::option::_::is_some_and -- \
+  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" transfer.rs
+translate SnapshotTransfer TypesExternal Types
+
+mkdir Life
+cp "$skill"/Life/*External.lean Life/
+cp "$skill"/Life.lean .
+python3 "$skill/lifecycle.py"
+extract Life \
+  --start-from crate::ended --start-from crate::remove_now --opaque crate::Trace --opaque crate::_::emit \
+  --start-from crate::_::get --start-from crate::register --start-from crate::register_command \
+  --start-from crate::keep_log --opaque crate::tempfile --opaque crate::_::clone --include core::option::_::clone \
+  --start-from crate::_::end --opaque crate::Stream --opaque crate::_::add_marker \
+  --opaque crate::_::flush_effects --opaque crate::_::drop_transient_records --opaque crate::_::to_proto \
+  --opaque crate::announced --opaque crate::_::notify_waiters --opaque crate::_::notify_one \
+  --include proto::message::_::clone --start-from crate::_::status --start-from crate::_::gone --start-from crate::_::running \
+  --start-from crate::_::terminal --start-from crate::retire --start-from crate::stop_command \
+  --start-from crate::observe --opaque crate::watch::_::borrow \
+  --opaque crate::watch::_::clone --opaque crate::_::cancel \
+  --include core::option::_::is_some_and --include core::option::_::branch \
+  --include core::option::_::cloned --include core::option::_::and_then --include core::option::_::filter --include proto::message::_::eq -- \
+  --crate-name lifecycle --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" lifecycle.rs
+translate Life TypesExternal Types
+
+mkdir FrameLayout Held
+cp "$skill"/Held/{TypesExternal,FunsExternal}.lean Held/
+cp "$skill"/Bootstrap.lean .
+client=(--crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" client.rs)
+extract FrameLayout --start-from crate::width --consts values -- "${client[@]}"
+translate FrameLayout Types Funs
+extract Held \
+  --start-from crate::_::handle --include proto::frame::_::eq --include core::hint::must_use \
+  --include core::option::_::as_ref --opaque proto::message::Resume --opaque proto::message::Exit -- "${client[@]}"
+translate Held TypesExternal Types
+
+mkdir Marker
+cp "$skill"/Marker/{TypesExternal,FunsExternal}.lean Marker/
+cp "$skill"/MarkerFile.lean .
+python3 "$skill/marker.py"
+extract Marker --start-from crate::completion --start-from crate::publish --start-from crate::create \
+  --opaque crate::env --include libc --include core::io::error::_::eq -- \
+  --crate-name marker --crate-type lib --edition 2024 \
+  --extern "proto=$proto" --extern "libc=$(metadata libc tokio)" "${args[@]}" marker.rs
+translate Marker TypesExternal Types
+
+mkdir Drain
+cp "$skill"/Drain/{TypesExternal,FunsExternal}.lean Drain/
+cp "$skill"/{Drain,OutputLog,StreamSourceProof}.lean .
+python3 "$skill/output.py"
+extract Drain --start-from crate::managed --start-from crate::created --include proto::message::_::clone \
+  --opaque crate::env --include libc --include core::io::error::_::eq --include core::option::_::eq -- \
+  --crate-name drain --crate-type lib --edition 2024 --extern "proto=$proto" --extern "libc=$(metadata libc tokio)" "${args[@]}" drain.rs
+translate Drain TypesExternal Types
+
+mkdir Status
+cp "$skill"/Status/{TypesExternal,FunsExternal}.lean Status/
+cp "$skill"/{ProgramProof,AckProof,RemovalProof,ReportProof,AttentionProof}.lean .
+extract Status \
+  --start-from crate::initial --include proto::limits::cap \
+  --include core::option::_::and_then \
+  --start-from crate::_::resolved --start-from crate::_::attention --start-from crate::_::all \
+  --start-from crate::_::apply_status_report --start-from crate::_::prompt_cleanup --start-from crate::_::exit_cleanup \
+  --opaque crate::slash --opaque crate::slashes --opaque crate::starts \
+  --include proto::message::_::eq --include proto::message::_::ACKABLE --include proto::message::_::can_ack \
+  --include core::option::_::branch --include core::bool::_::then_some \
+  --include core::option::_::clone \
+  --start-from crate::edit --start-from crate::_::restored --start-from crate::_::tick \
+  --opaque crate::_::announce --include core::option::_::unwrap_or_default \
+  --include core::option::_::is_none_or --include proto::message::_::clone -- \
+  --crate-name statuscheck --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" status.rs
+translate Status TypesExternal Types FunsExternal Funs
+
+compile Model FunsExternal Funs
+
+cp "$skill"/verify-{driver,wait}.rs .
+wait_args=()
+for dep in proto memchr tokio regex; do
+  build=build
+  if [[ $dep == tokio || $dep == regex ]]; then build=$dep; fi
+  path=$(metadata "$dep" "$build")
+  wait_args+=(--extern "$dep=$path" --extern "$dep=${path%.rmeta}.rlib")
+done
+rustc --edition 2024 --cfg verify_wait -Dwarnings -A dead_code "${args[@]}" "${wait_args[@]}" verify-driver.rs -o verify-wait
+./verify-wait
 
 lean -DwarningAsError=true -o Proof.olean Proof.lean
 lean -DwarningAsError=true -o Frames.olean Frames.lean
@@ -704,20 +830,7 @@ audit Commands History.current History.currentOutput History.currentNone History
   History.loadCommands History.allAfterLoad History.restoredCurrent History.Example.selection \
   V2.Command.latest History.currentV2 History.persistV2 History.Example.projected
 
-mkdir Log
-cp "$skill"/Log/{TypesExternal,FunsExternal}.lean Log/
-cp "$skill"/{Follow,LogRefinement,Record}.lean .
-extract Log \
-  --start-from crate::read::record --opaque crate::log::completion --opaque crate::log::internal \
-  --opaque crate::log::_::join --opaque crate::read::_::new --opaque crate::read::_::run \
-  --start-from crate::read::_::follow --opaque crate::follow::_::has_changed --opaque crate::follow::_::borrow \
-  --include core::option::_::clone \
-  --start-from crate::progress --start-from crate::guard --opaque crate::open \
-  --opaque crate::internal --opaque crate::base64::engine::general_purpose::_::encode \
-  --include core::option::_::is_some_and --include core::option::_::map_or \
-  --include proto::limits::cap --include proto::message::TAIL_MAX_BYTES --include proto::message::_::clone -- \
-  --crate-name logcheck --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" follow.rs
-translate Log TypesExternal Types FunsExternal Funs
+compile Log FunsExternal Funs
 audit Follow Follow.parameters Follow.exitCopies Follow.missing Follow.metadata Follow.past Follow.mismatch \
   Follow.delivery Follow.payloadBytes Follow.Example.lastTwo Follow.Example.signal Follow.Example.failed \
   Follow.Example.empty Follow.Example.truncated Follow.Example.pastRecorded
@@ -739,18 +852,7 @@ translate Plain Types FunsExternal Funs
 audit Snapshot scannerRoom headerLen envelopeLen recordShort recordFull lookFrontier \
   readyFrontier stepFrontier SnapshotExample.lookahead SnapshotExample.firstReady
 
-mkdir SnapshotTransfer
-cp "$skill"/SnapshotTransfer/{TypesExternal,FunsExternal}.lean SnapshotTransfer/
-cp "$skill/SnapshotTransferProof.lean" .
-python3 "$skill/SnapshotTransfer.py"
-extract SnapshotTransfer \
-  --start-from crate::boundary --opaque crate::snapshot::ready_end --start-from crate::advertise --start-from crate::_::delay \
-  --include core::option::_::branch --include core::bool::_::then_some \
-  --start-from crate::_::begin --start-from crate::_::send_snapshot_chunk \
-  --start-from crate::_::charge --start-from crate::_::priority \
-  --opaque crate::_::note_finished --include core::option::_::is_some_and -- \
-  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" transfer.rs
-translate SnapshotTransfer TypesExternal Types FunsExternal Funs
+compile SnapshotTransfer FunsExternal Funs
 audit SnapshotTransferProof \
   V2.SnapshotTransfer.{scanBounds,Started.frontier,During.conserves,Complete.conserves,InFlight.interrupt,Complete.interrupt} \
   SnapshotTransferProof.{wireBytes,scan,ready,priority,charge,chargedPriority,inactive,delay,boundary,advertise,start,chunk} \
@@ -763,36 +865,9 @@ audit SnapshotCapture \
   SnapshotCapture.{initial,revisions,empty,discard,invalidate,remember,success,otherSession,witness,requested}
 audit SnapshotCaptureTransfer SnapshotCapture.handoff
 
-mkdir Life
-cp "$skill"/Life/*External.lean Life/
-cp "$skill"/Life.lean .
-python3 "$skill/lifecycle.py"
-extract Life \
-  --start-from crate::ended --start-from crate::remove_now --opaque crate::Trace --opaque crate::_::emit \
-  --start-from crate::_::get --start-from crate::register --start-from crate::register_command \
-  --start-from crate::keep_log --opaque crate::tempfile --opaque crate::_::clone --include core::option::_::clone \
-  --start-from crate::_::end --opaque crate::Stream --opaque crate::_::add_marker \
-  --opaque crate::_::flush_effects --opaque crate::_::drop_transient_records --opaque crate::_::to_proto \
-  --opaque crate::announced --opaque crate::_::notify_waiters --opaque crate::_::notify_one \
-  --include proto::message::_::clone --start-from crate::_::status --start-from crate::_::gone --start-from crate::_::running \
-  --start-from crate::_::terminal --start-from crate::retire --start-from crate::stop_command \
-  --start-from crate::observe --opaque crate::watch::_::borrow \
-  --opaque crate::watch::_::clone --opaque crate::_::cancel \
-  --include core::option::_::is_some_and --include core::option::_::branch \
-  --include core::option::_::cloned --include core::option::_::and_then --include core::option::_::filter --include proto::message::_::eq -- \
-  --crate-name lifecycle --crate-type lib --edition 2024 --extern "proto=$proto" "${args[@]}" lifecycle.rs
-translate Life TypesExternal Types FunsExternal Funs
+compile Life FunsExternal Funs
 
-mkdir FrameLayout Held
-cp "$skill"/Held/{TypesExternal,FunsExternal}.lean Held/
-cp "$skill"/Bootstrap.lean .
-client=(--crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" client.rs)
-extract FrameLayout --start-from crate::width --consts values -- "${client[@]}"
-translate FrameLayout Types Funs
-extract Held \
-  --start-from crate::_::handle --include proto::frame::_::eq --include core::hint::must_use \
-  --include core::option::_::as_ref --opaque proto::message::Resume --opaque proto::message::Exit -- "${client[@]}"
-translate Held TypesExternal Types FunsExternal Funs
+compile Held FunsExternal Funs
 audit Bootstrap V2.Client.charged V2.Client.dispatch V2.Client.fits V2.Client.attemptedPrefix V2.Client.finish_iff \
   Bootstrap.limits Bootstrap.ending Bootstrap.firstOutput Bootstrap.buffered Bootstrap.finish Bootstrap.replay \
   Bootstrap.rejectedEnd Bootstrap.unexpectedEnd \
@@ -806,15 +881,7 @@ audit Life \
 
 audit PublicationRetirement Publication.retirement Publication.lateChange
 
-mkdir Marker
-cp "$skill"/Marker/{TypesExternal,FunsExternal}.lean Marker/
-cp "$skill"/MarkerFile.lean .
-python3 "$skill/marker.py"
-extract Marker --start-from crate::completion --start-from crate::publish --start-from crate::create \
-  --opaque crate::env --include libc --include core::io::error::_::eq -- \
-  --crate-name marker --crate-type lib --edition 2024 \
-  --extern "proto=$proto" --extern "libc=$(metadata libc tokio)" "${args[@]}" marker.rs
-translate Marker TypesExternal Types FunsExternal Funs
+compile Marker FunsExternal Funs
 audit MarkerFile V2.MarkerFile.persisted V2.MarkerFile.publication V2.MarkerFile.recovered \
   MarkerFile.create MarkerFile.publish MarkerFile.opening MarkerFile.notFound MarkerFile.completion \
   MarkerFile.diskResponses MarkerFile.afterRemoval \
@@ -835,37 +902,13 @@ audit DetachProof V2.Detach.{sizes,fits,preserves,full} DetachProof.Strict.check
   DetachProof.Bounded.{frame,same,written,once,retry} DetachProof.{length,bytes,small,lost,selected} \
   DetachProof.{route,ignored,written,payload,conforms,different}
 
-mkdir Drain
-cp "$skill"/Drain/{TypesExternal,FunsExternal}.lean Drain/
-cp "$skill"/{Drain,OutputLog,StreamSourceProof}.lean .
-python3 "$skill/output.py"
-extract Drain --start-from crate::managed --start-from crate::created --include proto::message::_::clone \
-  --opaque crate::env --include libc --include core::io::error::_::eq --include core::option::_::eq -- \
-  --crate-name drain --crate-type lib --edition 2024 --extern "proto=$proto" --extern "libc=$(metadata libc tokio)" "${args[@]}" drain.rs
-translate Drain TypesExternal Types FunsExternal Funs
+compile Drain FunsExternal Funs
 audit Drain V2.OutputLog.{deadline,failedWrite,chunkRaw,prefixLength,outputRaw,targets} OutputLog.readOutput
 audit OutputLog V2.OutputLog.unsaved OutputLog.wait OutputLog.managed OutputLog.created OutputLog.retirement \
   OutputLog.Example.failedLog OutputLog.Example.flushFailure OutputLog.Example.race
 audit StreamSourceProof V2.StreamSource.{run_append,sealed,initial,preserve,valid,resizeBatch,exampleSignal,streamBytes,markerBound} \
   StreamSourceProof.{create,output,collect,legal,resized,refineWrites,sealed,joined,drained,driven,Example.failedLog}
 
-mkdir Status
-cp "$skill"/Status/{TypesExternal,FunsExternal}.lean Status/
-cp "$skill"/{ProgramProof,AckProof,RemovalProof,ReportProof,AttentionProof}.lean .
-extract Status \
-  --start-from crate::initial --include proto::limits::cap \
-  --include core::option::_::and_then \
-  --start-from crate::_::resolved --start-from crate::_::attention --start-from crate::_::all \
-  --start-from crate::_::apply_status_report --start-from crate::_::prompt_cleanup --start-from crate::_::exit_cleanup \
-  --opaque crate::slash --opaque crate::slashes --opaque crate::starts \
-  --include proto::message::_::eq --include proto::message::_::ACKABLE --include proto::message::_::can_ack \
-  --include core::option::_::branch --include core::bool::_::then_some \
-  --include core::option::_::clone \
-  --start-from crate::edit --start-from crate::_::restored --start-from crate::_::tick \
-  --opaque crate::_::announce --include core::option::_::unwrap_or_default \
-  --include core::option::_::is_none_or --include proto::message::_::clone -- \
-  --crate-name statuscheck --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" status.rs
-translate Status TypesExternal Types FunsExternal Funs
 audit ProgramProof V2.Program.noFreshReport V2.Program.ackOnce V2.Program.stored \
   V2.Program.restoredLimit ProgramProof.clone ProgramProof.acknowledge ProgramProof.insert \
   ProgramProof.discarded ProgramProof.load ProgramProof.restoredAck ProgramProof.projection
@@ -997,6 +1040,40 @@ audit Launch V2.Launch.parkable V2.Launch.commandValid V2.Launch.inheritedIgnore
   LaunchCheck.started LaunchCheck.response LaunchCheck.winsize LaunchCheck.parking LaunchCheck.defaults \
   LaunchCheck.splitProgram LaunchCheck.registration LaunchCheck.attributes LaunchCheck.createResult LaunchCheck.Example.launched
 
+cp "$skill"/{Validation,ArmProof}.lean .
+lean -DwarningAsError=true -o Validation.olean Validation.lean
+lean -DwarningAsError=true -o ArmProof.olean ArmProof.lean
+cp "$skill/WaitTickets.lean" .
+audit WaitTickets Wait.ticket Wait.sendTicket
+
+for name in Resolve Selection Clock Remaining Outcome Fallback Observe Epoch EpochExample Relock; do
+  cp "$skill/$name.lean" .
+  lean -DwarningAsError=true -o "$name.olean" "$name.lean"
+done
+cp "$skill/RelockExample.lean" .
+audit RelockExample Wait.parkedMatch Wait.livePoll Wait.parkedPoll Wait.Example.{relockAgreement,relockMismatch}
+
+cp "$skill/OutputTurn.lean" .
+audit OutputTurn Wait.SameArm.preserves Wait.literalTurn Wait.regexTurn Wait.Turn.{removed,expired,timeout}
+
+cp "$skill"/{WaitSpawn,SendExample}.lean .
+audit WaitSpawn Wait.spawn
+audit SendExample Wait.Example.{emptyLiteral,liveZero,lateTrace,lateSend}
+
+cp "$skill/ParkedExample.lean" .
+audit ParkedExample V2.damagedText V2.validText \
+  V2.Wait.{anchorBound,sendFresh,floorBound,markerBounds,miss,wins,removed,timeoutCursor,stillPending} \
+  V2.Wait.{timeoutBound,zeroChecksOnce,expiredWhileSearching,exitWins,statusOnly,heldCheck} \
+  V2.Wait.{pendingFallback,noExtraCheck,expiredFinal,timeoutAt,searched,eviction} \
+  Wait.{utf8,intoBytes,invokes,liveCursor,parkedCursor,shift,textSlice,statusClone} \
+  Wait.{lifting,liftingMax,liftingMin,liftingDue,cloneExit,testDue,testTimeout,computeQuiet,pending} \
+  Wait.{remaining,timerSpec,outputSome,promptSpec} \
+  Wait.{validate,anchor,initWait,initSend,arm,forSend,livePosition,parkedPosition} \
+  Wait.{recordProjection,testStatus,picks,selection,statusSpec,orderedReports,prompt} \
+  Wait.{recheck,latest,elapsed,quietDue,remainingSpec,fallback,fallbackSpec,liveObserve,parkedObserve} \
+  Wait.{scan,miss,removed,hit,liveMatch,sameClock,preserved,sameSample,admissible} \
+  Wait.Example.{clockControl,parkedZero}
+
 mkdir Shutdown
 cp "$skill"/Shutdown/{TypesExternal,FunsExternal}.lean Shutdown/
 cp "$skill/Shutdown.lean" .
@@ -1020,6 +1097,11 @@ audit Shutdown V2.Shutdown.admissionClosed V2.Shutdown.inheritedCancellation \
   ShutdownCheck.present ShutdownCheck.save ShutdownCheck.notices ShutdownCheck.closing
 
 lean -DwarningAsError=true --stdin <<'LEAN'
+import SendExample
+import OutputTurn
+import ParkedExample
+import RelockExample
+import WaitTickets
 import Pending
 import Conn
 import Settings

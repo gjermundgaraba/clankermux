@@ -1,5 +1,5 @@
 module
-public import Gate.Types
+public import Model.Types
 public import Aeneas
 @[expose] public section
 open Aeneas Aeneas.Std Result

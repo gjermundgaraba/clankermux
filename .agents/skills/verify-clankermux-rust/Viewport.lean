@@ -63,7 +63,7 @@ theorem smallest (s : Session) :
   obtain ⟨o, k, step, reports⟩ := firstReport s.attached.val 0
   rw [Nat.zero_add] at step
   simp [Session.smallest, alloc.vec.Vec.deref, core.slice.Slice.iter,
-    core.iter.traits.iterator.Iterator.filter_map.default,
+    entry.core.iter.traits.iterator.Iterator.filter_map.default,
     entry.core.iter.adapters.filter_map.FilterMap.Insts.CoreIterTraitsIteratorIterator.next,
     entry.core.iter.adapters.filter_map.FilterMap.Insts.CoreIterTraitsIteratorIterator.fold]
   rw [step, reports]
@@ -150,7 +150,7 @@ theorem reports :
   simp [absent, current, core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,
     lift, core.cmp.impls.OrdU16.min, viewers, Session.decide, Session.smallest,
     alloc.vec.Vec.deref, core.slice.Slice.iter,
-    core.iter.traits.iterator.Iterator.filter_map.default,
+    entry.core.iter.traits.iterator.Iterator.filter_map.default,
     entry.core.iter.adapters.filter_map.FilterMap.Insts.CoreIterTraitsIteratorIterator.next,
     entry.core.iter.adapters.filter_map.FilterMap.Insts.CoreIterTraitsIteratorIterator.fold,
     core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any, seekSlice,

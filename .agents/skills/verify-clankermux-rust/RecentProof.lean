@@ -84,7 +84,7 @@ theorem lookup {d : core.cmp.Eq K} (law : Agrees d) (q : Queue K V) (key : K) (r
     simp [recent.get, VecDeque.iter, recent.core.iter.traits.iterator.Iterator.position.default, call, checkedMk fits,
       core.option.Option.Insts.CoreOpsTry_traitTry.branch, entry.core.option.Option.Insts.CoreOpsTry_traitTry.branch,
       recent.alloc.collections.vec_deque.VecDeque.Insts.CoreOpsIndexIndexUsizeT.index, pos, lt, current,
-      recent.alloc.collections.vec_deque.VecDeque.remove, recent.alloc.sync.Arc.Insts.CoreCloneClone.clone]
+      recent.alloc.collections.vec_deque.VecDeque.remove, alloc.sync.Arc.Insts.CoreCloneClone.clone]
   exact fun eq => current (by scalar_tac)
 
 theorem query {d : core.cmp.Eq K} (law : Agrees d) (q : Queue K V) (key : K) (rev : Std.U64)
@@ -245,7 +245,7 @@ theorem publish {d : core.cmp.Eq K} (law : Agrees d)
         recent.alloc.collections.vec_deque.VecDeque.retain, retained law, VecDeque.iter,
         core.iter.traits.iterator.Iterator.map.default, recent.core.iter.traits.iterator.Iterator.sum.default,
         Usize.Insts.CoreIterTraitsAccumSumUsize.sum, costEq, amount, kept,
-        recent.alloc.sync.Arc.Insts.CoreCloneClone.clone, VecDeque.push_back, fresh]
+        alloc.sync.Arc.Insts.CoreCloneClone.clone, VecDeque.push_back, fresh]
     · rw [post]; exact V2.Recent.bounded ((valid q).mp bound) _
   · exact ⟨q, by simp [recent.insert, alloc.sync.Arc.new, maxBytes, small], bound,
       List.subset_append_left _ _, by simp [V2.Recent.insert, Nat.lt_of_not_ge small]⟩

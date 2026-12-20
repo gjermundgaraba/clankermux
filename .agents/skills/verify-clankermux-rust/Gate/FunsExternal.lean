@@ -10,13 +10,7 @@ noncomputable section
 
 def core.sync.atomic.AtomicBoolAlign1U8.load (b : Bool) (_ : core.sync.atomic.Ordering) := ok b
 def tokio.runtime.task.join.JoinHandle.is_finished (b : Bool) := ok b
-def alloc.sync.Arc.Insts.CoreOpsDerefDeref.deref {T : Type} (_ : Type) (s : T) := ok s
 def alloc.sync.Weak.upgrade {T A : Type} (_ : core.alloc.AllocatorClone A) (s : Option T) := ok s
-def std.sync.poison.mutex.Mutex.lock {T : Type} (x : T) : Result (core.result.Result T Unit) :=
-  ok (.Ok x)
-def std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDeref.deref {T : Type} (x : T) := ok x
-def std.sync.poison.PoisonError.Insts.CoreFmtDebug.fmt := core.fmt.DebugUnit.fmt
-
 def alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq (s : String) (t : Str) :=
   ok (if h : s.toByteArray.size ≤ Std.U32.max then decide (toStr s h = t) else false)
 def U32.Insts.CoreHashHash.hash {H : Type} (_ : core.hash.Hasher H) (_ : Std.U32) (_ : H) :

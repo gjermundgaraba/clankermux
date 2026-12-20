@@ -179,3 +179,33 @@ def core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.next {
     if keep then ok (some x, rest, p) else
       core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.next it test (rest, p)
 partial_fixpoint
+
+abbrev std.sync.poison.mutex.Mutex (T : Type) := T
+abbrev std.sync.poison.mutex.MutexGuard (T : Type) := T
+abbrev std.sync.poison.PoisonError (_ : Type) := Unit
+abbrev core.sync.atomic.private.Align1 (T : Type) := T
+abbrev core.sync.atomic.Atomic (T _ : Type) := T
+abbrev alloc.sync.Arc (T : Type) := T
+
+def alloc.sync.Arc.Insts.CoreOpsDerefDeref.deref {T : Type} (_ : Type) (s : T) := ok s
+
+def std.sync.poison.mutex.Mutex.lock {T : Type} (x : T) : Result (core.result.Result T Unit) :=
+  ok (.Ok x)
+def std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDeref.deref {T : Type} (x : T) := ok x
+def std.sync.poison.PoisonError.Insts.CoreFmtDebug.fmt := core.fmt.DebugUnit.fmt
+
+def alloc.sync.Arc.Insts.CoreCloneClone.clone {T A : Type}
+    (_ : A) (value : alloc.sync.Arc T) := ok value
+
+def core.iter.traits.iterator.Iterator.find.default {I P T : Type}
+    (d : core.iter.traits.iterator.Iterator I T)
+    (p : core.ops.function.FnMut P T Bool)
+    (it : I) (f : P) : Result (Option T × I) := do
+  let (x, rest) ← d.next it
+  match x with
+  | none => ok (none, rest)
+  | some x =>
+    let (hit, f') ← p.call_mut f x
+    if hit then ok (some x, rest) else
+      core.iter.traits.iterator.Iterator.find.default d p rest f'
+partial_fixpoint

@@ -26,6 +26,7 @@ rules=(
   Writer Traffic
   Errors Access
   Input Write
+  Lossy WaitMark WaitArm Decision WaitDriver WaitTrace
   SnapshotTransfer
   Log SessionState Lifecycle MarkerFile Drain OutputLog StreamSource
   Printable AttachmentEnd

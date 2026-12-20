@@ -1,6 +1,8 @@
 module
 public import Library
 public import Model.Types
+public import Status.Funs
+public import V2.Lossy
 public import V2.PagesText
 public import V2.Printable
 @[expose] public section
@@ -314,3 +316,100 @@ def Str.Insts.CoreFmtDisplay.fmt (_ : Str) := core.fmt.DebugUnit.fmt ()
 def core.option.Option.Insts.CoreFmtDebug.fmt {T : Type} (_ : core.fmt.Debug T) (_ : Option T) :=
   core.fmt.DebugUnit.fmt ()
 def entry.opening.printable (s : Str) := ok (V2.AttachmentEnd.printable (decodeStr s))
+
+namespace entry
+
+def regex.error.Error.Insts.CoreFmtDisplay.fmt (_ : regex.error.Error) (f : core.fmt.Formatter) :
+    Result (core.result.Result Unit core.fmt.Error × core.fmt.Formatter) := ok (.Ok (), f)
+
+def P.Insts.CoreOpsFunctionFnOnceTupleU64Duration.call_once
+    (f : Std.U64 → Result core.time.Duration) (t : Std.U64) := f t
+
+def alloc.string.String.Insts.CoreBorrowBorrowStr.borrow := alloc.string.String.as_str
+
+def alloc.string.String.into_bytes (s : String) : Result (alloc.vec.Vec Std.U8) :=
+  if fits : s.toByteArray.size ≤ Std.U32.max then ok ⟨toStr s fits⟩ else fail .maximumSizeExceeded
+
+def alloc.string.String.from_utf8_lossy (s : Slice Std.U8) : Result (alloc.borrow.Cow Str String) :=
+  ok (.Owned (V2.lossy (s.val.map fun b => b.val.toUInt8)))
+
+def alloc.borrow.Cow.into_owned {B T : Type} (c : alloc.borrow.ToOwned B T) :
+    alloc.borrow.Cow B T → Result T
+  | .Borrowed s => c.to_owned s
+  | .Owned s => ok s
+
+def core.mem.drop {T : Type} (_ : T) := ok ()
+
+def tokio.sync.notify.Notify.notified_owned (id : Nat) := ok id
+
+namespace tokio.time.instant.Instant
+def now : Result Int := ok 0
+def Insts.CoreCmpOrd.cmp (a b : Int) := ok (compare a b)
+def Insts.CoreCmpPartialEqInstant.eq (a b : Int) := ok (a == b)
+def Insts.CoreCmpPartialOrdInstant.partial_cmp (a b : Int) := ok (some (compare a b))
+def Insts.CoreOpsArithAddDurationInstant.add (t : Int) (d : core.time.Duration) := ok (t + (d : Int))
+end tokio.time.instant.Instant
+
+def core.option.Option.is_none_or {T F : Type} (f : FnOnce F T Bool)
+    (x : Option T) (c : F) : Result Bool :=
+  match x with
+  | none => ok true
+  | some v => f.call_once c v
+
+def core.option.Option.zip {T U : Type} (x : Option T) (y : Option U) :=
+  ok (x.bind fun a => y.map (a, ·))
+
+def Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter {T : Type} {N : Std.Usize}
+    (xs : Array T N) := ok xs.val
+
+def core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next {T : Type} {N : Std.Usize}
+    (xs : core.array.iter.IntoIter T N) := ok (xs.head?, xs.tail)
+
+def core.iter.traits.iterator.Iterator.flatten.default {T : Type}
+    (_ : Iterator (List (Option T)) (Option T))
+    (_ : core.iter.traits.collect.IntoIterator (Option T) T (Option T)) (xs : List (Option T)) :=
+  ok (xs.filterMap id)
+
+def core.iter.adapters.flatten.Flatten.Insts.CoreIterTraitsIteratorIterator.next {I T U J : Type}
+    (_ : Iterator I T) (_ : core.iter.traits.collect.IntoIterator T U J) (_ : Iterator J U)
+    (xs : List U) := ok (xs.head?, xs.tail)
+
+def core.iter.traits.iterator.Iterator.min.default {T : Type} (_ : Iterator (List T) T)
+    (ord : core.cmp.Ord T) (xs : List T) : Result (Option T) :=
+  match xs with
+  | [] => ok none
+  | x :: rest => do
+    let best ← rest.foldlM (fun a b => do
+      let c ← ord.cmp a b
+      ok (if c == .gt then b else a)) x
+    ok (some best)
+
+def alloc.collections.btree.map.BTreeMap.values {K V A : Type} (_ : core.alloc.AllocatorClone A)
+    (m : alloc.collections.btree.map.BTreeMap K V A) := ok (m.map Prod.snd)
+
+def asStatus (r : proto.message.StatusRecord) : statuscheck.proto.message.StatusRecord :=
+  ⟨r.id, match r.state with
+    | .Idle => .Idle
+    | .Working => .Working
+    | .Done => .Done
+    | .Blocked => .Blocked
+    | .Error => .Error,
+    r.kind, r.app, r.title, r.msg, r.progress, r.updated_at, r.seen⟩
+
+def asTable (s : plain.decision.Records) : statuscheck.Records :=
+  ⟨s.by_id.map (fun (id,r,tick) => (id,asStatus r,tick)), s.tick⟩
+
+def plain.decision.Records.app (s : plain.decision.Records) (r : proto.message.StatusRecord) :=
+  (asTable s).app (asStatus r)
+
+end entry
+
+namespace entry
+
+scoped macro:max "core.option.Option.is_none" x:term:max : term => do
+  if x.raw.isIdent && x.raw.getId == `none then
+    `(_root_.Aeneas.Std.core.option.Option.is_none ($x : Option Unit))
+  else
+    `(_root_.Aeneas.Std.core.option.Option.is_none $x)
+
+end entry

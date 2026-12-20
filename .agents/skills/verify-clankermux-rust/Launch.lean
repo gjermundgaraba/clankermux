@@ -226,7 +226,7 @@ theorem loginFallback (shell home : String) (sv : core.result.Result String Unit
     fallback shell home sv hv = ok (V2.Launch.login shell home (match sv with
       | .Ok x => some x | .Err _ => none) hv) := by
   cases sv <;> cases hv <;>
-    simp [fallback, alloc.string.String.is_empty, V2.Launch.login, core.option.Option.map_or_else,
+    simp [fallback, launch.alloc.string.String.is_empty, V2.Launch.login, core.option.Option.map_or_else,
       core.result.Result.unwrap_or_else, fallback.closure_1.Insts.CoreOpsFunctionFnOnceTuplePathBuf.call_once,
       fallback.closure.Insts.CoreOpsFunctionFnOnceTupleTupleString.call_once,
       core.convert.IntoFrom.into, launch.alloc.string.String.Insts.CoreConvertFromShared0Str.from, Rendezvous.bytesRoundtrip,
@@ -407,7 +407,7 @@ theorem terminal (l : Launch) (p : CreateParams) (lim : launch.proto.limits.Limi
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
       Except.map, code, alloc.collections.btree.map.BTreeMap.entry,
       alloc.collections.btree.map.entry.Entry.or_insert_with,
-      alloc.collections.btree.map.BTreeMap.insert, ptyEnv, put, project]
+      launch.alloc.collections.btree.map.BTreeMap.insert, ptyEnv, put, project]
   all_goals try grind
   cases List.lookup "TERM" l.env <;>
     simp [Bool.and_assoc, terminal.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once,
