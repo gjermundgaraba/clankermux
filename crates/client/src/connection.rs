@@ -210,7 +210,7 @@ impl Connection {
         let len = frame.len();
         match self.tx.send(frame, len) {
             Ok(()) => Ok(()),
-            Err(SendError::Full) => {
+            Err(SendError::Full(_)) => {
                 end_routes(
                     &self.routes,
                     Error::Desync("outgoing queue full; reconnect with fresh OPENs".into()),
@@ -390,6 +390,48 @@ fn loss_frame(channel: u32, message: &str) -> Frame {
     Frame::new(FrameType::Error, channel, payload)
 }
 
+fn detached(payload: &[u8]) -> Option<proto::Closed> {
+    #[derive(serde::Deserialize)]
+    struct Ending {
+        reason: String,
+        #[serde(default, deserialize_with = "message")]
+        message: Option<String>,
+    }
+
+    fn message<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<String>, D::Error> {
+        serde::Deserialize::deserialize(de).map(Some)
+    }
+
+    std::str::from_utf8(payload).ok()?;
+    let ending: Ending = proto::decode_object(payload).ok()?;
+    (ending.reason == "detached").then_some(proto::Closed {
+        reason: proto::ClosedReason::Detached,
+        message: ending.message,
+    })
+}
+
+fn overflow_frame(frame: &Frame) -> Frame {
+    let channel = frame.header.channel;
+    let loss = loss_frame(channel, "attachment queue full; fresh OPEN required");
+    if frame.header.frame_type != FrameType::Closed {
+        return loss;
+    }
+    let Some(mut closed) = detached(&frame.payload) else {
+        return loss;
+    };
+    let mut payload = loss.payload;
+    let limit = payload.len();
+    let mut remaining = payload.as_mut_slice();
+    if serde_json::to_writer(&mut remaining, &closed).is_err() {
+        closed.message = None;
+        remaining = payload.as_mut_slice();
+        serde_json::to_writer(&mut remaining, &closed).expect("detached fits in the loss frame");
+    }
+    let length = limit - remaining.len();
+    payload.truncate(length);
+    Frame::new(FrameType::Closed, channel, payload)
+}
+
 fn end_routes(routes: &Mutex<Routes>, reason: Error) {
     let mut routes = routes.lock().unwrap();
     if routes.ended.borrow().is_some() {
@@ -426,12 +468,9 @@ fn route(
             let bytes = proto::HEADER_LEN + frame.payload.len();
             if let Err(error) = tx.send(frame, bytes) {
                 if let Some(Channel::Open(tx)) = routes.channels.insert(channel, Channel::Closing)
-                    && error == SendError::Full
+                    && let SendError::Full(rejected) = error
                 {
-                    tx.end(loss_frame(
-                        channel,
-                        "attachment queue full; fresh OPEN required",
-                    ));
+                    tx.end(overflow_frame(&rejected));
                 }
                 if !terminal {
                     let close = encode_frame(FrameType::Close, channel, &[]);
@@ -473,7 +512,7 @@ fn route(
                 match tx.send(event, proto::HEADER_LEN + frame.payload.len()) {
                     Ok(()) => {}
                     Err(SendError::Closed) => routes.events = None,
-                    Err(SendError::Full) => {
+                    Err(SendError::Full(_)) => {
                         return Err(Error::Desync(
                             "event queue full; reconnect and resubscribe, with fresh OPENs".into(),
                         ));
@@ -571,6 +610,80 @@ mod tests {
             events: None,
             ended,
         })
+    }
+
+    #[test]
+    fn detached_reaches_a_full_attachment_after_its_output() {
+        let routes = routes();
+        let (outgoing, writes) = queue::channel(1024);
+        let out = outgoing.downgrade();
+        let output = proto::encode_output(0, b"x");
+        let charge = size_of::<queue::Queued<Frame>>() + proto::HEADER_LEN + output.len();
+        let deliver = |payload: Vec<u8>| {
+            let (tx, mut rx) = queue::channel(charge);
+            let old = routes.lock().unwrap().channels.insert(1, Channel::Open(tx));
+            assert!(old.is_none());
+            route(
+                &routes,
+                &out,
+                Frame::new(FrameType::Output, 1, output.clone()),
+            )
+            .unwrap();
+            route(&routes, &out, Frame::new(FrameType::Closed, 1, payload)).unwrap();
+            assert_eq!(rx.try_recv().unwrap().payload, output);
+            let last = rx.try_recv().unwrap();
+            assert_eq!(last.header.channel, 1);
+            assert_eq!(last.header.length as usize, last.payload.len());
+            assert!(matches!(
+                rx.try_recv(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+            ));
+            assert!(writes.is_empty());
+            last
+        };
+
+        let bare = deliver(br#"{"reason":"detached"}"#.to_vec());
+        assert_eq!(bare.header.frame_type, FrameType::Closed);
+        assert_eq!(
+            bare.json::<proto::Closed>().unwrap().reason,
+            proto::ClosedReason::Detached
+        );
+
+        let exact = "\"".repeat(20);
+        let detached = |message: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "reason":"detached", "message":message, "extra":true
+            }))
+            .unwrap()
+        };
+        let kept = deliver(detached(&exact));
+        assert_eq!(kept.header.frame_type, FrameType::Closed);
+        let closed = kept.json::<proto::Closed>().unwrap();
+        assert_eq!(closed.reason, proto::ClosedReason::Detached);
+        assert_eq!(closed.message.as_deref(), Some(exact.as_str()));
+
+        let over = deliver(detached(&(exact + "x")));
+        assert_eq!(over.header.frame_type, FrameType::Closed);
+        let closed = over.json::<proto::Closed>().unwrap();
+        assert_eq!(closed.reason, proto::ClosedReason::Detached);
+        assert_eq!(closed.message, None);
+
+        for other in [
+            br#"{"reason":"removed","message":"detached"}"#.as_slice(),
+            br#"{"reason":"detached","message":5}"#,
+            br#"{"reason":"detached","message":null}"#,
+            br#"{"reason":{"detached":null}}"#,
+            br#"["detached"]"#,
+            b"{\"reason\":\"detached\",\"extra\":\"\xff\"}",
+        ] {
+            let loss = deliver(other.to_vec());
+            assert_eq!(loss.header.frame_type, FrameType::Error);
+            assert_eq!(
+                loss.json::<ErrorMessage>().unwrap().code,
+                proto::ErrorCode::TooSlow
+            );
+            assert_eq!(loss.payload.len(), kept.payload.len());
+        }
     }
 
     #[tokio::test]
