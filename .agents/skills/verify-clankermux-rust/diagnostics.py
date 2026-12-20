@@ -9,6 +9,10 @@ deque = "alloc::collections::vec_deque::iter::Iter"
 slice_iter = "core::slice::iter::Iter"
 overflowing = {"forward_overflowing", "backward_overflowing"}
 reviewed = {
+    "Status": [
+        ("statuscheck::Session::ack", "map", slice_iter, "TraitDefault"),
+        ("statuscheck::Session::ack", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
+    ],
     "Gate": [
         ("gate::Connection::permits", "any", "std::collections::hash::map::Values", "TraitDefault"),
     ],

@@ -136,6 +136,8 @@ def Usize.Insts.CoreIterTraitsAccumSumUsize.sum {I : Type _}
     (it : core.iter.traits.iterator.Iterator I Std.Usize) (xs : I) : Result Std.Usize :=
   Usize.sumFrom it xs 0#usize
 
+def alloc.string.String.Insts.CoreCmpPartialEqString.eq (x y : String) := ok (x == y)
+
 noncomputable section
 open core.ops.function core.iter.traits.iterator
 

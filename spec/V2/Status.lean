@@ -16,6 +16,11 @@ structure StatusRecord where
   seen : Option Bool := none
   deriving DecidableEq, Repr
 
+structure Reported where
+  record : StatusRecord
+  tick : Nat
+  deriving DecidableEq, Repr
+
 structure Attention where
   state : ProgramState
   kind : Option String := none

@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing method classes or permissions, ErrorCode, KEEPS_ATTACHMENT, Event (including variant order), Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, default limits, protocol constants, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, frame parsing, FrameDecoder, standard base64, JSON shape, json_char_len, ViewportWire conversions, the binary output layout or any part of crates/ghostty-vt/src/terminal.rs, crates/server/src/ws.rs, crates/server/src/connection.rs, crates/server/src/control.rs, crates/server/src/attach.rs, crates/server/src/cache.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing method classes or permissions, ErrorCode, KEEPS_ATTACHMENT, Event (including variant order), ProgramState (including ACKABLE and can_ack), StatusRecord, StatusReason, Session, Attention, AckParams, Acked, Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, default limits, protocol constants, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, frame parsing, FrameDecoder, standard base64, JSON shape, json_char_len, ViewportWire conversions, the binary output layout or any part of crates/server/src/records.rs, crates/ghostty-vt/src/terminal.rs, crates/server/src/ws.rs, crates/server/src/connection.rs, crates/server/src/control.rs, crates/server/src/attach.rs, crates/server/src/cache.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -30,6 +30,7 @@ On each change run:
 - [Wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [literal matches](Literal.lean) and [wait search](Search.lean).
 - [Read and snapshot caches](#read-and-snapshot-caches).
 - [Plain tail prefixes](Tail.lean), [follow cursors](Follow.lean), [session and command lifetime](Life.lean), [command exit files](MarkerFile.lean), [command output](OutputLog.lean), [command selection](Commands.lean), [viewport decisions](#viewport-decisions) and [event subscriptions](Subscription.lean).
+- [Program status](ProgramProof.lean), [acknowledgement and restore events](AckProof.lean).
 - [Session pages](Pages.lean), [label, inspect and first subscription page](PagesDispatch.lean).
 - [Event publication](Publication.lean) and [terminal effects](PublicationEffects.lean).
 - [Binary frames](Protocol.lean), [tag lookup](Lookup.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean).
@@ -44,7 +45,7 @@ Use `passed.txt` in the printed directory. The check writes it only after the Ru
 
 [Diagnostics](diagnostics.py) rejects changes to the expected warnings. Require empty Charon logs, including for Model. Aeneas drops these iterator fields. Check the named calls in the LLBC **before** filtering against the generated Lean and these assumptions:
 
-- `Session::to_proto` uses the default `map` on a slice iterator and `collect` on Map. Inspect [the shared iterator](Library.lean) against these calls.
+- `Session::to_proto` and `Session::ack` use the default `map` on a slice iterator and `collect` on Map. Inspect [the shared iterator](Library.lean) and [slice mapping proof](Iterators.lean) against both calls.
 - `FrameType::from_u8` uses the default `find` on Copied, not the slice override. `Commands::current` uses the default `rfind` on the deque iterator.
 - `Connection::permits` uses the default `any` on HashMap values. [The model](Gate/FunsExternal.lean) threads the predicate through the remaining list and stops at the first match.
 - `roots` wraps a deque iterator in `peekable`. The proof models its logical suffix, not arbitrary side effects. The replay loop uses the default `filter` on the deque iterator.
@@ -827,6 +828,17 @@ Set the initial data to a nonempty literal or the formatted path. An open failur
 In `Follow.Example.lastTwo`, a completed ABCD after 1 with limit 2 gives CD at (2,4) even with both flags set. Read from after instead and expect BC. With end 4 an error can leave XY in the buffer at 2: return no data and stay at 2. At 4 that same error must not affect the empty read. Check both orders of length mismatch against the recorded end in `truncated` and `pastRecorded`.
 
 A tactic error isn't a counterexample. Use [the maintainer](../maintain-formal-verification-skill/SKILL.md) to distinguish proof drift from a bug and use a clean run as a baseline only after checking the covered source. Keep the bounded oracle's revision separate. Use [the creator](../create-formal-verification-skill/SKILL.md) for new guarantees.
+
+### Program status
+
+[The adapter](status.py) takes records.rs, the terminal report types and `Session::ack`. It extracts the successful edit closure and reply from control.rs and the load and removal event from `Registry::restore`. Check both cuts against the Rust. The guard pins the surrounding code. Review all of records.rs before updating its digest. In scratch, append `impl Records { pub fn reset(&mut self) { self.by_id.clear(); } }` after the test module. The adapter must stop before extracting the prefix. To challenge a proof, review the mutation first, then update only the scratch digest. Supply `p.record_ids.as_deref()` as an optional slice. Direct extraction of the borrow generates `DerefVec String` with a type argument the Lean backend makes implicit.
+
+[The model](Status/FunsExternal.lean) represents a BTreeMap by entries in ascending key order. Review String comparison, option equality, clone, replacement and the mutable iterator: it must write each visited value back to its original key. Map iteration order and allocation are library assumptions. `announce` records the table and pending events at the call. `emit` records an event, not its delivery.
+
+- [ProgramProof](ProgramProof.lean) checks record cloning, tick increments and mark updates against [the rules](../../../spec/V2/Program.lean). Assume keys match record IDs and saved records carry a seen flag exactly for done and error. The translated load and ack preserve those properties. Acknowledging the same IDs twice after a load returns no IDs the second time. The report tick does not advance.
+- [AckProof](AckProof.lean) checks the returned IDs, changed flag, exact queued events before announcement and one restore removal batch only for nonempty dropped IDs. It assumes room for calls and events, representable counts and well-formed saved records. It starts inside a successful metadata edit. Lookup, stopping, locking, file selection and persistence remain outside the claim.
+- `projection` checks named fields and the session ID and reason of both status events. `Example.restoreAck` restores a done, working and error record. Only the working ID is dropped. The first edit returns both durable IDs in key order and queues their seen changes. Repeating it returns no IDs or new events. Swap kind and app in `ProgramProof.record`; `projection` must fail. In scratch status.rs change `StatusReason::Ack` to `Restore`. Re-extract and require `sessionAck` or its event loop proof to fail. Restore and rerun.
+- The restore bound requires the durable records to fit. Loading two durable IDs saved before lowering `limits.records` to one can restore both. `Records::load` does not receive the new limit.
 
 ### Session pages and metadata
 

@@ -144,8 +144,6 @@ def alloc.collections.vec_deque.VecDequeTGlobal.Insts.CoreDefaultDefault.default
 
 def alloc.fmt.format (_ : core.fmt.Arguments) := ok ""
 
-def alloc.string.String.Insts.CoreCmpPartialEqString.eq (x y : String) := ok (x == y)
-
 def alloc.string.String.Insts.CoreConvertFromShared0Str.from (_ : Str) := ok ""
 
 def core.str.error.Utf8Error.Insts.CoreFmtDebug.fmt := core.fmt.DebugUnit.fmt
