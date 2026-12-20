@@ -81,7 +81,7 @@ theorem ended (p : Pending) (v : alloc.vec.Vec Event) (s : proto.message.Session
     rw [← order.1]
     simp [last, append, V2.Publication.removed, V2.Publication.ended, project, Pages.project]
 
-theorem opening (s : Attached) (id : Std.U64) (o : journal.publication.Open) (a : Attachment)
+theorem opening (s : journal.publication.Attached) (id : Std.U64) (o : journal.publication.Open) (a : Attachment)
     (last : s.attached.val.getLast? = some a) (room : s.events.val.length < Std.Usize.max) :
     ∃ t, opened s id o = ok t ∧ t.id = s.id ∧ t.attached = s.attached ∧
       t.events.val.map project = s.events.val.map project ++

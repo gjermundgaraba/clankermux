@@ -8,6 +8,8 @@ mod resize;
 mod size;
 mod source;
 mod snapshot_capture;
+mod opening;
+mod activation;
 pub mod stream;
 mod vt;
 

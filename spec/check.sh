@@ -37,6 +37,7 @@ rules=(
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
   SnapshotCapture
+  Opening RegistryIds Registration Activation
   EventKind Publication PublicationEffects PublicationOffsets
   ErrorJson Discovery Writing
   PayloadFields SessionShape

@@ -21,10 +21,6 @@ abbrev Winner := Option Notice
 
 def clientClose := Notice.closed .closed none
 
-def notDetached : Winner → Bool
-  | some (.closed .detached _) => false
-  | _ => true
-
 def surplus : Notice → Bool
   | .closed .. => false
   | .error .. => true
@@ -65,9 +61,10 @@ theorem closeFirst (pending : List Notice) :
   simp [endingFrames, clientClose, surplus, List.filter_filter]
 
 theorem terminal (n : Notice) :
-    n.ends = false ↔ ∃ e msg, n = .error e msg ∧
-      (e = .readOnly ∨ e = .notRunning ∨ e = .inputOverflow) := by
-  cases n <;> simp [Notice.ends, ErrorCode.keeps_iff]
+    (receive .active (some n) = .active ↔ n.ends = false) ∧
+    (n.ends = false ↔ ∃ e msg, n = .error e msg ∧
+      (e = .readOnly ∨ e = .notRunning ∨ e = .inputOverflow)) := by
+  cases n <;> simp [receive, Notice.ends, ErrorCode.keeps_iff]
 
 theorem controlExample : printable "a\n\x7f\u0080\u009f\u00a0λ" = "a????\u00a0λ" := by decide
 
@@ -91,9 +88,8 @@ def detach (limit : Nat) (audience : Option (List Viewer)) (id : Nat) (why : Opt
 theorem detachFound (limit id : Nat) (vs : List Viewer) (why : Option String)
     (fits : why.any (·.utf8ByteSize > limit) = false) (v : Viewer)
     (found : vs.find? (·.id == id) = some v) (sender : Nat) (live : v.sender = some sender) :
-    detach limit (some vs) id why = .ok (some ((v.id, sender), .closed .detached (why.map printable))) ∧
-    notDetached (some (.closed .detached (why.map printable))) = false := by
-  simp [detach, fits, found, Viewer.route, live, notDetached]
+    detach limit (some vs) id why = .ok (some ((v.id, sender), .closed .detached (why.map printable))) := by
+  simp [detach, fits, found, Viewer.route, live]
   rfl
 
 def removeGuard (stopping : Bool) (status : Option Status) : Option ErrorCode :=
