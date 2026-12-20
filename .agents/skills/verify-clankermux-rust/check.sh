@@ -46,7 +46,7 @@ cp crates/server/src/connection.rs "$out/server-connection.rs"
 cp crates/server/src/cache.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/client/src/{attachment,connection}.rs "$out/"
-cp crates/ghostty-vt/src/terminal.rs "$out/"
+cp crates/ghostty-vt/src/{formatter,terminal}.rs "$out/"
 cp crates/ghostty-vt/src/error.rs "$out/ghostty-error.rs"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
 cp -R crates/proto/src "$out/proto"
@@ -79,6 +79,8 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/opening.py"
   python3 "$skill/publication.py"
   python3 "$skill/read.py"
+  python3 "$skill/last.py"
+  echo 'include!("last-replay.rs");' >>read.rs
 )
 proto_hash=$(cd "$out" && sha256sum proto/*.rs vectors/messages.json | sha256sum | cut -d' ' -f1)
 cargo rustc --lib --locked --ignore-rust-version -p regex --message-format=json >"$out/regex.json"
@@ -133,7 +135,8 @@ extract Model \
   --start-from crate::snapshot_capture::_::output --start-from crate::snapshot_capture::_::resize_to \
   --start-from crate::snapshot_capture::_::set_profile --start-from crate::snapshot_capture::_::end \
   --start-from crate::snapshot_capture::_::reset --start-from crate::snapshot_capture::_::read_park \
-  --include core::result::_::map_err \
+  --start-from crate::last::last_command_bytes --start-from crate::read::last_replay::replay \
+  --include core::result::_::map_err --exclude core::slice::iter::_::find \
   --start-from crate::size::submit --start-from crate::size::selected \
   --include core::option::_::and_then \
   --start-from crate::pages::dispatch --opaque crate::pages::Codec \
@@ -228,9 +231,11 @@ audit() {
       continue
     elif [[ $claim == ActivationProof.actions || $claim == OpenProof.grow || $claim == V2.Activation.deferred ||
           $claim == V2.Opening.expired || $claim == V2.Opening.noReport ||
+          $claim == V2.Read.rejoinLines || $claim == ReadCharges.table ||
           $claim == Wait.SameArm.preserves || $claim == V2.Wait.exitWins || $claim == V2.Wait.floorBound ||
           $claim == Wait.outputSome || $claim == Wait.shift ||
           $claim == Wait.sameClock || $claim == V2.Recent.newest || $claim == V2.Recent.longest || $claim == RecentProof.empty ||
+          $claim == V2.Last.prompt || $claim == V2.Last.marked ||
           $claim == V2.Command.stable || $claim == V2.Command.Observed.coalesced ||
           $claim == V2.Command.Observed.redraw || $claim == V2.Read.scrollbackOnly || $claim == V2.Command.latest || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
           $claim == V2.ErrorCode.keeps_iff || $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
@@ -293,7 +298,7 @@ audit() {
     elif [[ $claim == OpenProof.attached || $claim == V2.Activation.fabricated || $claim == V2.Opening.future ||
           $claim == V2.Opening.Registry.distinct || $claim == V2.Opening.Registry.live || $claim == V2.Opening.Registry.unique ||
           $claim == V2.Command.Observed.missedRetained ||
-          $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
+          $claim == V2.Read.longestSuffix || $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
           $claim == V2.Launch.commandValid || $claim == V2.Shutdown.admittedLaunches ||
           $claim == V2.Shutdown.blockedLaunch || $claim == V2.Shutdown.blockedWatch ||
           $claim == V2.Shutdown.barriers || $claim == V2.Shutdown.failedJoins ||
@@ -965,6 +970,10 @@ audit Shell \
   Shell.primary Shell.callbacks Shell.delivery Shell.flushTurn Shell.batchAfterLoad Shell.persistedAfterLoad \
   Shell.callbackHistory Shell.Example.history Shell.Example.reducedLimit
 
+cp "$skill"/{Last,LastReplay}.lean .
+audit Last V2.Last.prompt V2.Last.marked V2.Last.unavailable V2.Last.retained Last.current Last.selected Last.parked Last.live
+audit LastReplay V2.Last.formatted Last.prepared Last.handoff
+
 mkdir AttachmentEndModel
 cp "$skill"/AttachmentEndModel/{TypesExternal,FunsExternal}.lean AttachmentEndModel/
 cp "$skill/AttachmentEnd.lean" .
@@ -1118,6 +1127,62 @@ audit ChannelReport Submission.{locate,submit} Receive.{status,secondCheck,coale
 audit ChannelExample Receive.Example.{twoBytes,rejected,resized}
 audit ChannelSend Offer.{endpoints,submitted,schedule,ack,unrelated,queuedWrite,Example.cancelled}
 
+mkdir Charges Regions
+cp "$skill"/Charges/{TypesExternal,FunsExternal}.lean Charges/
+cp "$skill"/Regions/{TypesExternal,FunsExternal}.lean Regions/
+cp "$skill"/{ReadCharges.lean,ReadRegions.lean,ReadTextCases.lean,verify-readtext.rs} .
+python3 "$skill/readtext.py"
+readtext_args=(--crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" "${args[@]}")
+extract ChargeValues --start-from crate::fits_json --consts values -- "${readtext_args[@]}" readtext.rs
+extract Charges --start-from crate::fits_json --start-from crate::fragment --start-from crate::whole \
+  --opaque crate::json_len::BYTE_LENGTHS --include core::iter::traits::iterator::Iterator::sum -- \
+  "${readtext_args[@]}" readtext.rs
+python3 "$skill/charges.py"
+translate Charges Values TypesExternal Types FunsExternal Funs
+audit ReadCharges \
+  V2.Read.rejoinLines V2.Read.longestSuffix V2.Read.fitSuffix V2.Read.wholeOrScalars V2.Read.noCut \
+  V2.Read.interior V2.Read.boundary V2.Read.styledBound V2.Read.bounded V2.Read.examples \
+  ReadCharges.table ReadCharges.scalar ReadCharges.utf8 ReadCharges.lookup ReadCharges.sum \
+  ReadCharges.jsonLen ReadCharges.fitsJson ReadCharges.charLen ReadCharges.whole \
+  ReadCharges.fragment ReadCharges.exampleBudget
+
+extract Regions --start-from crate::select --start-from crate::options --start-from crate::probe \
+  --opaque crate::Term --opaque crate::_::screen_top --opaque crate::_::history_start \
+  --opaque crate::_::alternate_screen --opaque crate::internal --include core::result::_::map_err -- \
+  "${readtext_args[@]}" --crate-name readtext regions.rs
+translate Regions TypesExternal Types FunsExternal Funs
+audit ReadRegions ReadRegions.select ReadRegions.options ReadRegions.probe ReadRegions.exampleProbe
+sha256sum readtext.rs regions.rs ChargeValues.llbc Charges.llbc Regions.llbc Charges/Values.lean >> sources
+lean -DwarningAsError=true --run ReadTextCases.lean > readtext.bin
+rustc --edition 2024 -Dwarnings --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" \
+  --extern "serde_json=$json" --extern "serde_json=${json%.rmeta}.rlib" \
+  "${args[@]}" verify-readtext.rs -o verify-readtext
+./verify-readtext | tee -a diagnostics
+
+mkdir TextFilter
+cp "$skill"/TextFilter/{TypesExternal,FunsExternal}.lean TextFilter/
+cp "$skill"/{TextFilter.lean,TailStream.lean,TextFilterOracle.lean,TextFilterOracle.rs} .
+python3 "$skill/TextFilter.py"
+extract TextFilter \
+  --start-from crate::limit --start-from crate::live --start-from crate::parked --start-from crate::_::interrupt \
+  --opaque crate::vt::Vt --include proto::message::TAIL_MAX_BYTES --include proto::limits::cap -- \
+  --crate-name text_filter --crate-type lib --edition 2024 -A dead_code -Dwarnings \
+  --extern "proto=$proto" "${args[@]}" text_filter.rs
+translate TextFilter TypesExternal Types FunsExternal Funs
+audit TextFilter V2.Tail.split V2.Tail.stepFits V2.Tail.foldFits V2.Tail.settled V2.Tail.bounds \
+  V2.Tail.recordFits V2.Tail.progress V2.Tail.pending V2.Tail.partialCharacter V2.Tail.oversized \
+  V2.Tail.partialLine V2.Tail.cutResume V2.Tail.literalReadings V2.Tail.lostPredecessor V2.Tail.changedOnResume \
+  TailCaller.requested TailCaller.parkedPage TailCaller.livePage \
+  TailCaller.cost TailCaller.emit TailCaller.interrupt
+audit TailStream Tail.chunks Tail.filtered Tail.scanByte Tail.plainRun Tail.plainPage
+lean -DwarningAsError=true --run TextFilterOracle.lean >tail-cases
+rustc --edition 2024 --crate-name tail_oracle -Dwarnings \
+  --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" "${args[@]}" TextFilterOracle.rs -o tail-oracle
+./tail-oracle <tail-cases
+cp "$skill/RecordText.lean" .
+audit RecordText V2.Recorded.complete V2.Recorded.short V2.Recorded.context V2.Recorded.countBound \
+  Record.selectedText Record.composed Record.recordText Record.filterCount Record.selectedPlain Record.recordPlain
+
 lean -DwarningAsError=true --stdin <<'LEAN'
 import SendExample
 import OutputTurn
@@ -1139,11 +1204,17 @@ import Forwarding
 import Writer
 import Commands
 import Shell
+import LastReplay
 import RecentProof
+import ReadCharges
+import ReadRegions
 import Record
 import Payload
 import Discovery
 import Search
+import TextFilter
+import TailStream
+import RecordText
 import Subscription
 import TrafficExample
 import JournalJoin
@@ -1189,6 +1260,7 @@ cmp log.rs "$repo/crates/server/src/log.rs"
 cmp runner.rs "$repo/crates/server/src/registry/runner.rs"
 cmp cache.rs "$repo/crates/server/src/cache.rs"
 cmp commands.rs "$repo/crates/server/src/commands.rs"
+cmp formatter.rs "$repo/crates/ghostty-vt/src/formatter.rs"
 cmp terminal.rs "$repo/crates/ghostty-vt/src/terminal.rs"
 cmp ghostty-error.rs "$repo/crates/ghostty-vt/src/error.rs"
 cmp records.rs "$repo/crates/server/src/records.rs"

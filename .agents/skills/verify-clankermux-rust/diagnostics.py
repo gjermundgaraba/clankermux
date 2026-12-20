@@ -30,6 +30,10 @@ reviewed = {
         ("statuscheck::Records::beneath", "map", "core::iter::adapters::filter::Filter", "TraitDefault"),
         ("statuscheck::Records::beneath", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
     ],
+    "Charges": [
+        ("readtext::json_len", "map", "core::str::iter::Bytes", "TraitDefault"),
+        ("readtext::json_len", "sum", "core::iter::adapters::map::Map", "TraitDefault"),
+    ],
     "Gate": [
         ("gate::Connection::permits", "any", "std::collections::hash::map::Values", "TraitDefault"),
     ],
@@ -62,6 +66,8 @@ reviewed = {
         ("entry::plain::decision::Records::resolved_since", "map", "core::iter::adapters::filter::Filter", "TraitDefault"),
         *[("entry::plain::decision::_::fallback::_::call", "flatten", "core::array::iter::IntoIter", "TraitDefault"),
           ("entry::plain::decision::_::fallback::_::call", "min", "core::iter::adapters::flatten::Flatten", "TraitDefault")] * 4,
+        ("entry::history::Commands::current", "find", "core::iter::adapters::rev::Rev", "TraitImpl"),
+        ("entry::history::Commands::current", "rev", deque, "TraitDefault"),
         ("entry::journal::publication::pieces", "filter", "core::ops::range::Range", "TraitDefault"),
         ("entry::journal::publication::pieces", "map", "core::iter::adapters::filter::Filter", "TraitDefault"),
         ("entry::journal::publication::pieces", "filter", "core::iter::adapters::map::Map", "TraitDefault"),
