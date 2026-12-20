@@ -132,6 +132,7 @@ translate() {
   local model=$1 log=$1.log
   shift
   local namespace=()
+  if [[ $model == Packet ]]; then namespace=(-namespace Packed); fi
   if [[ $model == OptimizedWire ]]; then namespace=(-namespace Optimized); fi
   if [[ $model == History ]]; then namespace=(-namespace Saved); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${namespace[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
@@ -355,6 +356,32 @@ audit Output V2.offsetLength V2.offsetRoundTrip V2.offsetInverse V2.shortOutput 
 audit Decode V2.Decoder.splitPush V2.Decoder.short V2.Decoder.complete V2.Decoder.incomplete \
   V2.Decoder.overLimit V2.Decoder.pending Decode.initial Decode.pollStep Decode.trace Decode.fromDefault Decode.splitOutput
 
+extract Wrapper \
+  --start-from crate::frame::encode_frame --start-from crate::frame::encode_output_frame \
+  --opaque crate::frame::encode_parts -- \
+  --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
+translate Wrapper
+python3 "$skill/forward.py"
+lean -DwarningAsError=true -o Forward.olean Forward.lean
+cp "$skill/Forwarding.lean" .
+audit Forwarding proto.plainArguments proto.outputArguments proto.plainCall proto.outputCall
+
+mkdir Packet
+cp "$skill"/Packet/{TypesExternal,FunsExternal}.lean Packet/
+python3 "$skill/parts.py"
+packing=(
+  --include core::iter::adapters::map::Map --include core::iter::adapters::map::_::next
+  --include core::iter::traits::iterator::Iterator::map --include core::iter::traits::iterator::Iterator::sum
+  --opaque crate::frame::encode_header --opaque crate::frame::FrameType --
+  --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}"
+)
+extract Borrowed --start-from crate::frame::encode_parts "${packing[@]}" proto/lib.rs
+extract Packet --start-from crate::frame::owned_parts "${packing[@]}" encoder/lib.rs
+translate Packet TypesExternal Types FunsExternal Funs
+cp "$skill/Writer.lean" .
+audit Writer Writer.appendParts Writer.sumParts Writer.emit Writer.tooLong \
+  Writer.emitProjected Writer.plain Writer.output Writer.roundTrip
+
 mkdir Fields
 cp "$skill"/Fields/TypesExternal.lean Fields/
 extract Fields \
@@ -570,6 +597,8 @@ import Reconnect
 import StreamProof
 import Decode
 import Output
+import Forwarding
+import Writer
 import Commands
 import Record
 import Payload

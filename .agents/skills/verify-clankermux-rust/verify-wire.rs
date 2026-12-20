@@ -9,6 +9,16 @@ fn main() {
 
     let channel = 0x04030201;
     let offset = 0x0807060504030201;
+    assert_eq!(
+        encode_output_frame(channel, offset, &[], &[]),
+        [0x94, 0, 1, 2, 3, 4, 8, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]
+    );
+    assert_eq!(
+        encode_output_frame(channel, offset, &[0xff], &[0, 0x80]),
+        [
+            0x94, 0, 1, 2, 3, 4, 11, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0xff, 0, 0x80
+        ]
+    );
     for cut in [0, 2, 4] {
         let (left, right) = b"abcd".split_at(cut);
         assert_eq!(
