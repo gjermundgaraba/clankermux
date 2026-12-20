@@ -25,7 +25,7 @@ rules=(
   Journal
   Errors Access
   SnapshotTransfer
-  Log
+  Log SessionState Lifecycle MarkerFile
   Size
   Json Payload
   Read

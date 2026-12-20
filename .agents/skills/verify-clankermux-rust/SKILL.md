@@ -28,7 +28,7 @@ On each change run:
 - [Connection permissions and attachment errors](Access.lean).
 - [Stream retention and reads](Proof.lean), [one replay turn](Frames.lean), [batches](Batch.lean), [native cursors](Native.lean) and [reconnect after writes](Reconnect.lean).
 - [Wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [literal matches](Literal.lean) and [wait search](Search.lean).
-- [Plain tail prefixes](Tail.lean), [follow cursors](Follow.lean), [command selection](Commands.lean), [viewport decisions](#viewport-decisions) and [event subscriptions](Subscription.lean).
+- [Plain tail prefixes](Tail.lean), [follow cursors](Follow.lean), [session and command lifetime](Life.lean), [command exit files](MarkerFile.lean), [command selection](Commands.lean), [viewport decisions](#viewport-decisions) and [event subscriptions](Subscription.lean).
 - [Binary frames](Protocol.lean), [tag lookup](Lookup.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean).
 
 The check also runs a Rust probe of every possible tag, an output frame and the serialized error codes.
@@ -219,6 +219,26 @@ For a direct plain call require the starting charge plus the accepted length to 
 
 Compare the selected fields, constructor, plain method and two statements in [read.py](read.py) against server-read.rs and the generated read.rs. The plain_window adapter returns the count before the caller advances. The digest guards the rest of the reader. This does not prove when the fast path runs, how the slow path handles UTF-8 and controls, rollback, page reassembly or the serialized reply size. Keep the [JSON oracle](../../../crates/proto/src/tests.rs) and real reader tests.
 
+### Session and command lifetime
+
+Losing a screen need not lose a result. [The rules](../../../spec/V2/Lifecycle.lean) track a terminal separately from a managed command, its cancellation token and its result watch. Compare [Session](../../../crates/server/src/session.rs), [Registry](../../../crates/server/src/registry.rs), [command entries](../../../crates/server/src/registry/runner.rs) and the generated lifecycle.rs with [Life.lean](Life.lean).
+
+| Audited claim | What to check |
+| --- | --- |
+| `Life.classify`, `guards` | Running needs a live body without an exit time, not a PID or an open PTY. A parked body without an exit time is restored. An exited remove-on-exit terminal counts as gone even before removal. |
+| `Life.endCall`, `releaseHeld`, `close`, `ended` | Ending a live terminal advances the revision, saves the timestamp and exit, clears the PTY and flushes notices followed by held notices at their original offsets. It adds an EXITED with the same exit at the current byte offset. For a running source, the resulting history satisfies the exit rule. |
+| `Life.dispatch`, `removeNow` | Request pending events before the exit event. While stopping, request nothing more here. Otherwise request erasure and deferred removal or a park. Immediate removal retires the entry first. Only a returned screen triggers marking, closing attachments, waking, erasing and emitting removal. |
+| `Life.registerScreen`, `registerCommand`, `visible`, `get`, `cancel`, `withdraw` | Insert the requested handle and entry at the supplied ID. Lookup needs a screen. Stop needs a command. With no observed result, set its cancellation flag. Otherwise leave the flag unchanged. Retirement keeps the command only if the result is unsaved. No other map entry changes. |
+| `Life.receiver`, `observe`, `query`, `afterRemoval` | Select the command watch. Only a positive timeout requests a wait. Check the duration in nanoseconds and the predicate on any watch value. Use the supplied observation after any wait with [follow](#follow-cursors). After immediate removal, lookup fails but follow still selects the unsaved watch if present. |
+
+Inspect [the adapter](lifecycle.py) and [external operations](Life/FunsExternal.lean). The pinned translator loses writes through a mutex guard. The adapter passes the already locked map by reference. For the terminal lookup it copies the returned handle inside the closure instead of borrowing through `and_then`. For retirement it expands the first mutable lookup's `?` to an early return. The unadapted forms fail on a borrowed callback and an ill-typed backward function for `branch`. [The map](Life/TypesExternal.lean) uses pointwise lookup, not tree order. Assume exclusive access, stable handle identities, successful copies, string slices whose byte length fits u32 and one watch observation per borrow. The map model does not track changes through aliases of a cancellation token. The cancellation flag does not count requests or establish process delivery. Compare error codes, not diagnostic text. The adapter omits the formatted lookup message. `Life.retain` checks the cleanup flag before file conversion, not persistence.
+
+For follow, the translator reports an internal error at the lookup when the match and wait stay in one body. The adapter lifts the lookup to a function called at that point. It returns the receiver, duration and result of applying the wait predicate instead of awaiting Tokio. This describes the decision if the caller reaches the lookup. The number of polls, timeout expiry, closure and final watch value are external.
+
+For exit, require the [stream history bounds](#coverage), room for the combined notices in usize and one revision increment in u64. Check Life/Funs.lean for the actual clone and method order. The adapter takes a timestamp, treats notices as opaque handles and calls the translated stream marker operation. It records the input to the flush, the reason for dropping transient records, summary fields and notification requests. It does not execute handlers or prove event contents. The registry adapter observes calls, not their completion. The status drop model records the call, not whether it changed any records. The announced model records the supplied summary, not which fields change. Recheck the omitted scopes, arguments, lock boundaries and asynchronous calls before changing a digest. The proofs do not establish launch success, scheduling, disk retention, subscriber delivery or task ordering.
+
+In disposable copies, invert the unsaved test in `retire`, replace `from_millis` with `from_secs` in `follow` or leave the PTY set in `Session::end`. The other adapters reject these source changes before the lifetime proofs run. To isolate this check, start with the original inputs and copy the changed runner.rs or session.rs into the check directory just before `mkdir Life`. Require `Life.withdraw`, `Life.observe` or `Life.endCall` to fail after extraction, not just the final source comparison. For a live check, run [`commands_report_exit_despite_an_open_descriptor_and_failed_publication`](../../../crates/clankermux/tests/cli.rs). It creates a directory in place of the exit marker and follows again after removal. Expect the same exit with `unsaved` and no listing. Restore the source and rerun.
+
 ### Follow cursors
 
 Skipping older output to meet a byte limit is not log damage. Compare the [parameter check](../../../crates/server/src/registry/runner.rs), [log reader](../../../crates/server/src/log.rs) and [proof](Follow.lean). With a completion, the end is its recorded offset. Otherwise use the observed length. In order:
@@ -238,13 +258,29 @@ Skipping older output to meet a byte limit is not log damage. Compare the [param
 
 Every progress response preserves exit and unsaved if known. On open failure, in-range length mismatch or read error, data is empty and both offsets equal after. A recorded incomplete flag does not prevent delivery. At the end a zero-length read succeeds. A length check cannot detect same-length corruption.
 
-[The adapter](log.py) keeps the parameter guards, directory checks, follow after the wait, progress, completed and record. It supplies the selected watch and its observations after any wait. The marker lookup, successful blocking dispatch, file path, [registry error conversion](../../../crates/server/src/registry.rs) and field projections are assumptions. The session ID's UTF-8 byte length must fit u32 for the translator's string slice. Review the omitted context hashes here and in [read.py](read.py) when the callers change.
+[The adapter](log.py) keeps the parameter guards, directory checks, follow after the wait, progress, completed and record. It supplies the selected watch and its observations after any wait. The [marker checks](#command-exit-files) supply the disk answer. Successful blocking dispatch, file path, [registry error conversion](../../../crates/server/src/registry.rs) and field projections are assumptions. The session ID's UTF-8 byte length must fit u32 for the translator's string slice. Review the omitted context hashes here and in [read.py](read.py) when the callers change.
 
 [File observations](Log/TypesExternal.lean) separate open, metadata, available output and read errors. The [model](Log/FunsExternal.lean) treats read_exact_at as one final outcome, not a single syscall. It allows growth, short data or a damaged buffer. It models encoding as one recoverable character per byte, not Base64. Inspect Log/Funs.lean: only the successful buffer should go to encode and its result straight to data. The model distinguishes formatted text and literal conversions from empty data with a nonempty placeholder and one character per literal byte.
 
 For record, inspect `read.Filter.run` in that model. The text field carries the actual filter inputs: context, bytes, flags and budget (frame limit capped to usize minus 4096, saturating at zero). The consumed count is arbitrary. Unless it equals the entire requested window, record must return Internal. The proof does not establish what text the filter produces or how much it consumes.
 
-Run `ZIG=$(mise which zig) cargo test --locked -p clankermux --test cli` for real log reads. Lookup, asynchronous waits, error messages, serialization, operating system behavior and durability are outside these proofs.
+Run `ZIG=$(mise which zig) cargo test --locked -p clankermux --test cli` for real log reads. The [lifetime checks](#session-and-command-lifetime) cover watch lookup. Asynchronous waits, error messages, serialization, operating system behavior and durability are outside these proofs.
+
+### Command exit files
+
+A known result after terminal removal need not come from disk. [The rules](../../../spec/V2/MarkerFile.lean) separate the stored fields, publication outcome and bounded read. Compare [log.rs](../../../crates/server/src/log.rs), the generated marker.rs and [MarkerFile.lean](MarkerFile.lean).
+
+| Claim | Required observation |
+| --- | --- |
+| `MarkerFile.create`, `publish` | Create a log with the ID, a `.log` suffix and no random bytes. Publish the exit through a temporary file. Check each failure and pass the written fields to the no-clobber operation only after a successful write. |
+| `MarkerFile.opening`, `completion` | Check the UUID parser result and 36-byte ID length. Request a read with Linux `O_NOFOLLOW` and `O_NONBLOCK`, require a regular file and bound the reader to 1024 bytes. An invalid ID or missing file gives NoSuchSession. Other open, read or decode failures give Internal. |
+| `MarkerFile.diskResponses`, `afterRemoval` | Feed the lookup result to [record](Record.lean) and [follow](LogRefinement.lean). Immediately after removal, a saved command has no watch. An unsaved one keeps its watch and uses the known result instead of the disk answer. Assume the watch closes with that same result. The disk answer is a possible observation, not an assertion that a lookup runs in both cases. |
+
+Check in log.rs and Marker/Funs.lean that invalid IDs return before the open call. The proof checks the result, not whether an unused open occurred.
+
+[The adapter](marker.py) represents the fixed `.exit` filename by its ID. To expose writes, pass an exclusive file handle to the serializer and return a receipt with the ID and stored fields on publication. The [external operations](Marker/FunsExternal.lean) supply UUID validity, directory, file and parse observations, not a proof of Serde, UUID syntax or the operating system. Store exit, offset and incomplete, never unsaved. Compare error codes, not messages. The open flags and the 1024-byte reader are implementation choices, not wire requirements. Use the same ID and frame bounds as for [follow](#follow-cursors).
+
+In a disposable copy, change `take(1024)` to `take(1023)`. With 1003 spaces and `{"code":7,"offset":4}` the file is exactly 1024 bytes. Expect a parse failure with the shorter prefix. To isolate `MarkerFile.completion` from earlier source guards, replace log.rs in the scratch directory immediately before the Marker extraction. Restore and rerun. Also try a 1025th byte after a valid prefix: the current reader never sees it.
 
 ### Command selection
 
