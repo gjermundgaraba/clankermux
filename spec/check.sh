@@ -42,6 +42,8 @@ rules=(
   SnapshotCapture
   Opening RegistryIds Registration Activation Channels
   Parking Persist SaveCut SaveFile SaveTurn SaveCapture
+  ShutdownGate
+  Signals ChildClock
   EventKind Publication PublicationEffects PublicationOffsets StatusEvents
   Recovery Restore Restart
   Withdrawal CloseSave

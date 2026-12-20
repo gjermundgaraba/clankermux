@@ -3,10 +3,6 @@ public import Delivery.Types
 @[expose] public section
 open Aeneas Aeneas.Std Result
 
-def alloc.vec.Vec.truncate {T : Type _} (_A : Type _) (v : alloc.vec.Vec T) (n : Std.Usize) :
-    Result (alloc.vec.Vec T) :=
-  ok (.from (v.val.take n.val) (by simp))
-
 def alloc.vec.Vec.as_mut_slice {T : Type _} (_A : Type _) (v : alloc.vec.Vec T) :
     Result ((Slice T) × (Slice T → alloc.vec.Vec T)) :=
   ok (v.slice, fun s => ⟨s⟩)

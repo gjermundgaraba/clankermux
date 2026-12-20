@@ -28,12 +28,6 @@ def core.option.Option.as_deref {T U : Type} (d : core.ops.deref.Deref T U) :
   | none => ok none
   | some v => do let x ← d.deref v; ok (some x)
 
-def core.option.Option.map_or_else {T U D F : Type}
-    (cd : core.ops.function.FnOnce D Unit U) (cf : core.ops.function.FnOnce F T U)
-    (o : Option T) (d : D) (f : F) := match o with
-  | some v => cf.call_once f v
-  | none => cd.call_once d ()
-
 def core.result.Result.unwrap_or_else {T E F : Type} (c : core.ops.function.FnOnce F E T)
     (o : core.result.Result T E) (f : F) := match o with
   | .Ok v => Aeneas.Std.Result.ok v

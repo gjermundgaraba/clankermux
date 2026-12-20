@@ -88,13 +88,18 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   echo 'include!("last-replay.rs");' >>read.rs
   python3 "$skill/recovery.py"
   python3 "$skill/restore.py"
+  python3 "$skill/signals.py"
+  python3 "$skill/child.py"
 )
 proto_hash=$(cd "$out" && sha256sum proto/*.rs vectors/messages.json | sha256sum | cut -d' ' -f1)
+cargo rustc --lib --locked --ignore-rust-version -p jiff --message-format=json >"$out/jiff.json"
+cargo rustc --lib --locked --ignore-rust-version -p rustix --message-format=json -- \
+  -Zalways-encode-mir >"$out/rustix.json"
 cargo rustc --lib --locked --ignore-rust-version -p regex --message-format=json >"$out/regex.json"
 cargo rustc --lib --locked --ignore-rust-version -p tokio --message-format=json >"$out/tokio.json"
 cargo rustc --lib --locked --ignore-rust-version -p proto --message-format=json -- \
   -Zalways-encode-mir -Cmetadata="$proto_hash" >"$out/build.json"
-jq -r 'select(.reason == "compiler-message") | .message.rendered' "$out/build.json" "$out/tokio.json" "$out/regex.json" > "$out/compiler.log"
+jq -r 'select(.reason == "compiler-message") | .message.rendered' "$out/build.json" "$out/tokio.json" "$out/regex.json" "$out/jiff.json" "$out/rustix.json" > "$out/compiler.log"
 if [[ -s $out/compiler.log ]]; then cat "$out/compiler.log" >&2; exit 1; fi
 metadata() {
   local file build=${2:-build}
@@ -222,6 +227,7 @@ audit() {
     if [[ $claim == OpenProof.fields || $claim == V2.Opening.Registry.wrap ||
           $claim == ReadProof.format || $claim == V2.Payload.uniqueErrors ||
           $claim == Wait.recordProjection ||
+          $claim == V2.Signals.cleanup ||
           $claim == V2.Channels.rollover || $claim == V2.Channels.replaced ||
           $claim == V2.Restore.admitted || $claim == V2.Restore.resets ||
           $claim == V2.Restore.selected || $claim == V2.Restore.ignoresStale ||
@@ -257,7 +263,13 @@ audit() {
           $claim == Wait.outputSome || $claim == Wait.shift ||
           $claim == Wait.sameClock || $claim == V2.Recent.newest || $claim == V2.Recent.longest || $claim == RecentProof.empty ||
           $claim == V2.Last.prompt || $claim == V2.Last.marked ||
+          $claim == V2.Signals.existingGroup || $claim == V2.Signals.fallback ||
+          $claim == V2.Signals.readyWins || $claim == V2.Signals.escalation ||
+          $claim == V2.ChildClock.beforeEOF || $claim == V2.ChildClock.decimals ||
+          $claim == V2.ChildClock.noStatus ||
           $claim == V2.Recovery.noRetry || $claim == V2.Recovery.rootListing ||
+          $claim == V2.ShutdownGate.channel || $claim == V2.ShutdownGate.remove ||
+          $claim == V2.ShutdownGate.pending ||
           $claim == V2.Restore.removed || $claim == V2.Restore.status ||
           $claim == V2.Restore.noTimer || $claim == V2.Restore.gone ||
           $claim == V2.Restore.noRecords || $claim == Restore.rowProjection ||
@@ -342,7 +354,10 @@ audit() {
           $claim == V2.Read.logicalLinesSelected || $claim == ReadDispatch.format || $claim == ReadIndex.injective ||
           $claim == V2.Command.Observed.missedRetained ||
           $claim == V2.Read.longestSuffix || $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
+          $claim == V2.Signals.noSuccess || $claim == V2.Signals.selected ||
+          $claim == ChildProof.display || $claim == ChildProof.cleared ||
           $claim == V2.Recovery.completePair || $claim == V2.Recovery.neededLookup ||
+          $claim == ShutdownGateProof.observed || $claim == ShutdownGateProof.tracking ||
           $claim == Recovery.absence || $claim == V2.Restart.renamed || $claim == V2.Restore.loadedChanges ||
           $claim == Restore.normalized ||
           $claim == V2.Parking.everyFiveMinutes || $claim == V2.Parking.writesOnlyReady ||
@@ -1477,6 +1492,48 @@ lean -DwarningAsError=true -o RestartProof.olean RestartProof.lean
 audit RestartExample V2.Restart.renamed V2.Restart.recoverRetained V2.Restart.restartArchive \
   Restart.install Restart.roundTrip Restart.Example.restart
 
+cp "$skill/ShutdownGateProof.lean" .
+audit ShutdownGateProof V2.ShutdownGate.{authority,priority,shutdown,channel,remove,metadata,pending,overlap} \
+  ShutdownGateProof.{raw,observed,tracking,create,run,removal,edit,label,prior,guarded,target,outstanding,Example.held}
+
+cp -R "$skill/Signals" .
+cp "$skill/Signals.lean" .
+extract Signals \
+  --start-from crate::signal_by_name --start-from crate::exit_of --start-from crate::SIGNALS \
+  --start-from crate::signal --start-from crate::signal_command \
+  --opaque crate::os --include libc --include core::option::_::branch \
+  --start-from crate::dispatch --start-from crate::supervise --start-from crate::resolve \
+  --start-from crate::linux_pids --start-from crate::linux_holders \
+  --start-from crate::darwin_pids --start-from crate::darwin_holders -- \
+  --crate-name signals --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" \
+  --extern "libc=$(metadata libc tokio)" --extern "rustix=$(metadata rustix rustix)" "${args[@]}" signals.rs
+translate Signals TypesExternal Types FunsExternal Funs Holders
+audit Signals V2.Signals.{roundTrip,eligibility,existingGroup,everyHolder,fallback,noSuccess,badName,boundary} \
+  V2.Signals.{readyWins,escalation,cleanup,stoppedExit,selected,completeOnly,separate,responses} \
+  SignalProof.{compareBytes,linuxPids,linked,linuxHolders,darwinPids,darwinFiles,darwinHolders} \
+  SignalProof.{table,byName,named,byNumber,reap,supervisor,attempt,route,groupStep,command} \
+  SignalProof.{send,dispatchObserved,dispatches,routeWhen,linuxRoute,darwinRoute,Example.holderAccepted}
+
+mkdir Child
+cp "$skill"/Child/{TypesExternal,FunsExternal}.lean Child/
+cp "$skill"/{ChildProof.lean,ChildVectors.lean,verify-child.rs} .
+jiff=$(metadata jiff jiff)
+extract Child --start-from crate::leader --start-from crate::start --start-from crate::clear --start-from crate::_::finish \
+  --include proto::message::_::clone -- \
+  --crate-type lib --edition 2024 -Dwarnings --extern "proto=$proto" --extern "tokio=$(metadata tokio tokio)" \
+  --extern "jiff=$jiff" --extern "rustix=$(metadata rustix rustix)" "${args[@]}" child.rs
+translate Child TypesExternal Types FunsExternal Funs
+audit ChildProof V2.ChildClock.formatted V2.ChildClock.calendar V2.ChildClock.beforeEOF \
+  V2.ChildClock.code V2.ChildClock.signal V2.ChildClock.accurate V2.ChildClock.decimals V2.ChildClock.noStatus \
+  ChildProof.display ChildProof.spawn ChildProof.missing ChildProof.leader ChildProof.rejected \
+  ChildProof.cleared ChildProof.finished \
+  ChildProof.reader ChildProof.waited ChildProof.history ChildProof.Example.inspect
+rustc --edition 2024 -Dwarnings --extern "jiff=$jiff" --extern "jiff=${jiff%.rmeta}.rlib" "${args[@]}" verify-child.rs
+lean -DwarningAsError=true --run ChildVectors.lean "$(./verify-child sample)" | ./verify-child
+
+cp "$skill/SignalTurn.lean" .
+audit SignalTurn SignalProof.hangup SignalProof.completed
+
 lean -DwarningAsError=true --stdin <<'LEAN'
 import ReadSender
 import ReadCache
@@ -1555,6 +1612,8 @@ import Retirement
 import WithdrawalExample
 import RestartExample
 import IdentityRestore
+import ShutdownGateProof
+import SignalTurn
 import PagesDispatch
 import SessionSender
 import PublicationVocabulary
