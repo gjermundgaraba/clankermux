@@ -556,6 +556,17 @@ Check FrameLayout/Funs.lean against `size_of::<Frame>()` using the copied [Frame
 
 In disposable copies replace `>` by `>=` at the cap, let later output bypass the held list or ignore a recursive error. Re-extract client.rs and require the proof to fail. Run `ZIG=$(mise which zig) cargo test --locked -p client --lib attachment` for the decoder and actions. A screen can already be visible before SNAPSHOT_READY. Check the browser separately; it charges a different frame overhead.
 
+### Native CLOSED under pressure
+
+On a full attachment, replacing a received `CLOSED detached` with `ERROR too_slow` can make the CLI reopen a session. The client keeps the detached reason in the existing loss slot. This does not recover from an earlier lost OUTPUT.
+
+- [DetachProof.conforms](DetachProof.lean) checks the [nonzero channel branch](../../../crates/client/src/connection.rs) against [the dispatch rule](../../../spec/V2/Detach.lean). Start after the lock and the connection-ended check with one active registration. Supply a sender result: admission preserves the whole frame, a closed sender gets no end attempt, and Full tries one terminal on the same sender. All three remove the registration without sending CLOSE. Check [the slot and send observers](observe_route.rs) against the original channel lookup, `tx.send` and `tx.end`. The charge passed to `send` excludes the queue's own overhead. This does not prove the sender result, delivery or what the CLI does.
+- [route.py](route.py) extracts the CLOSED path. [accept.py](accept.py) guards the surrounding source, including the omitted Serde attributes and helper. Check the registration before and after the call. A Closing entry gets removed without another offer; an absent or different key gets no attempt. The ERROR decoder is unreachable for this claim.
+- [The adapters](Delivery/FunsExternal.lean) check UTF-8 and take an input-indexed object decoder. A valid detached result requires the exact reason and an absent or string message. Other results keep the loss frame. Check `loss_frame` against the 74-byte compact loss encoding. The proof supplies the [compact codec](../../../spec/V2/Json.lean); it does not verify Serde.
+- Aeneas cannot translate the second mutable slice borrow. Compare `overflow_frame` with `rewrite` in delivery.rs: the writer observes the remaining extent, original typed fields and bytes before each attempt. [DetachProof.Bounded.retry](DetachProof.lean) permits any bounded partial first write. The second call must start at byte zero with the message removed. The output is truncated to the successful bytes, even after a longer failed prefix.
+
+In a disposable delivery.rs, set the sender identity in `end` to zero, keep a terminal registration or omit the retry reset. Re-extract and require the proof to fail. Run `cargo test --locked -p client detached_reaches_a_full_attachment_after_its_output` against the actual queue and codec.
+
 ### Native cursor checks
 
 Does a batch advance the native client to the same position as the server? Compare the [attachment](../../../crates/client/src/attachment.rs) and [connection](../../../crates/client/src/connection.rs) with [accept.py](accept.py), the generated accept.rs and [the proof](Native.lean). Check the stream dispatch, output guard and increment, both marker calls including error propagation, and the entire check_marker. The digest also covers discarded operations and client tests. Parsing has already succeeded. Assume the omitted terminal operations succeed without changing the cursor.
