@@ -28,7 +28,7 @@ On each change run:
 - [Connection permissions and attachment errors](Access.lean).
 - [Stream retention and reads](Proof.lean), [one replay turn](Frames.lean), [batches](Batch.lean), [native cursors](Native.lean) and [reconnect after writes](Reconnect.lean).
 - [Wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [literal matches](Literal.lean) and [wait search](Search.lean).
-- [Plain tail prefixes](Tail.lean), [follow cursors](Follow.lean), [session and command lifetime](Life.lean), [command exit files](MarkerFile.lean), [command selection](Commands.lean), [viewport decisions](#viewport-decisions) and [event subscriptions](Subscription.lean).
+- [Plain tail prefixes](Tail.lean), [follow cursors](Follow.lean), [session and command lifetime](Life.lean), [command exit files](MarkerFile.lean), [command output](OutputLog.lean), [command selection](Commands.lean), [viewport decisions](#viewport-decisions) and [event subscriptions](Subscription.lean).
 - [Session pages](Pages.lean), [label, inspect and first subscription page](PagesDispatch.lean).
 - [Binary frames](Protocol.lean), [tag lookup](Lookup.lean), [incremental decoding](Decoder.lean) and [native snapshot boundaries](Snapshot.lean).
 
@@ -267,6 +267,24 @@ Every progress response preserves exit and unsaved if known. On open failure, in
 For record, inspect `read.Filter.run` in that model. The text field carries the actual filter inputs: context, bytes, flags and budget (frame limit capped to usize minus 4096, saturating at zero). The consumed count is arbitrary. Unless it equals the entire requested window, record must return Internal. The proof does not establish what text the filter produces or how much it consumes.
 
 Run `ZIG=$(mise which zig) cargo test --locked -p clankermux --test cli` for real log reads. The [lifetime checks](#session-and-command-lifetime) cover watch lookup. Asynchronous waits, error messages, serialization, operating system behavior and durability are outside these proofs.
+
+### Command and terminal output
+
+A failed log write must not discard the bytes that reach an interactive terminal. Compare [read_output](../../../crates/server/src/registry.rs), [Output::wait](../../../crates/server/src/registry/runner.rs) and the two completion paths against [the drain](../../../spec/V2/Drain.lean) and [publication rules](../../../spec/V2/OutputLog.lean).
+
+| Audited claim | What to check |
+| --- | --- |
+| [`OutputLog.readOutput`](Drain.lean) | Follow any finite observation list on which the reader stops, with total bytes fitting u64. Check each prefix, output handle, emission request, write, flush and yield. The 65,536-byte buffer and 262,144-byte yield threshold when not logging are implementation choices. A failed write stops logging, not reading. Interrupted or stale readiness retries. Linux EIO means clean EOF only for a PTY. |
+| [`OutputLog.wait`, `managed`, `created`](OutputLog.lean) | Match the completion offset, exit and incomplete bit to that drain and the supplied child outcome. Check the session handle for PID clearing, the writer shutdown requests, and the final exit or retirement. For a managed command attempt publication even on an incomplete log, send the result before exit or retirement and mark it unsaved on any publication error. For a standalone terminal skip publication on an incomplete log or without a directory. |
+| [`OutputLog.retirement`](OutputLog.lean) | Given a registry that observed the value sent for that ID, join [immediate removal and follow](#command-exit-files). A watch remains precisely on publication failure. Use a separate disk observation after removal. The proof does not assume that publishing succeeded, the file survived or the command retained a screen. |
+
+[The adapter](output.py) runs the wait, notification and PID update before reading. This is not an ordering guarantee for the concurrent Rust tasks. Inspect the omitted task setup, notification, biased select and lock scopes before updating a digest.
+
+A poll supplies the readiness and read results, write outcome and timer observation. Missing elapsed time represents a poll before the timer starts. The [external operations](Drain/FunsExternal.lean) assume an ideal timer: a managed command expires when the supplied elapsed time reaches the requested duration. Assume expiry wins a readiness tie. This checks the threshold from polling the notified timer, not Tokio’s clock granularity or a deadline from process exit. Neither a pending write nor a flush races this timer. To check the difference, hold a pipe writer open past 500 ms, delay the first timer poll and close the writer before that delayed timer expires. EOF can still win.
+
+Treat callbacks, cancellation, process outcomes and Linux I/O as observations. A write attempt records its full input, not a promise of file contents. Check calls to the [marker publisher](#command-exit-files), not actual serialization. A watch update is an assumption at the receiver. Scheduler progress, absolute deadlines, external task completion, later restart and the effects of terminal handlers are outside these claims.
+
+In a disposable registry.rs change `s.output(&buf[..n])` to `s.output(&buf[..0])`, then separately truncate the argument to `file.write_all` the same way. For an interactive command writing three bytes and exiting, check the terminal stream and the log separately. Both mutations must fail [the reader proof](Drain.lean) after fresh extraction. To bypass earlier caller guards, substitute registry.rs in the scratch inputs just before the Drain extraction. Restore and rerun.
 
 ### Command exit files
 

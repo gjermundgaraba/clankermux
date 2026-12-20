@@ -171,6 +171,8 @@ audit() {
           $claim == V2.Connection.scopeAdvertised || $claim == V2.Connection.closeDoesNotWrite ||
           $claim == V2.Connection.overflowStops || $claim == V2.Connection.timeoutFirst || $claim == V2.Connection.timerDisabled ||
           $claim == V2.Log.noResult || $claim == V2.MarkerFile.publication || $claim == V2.MarkerFile.recovered ||
+          $claim == V2.OutputLog.failedWrite || $claim == V2.OutputLog.chunkRaw ||
+          $claim == V2.OutputLog.outputRaw || $claim == V2.OutputLog.unsaved ||
           $claim == V2.Lifecycle.active || $claim == V2.Lifecycle.closed ||
           $claim == V2.Lifecycle.stopPending || $claim == V2.Lifecycle.stopKnown ||
           $claim == V2.Lifecycle.survives || $claim == V2.Lifecycle.retires || $claim == V2.Lifecycle.once ||
@@ -186,6 +188,7 @@ audit() {
           $claim == V2.Journal.once || $claim == V2.Journal.boundaries ]]; then
       axioms="propext"
     elif [[ $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
+          $claim == V2.OutputLog.deadline || $claim == V2.OutputLog.prefixLength ||
           $claim == V2.Lifecycle.pending || $claim == V2.Log.noAdvance || $claim == Rendezvous.readFrame ||
           $claim == V2.offsetRoundTrip || $claim == V2.offsetInverse || $claim == V2.shortOutput ||
           $claim == V2.wordRoundTrip || $claim == V2.bytesRoundTrip || $claim == seqPredicate ||
@@ -590,6 +593,18 @@ audit MarkerFile V2.MarkerFile.persisted V2.MarkerFile.publication V2.MarkerFile
   MarkerFile.diskResponses MarkerFile.afterRemoval \
   MarkerFile.Example.found MarkerFile.Example.interrupted MarkerFile.Example.writeRefused
 
+mkdir Drain
+cp "$skill"/Drain/{TypesExternal,FunsExternal}.lean Drain/
+cp "$skill"/{Drain,OutputLog}.lean .
+python3 "$skill/output.py"
+extract Drain --start-from crate::managed --start-from crate::created --include proto::message::_::clone \
+  --opaque crate::env --include libc --include core::io::error::_::eq --include core::option::_::eq -- \
+  --crate-name drain --crate-type lib --edition 2024 --extern "proto=$proto" --extern "libc=$(metadata libc tokio)" "${args[@]}" drain.rs
+translate Drain TypesExternal Types FunsExternal Funs
+audit Drain V2.OutputLog.{deadline,failedWrite,chunkRaw,prefixLength,outputRaw,targets} OutputLog.readOutput
+audit OutputLog V2.OutputLog.unsaved OutputLog.wait OutputLog.managed OutputLog.created OutputLog.retirement \
+  OutputLog.Example.failedLog OutputLog.Example.flushFailure OutputLog.Example.race
+
 lean -DwarningAsError=true --stdin <<'LEAN'
 import Pending
 import Conn
@@ -609,6 +624,7 @@ import Rows
 import ResizeControl
 import Life
 import MarkerFile
+import OutputLog
 import PagesDispatch
 LEAN
 

@@ -25,7 +25,7 @@ rules=(
   Journal Status
   Errors Access
   SnapshotTransfer
-  Log SessionState Lifecycle MarkerFile
+  Log SessionState Lifecycle MarkerFile Drain OutputLog
   Size
   Base64 Json Payload
   Read
