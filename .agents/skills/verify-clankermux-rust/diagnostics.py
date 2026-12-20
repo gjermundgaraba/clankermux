@@ -67,6 +67,7 @@ reviewed = {
         ("entry::pages::Session::to_proto", "map", slice_iter, "TraitDefault"),
         ("entry::pages::Session::to_proto", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
         ("entry::roots", "peekable", deque, "TraitDefault"),
+        ("entry::Task::fresh", "peekable", deque, "TraitDefault"),
         ("entry::journal::replay_events", "filter", deque, "TraitDefault"),
         ("entry::size::Session::smallest", "filter_map", slice_iter, "TraitDefault"),
         ("entry::size::Session::smallest", "fold", "core::iter::adapters::filter_map::FilterMap", "TraitImpl"),

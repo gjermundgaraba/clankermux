@@ -50,7 +50,7 @@ Use `passed.txt` in the printed directory. The check writes it only after the Ru
 - `FrameType::from_u8` uses the default `find` on Copied, not the slice override. `Commands::current` uses the default `rfind` on the deque iterator.
 - `Connection::permits` uses the default `any` on HashMap values. [The model](Gate/FunsExternal.lean) threads the predicate through the remaining list and stops at the first match.
 - `Session::attachments_finished` uses the slice override of `all`. Check that [the library model](AttachmentEndModel/FunsExternal.lean) stops at the first false load and advances past it. `printable` uses default `map` on Chars and `collect` on Map. Check the UTF-8 and control character assumptions [below](#closing-an-attachment).
-- `roots` wraps a deque iterator in `peekable`. The proof models its logical suffix, not arbitrary side effects. The replay loop uses the default `filter` on the deque iterator.
+- `roots` and `Task::fresh` wrap deque iterators in `peekable`. The proof models its logical suffix, not arbitrary side effects. The replay loop uses the default `filter` on the deque iterator.
 - `smallest` uses the translated `filter_map` constructor on a slice and a modeled FilterMap fold. `prefix_len` uses the slice fold. `decide` and `apply_report` use slice `any`. Review callback order and state in [the model](Model/FunsExternal.lean) and Model/Funs.lean.
 
 On a mismatch inspect the named `.charon`, `.log` and `.llbc` files before updating expectations. In a disposable copy of a passing directory, remove a warning from History.log or change the rfind call target in History.llbc while leaving the default declaration present. Run `python3 "$skill/diagnostics.py" History` with `skill` set to this skill's absolute path. Require rejection for each change and success after restoration.
@@ -540,19 +540,29 @@ Check [Task::pull](../../../crates/server/src/attach.rs) against [stream frames]
 
 [The adapter](entry.rs) observes the frame vector before serialization. Check generated turn.rs against attach.rs. [turn.py](turn.py) takes the end and chunk calculations and the loop body from the source. An original break returns stop. The inserted return sits outside the body’s scope so it observes the bindings that would start another turn. If the context hash changes, review the entire pull method before updating the hash, especially the initial frame list, marker query, coalescing peek and budget. Check the generated `Task.pull`, `Task.pull_loop.body`, both closures and `proto.frame.OUTPUT_OFFSET_LEN`.
 
-The pinned Aeneas cannot translate the nested borrows across the outer loop or the recursive Serde traits. The adapter substitutes typed frame descriptions for encoder results. It preserves the tag separately from the body and keeps both byte slices. The proof covers the ordered vector, not discarded calls, serialization, the outer loop, coalescing or delivery. For those boundaries run [the attachment checks](../verify-clankermux/features/attachments.md).
+The pinned Aeneas rejects the recursive Serde traits. The adapter substitutes typed frame descriptions for encoder results. It preserves the tag separately from the body and keeps both byte slices. Run [the attachment checks](../verify-clankermux/features/attachments.md) for serialization, coalescing and delivery.
 
 ### A batch of turns
 
-[BatchRun](Batch.lean) connects calls to the translated turn on one fixed stream. A continuation passes the returned task, vector, marker iterator and budget directly to the next call. This checks their composition, not the Rust back edge. Compare with the loop in attach.rs after any change.
+[BatchRun](Batch.lean) connects calls to the translated turn on one fixed stream. [Backedge](Backedge.lean) compares that relation with a separate translation of the whole frame loop. A continuation carries the task, vector, marker iterator and budget, including a last turn at zero budget to drain ties.
+
+The unmodified loop hits unsupported nested borrows. [turn.py](turn.py) lifts just the peek and offset choice into `batch_next` and the borrowed read and unwrap into `batch_read`. Both helpers are translated. Compare generated lifted.rs with [attach.rs](../../../crates/server/src/attach.rs), including the break and cursor updates. The name `source` avoids shadowing the generated Lean namespace `stream`. In Model/Funs.lean check both closures, the two slices, `Task.drive_loop.body` and the arguments to `Task.drive` from `Task.fresh`. The iterator contract preserves the logical suffix, not its peek cache. Neither the borrow lifetimes nor equivalence of the two Rust source forms are proved.
 
 Let D be the smaller of the remaining bytes and the remaining budget. Start with a retained, aligned cursor and a payload limit above eight. Both the total byte count and the starting offset plus the entire remaining budget must fit u64. The prefix length plus the number of unseen markers plus D must be strictly below usize::MAX. These bounds leave room for one output per byte and the final marker drain.
 
 | Audited claim | What it checks |
 | --- | --- |
 | `replayBatch` | A run stops within D+1 turns. It consumes exactly D bytes and all unseen markers through the resulting offset, including ties. The marker suffix, cursor, budget, channel, frame limit and prior frames all agree with that result. |
+| `Backedge.unroll`, `runs`, `exactRun` | Unroll the translated loop by one turn, including setup errors. From arbitrary state, success with a given result is equivalent to a finite run. Each continuing turn grows the frame vector, even if the cursor does not move. |
+| `Backedge.fresh`, `fromStart` | On the path past the gap and wait checks, start with an empty vector, the actual marker suffix, the coalescing peek and the 65,536-byte budget. Match the returned task, frames and remaining budget in both directions. |
+| `Backedge.replay`, `serves` | Under the replay bounds the loop succeeds. From a genuine cursor accepted for resume, the frames project to [Serves](../../../spec/V2/Stream.lean) for the same interval and channel. |
+| `Backedge.badCap`, `exactFailure`, `failureFromStart` | Checked subtraction below eight fails after reading the end. Loop failure is equivalent to a finite prefix of continuing turns followed by a turn with that error. The same holds from setup when the marker query succeeds. This does not predict release overflow behavior, unwinding or allocation failure. |
 | `batchUnique` | Any two runs from the same inputs stop in the same number of turns with identical results. |
 | `FrameExample.batchWitness` | The same history yields a complete batch, a stop on a resize, and just the second resize with zero budget at a partially seen tie. |
+
+Challenge the two lifts separately. In scratch, change the peeked offset or shorten the slice limit. Require each extraction guard to reject the change. Then accept that edit in the scratch adapter only. Separately, insert a break immediately after advancing to zero remaining budget. For each mutation regenerate with turn.py but restore the original turn.rs before extracting Model. This freezes the one-turn reference. Require the reference proofs to pass and Backedge to fail.
+
+Compare original and lifted Rust with a wrapped ring, a resize at the budget boundary and an exit at the same offset. Check both slice ranges, frame payloads, marker suffix, budget and cursor. At a payload limit of eight, check only a single turn: with pending data and positive budget it can append an empty output without advancing.
 
 Read `Consumes` independently of the sender. Each output must start at the expected byte and consume a nonempty prefix within the payload limit. Each marker must match the next full record at the current byte. No frames, bytes or expected markers can be left over. This checks descriptors before serialization. It does not check client code or prohibit writes after exit.
 

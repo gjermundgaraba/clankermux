@@ -99,7 +99,7 @@ for dir in "$CARGO_TARGET_DIR"/debug/build/*/*/out; do
 done
 
 cd "$out"
-cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Search.lean,Journal.lean,Subscription.lean,Viewport.lean,Size.lean,Resize.lean,resize.rs,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Native.lean,Finality.lean,StreamProof.lean} .
+cp "$skill"/{entry.rs,Library.lean,Proof.lean,Wait.lean,Filter.lean,Push.lean,Trim.lean,Literal.lean,Search.lean,Journal.lean,Subscription.lean,Viewport.lean,Size.lean,Resize.lean,resize.rs,Tail.lean,Frames.lean,Reconnect.lean,Batch.lean,Backedge.lean,Native.lean,Finality.lean,StreamProof.lean} .
 extract() {
   local model=$1
   shift
@@ -116,6 +116,7 @@ cp "$skill"/Pages*.lean "$skill"/Publication*.lean .
 cat "$skill/Publications/TypesExternal.lean" >> Model/TypesExternal.lean
 cat "$skill/Publications/FunsExternal.lean" >> Model/FunsExternal.lean
 extract Model \
+  --start-from crate::_::batch --start-from crate::_::fresh \
   --opaque crate::opening::printable --include core::option::_::as_deref --include core::option::_::is_some_and \
   --start-from crate::opening::_::decode --start-from crate::opening::_::validate --start-from crate::opening::_::reserve \
   --start-from crate::opening::capacity --start-from crate::opening::report --start-from crate::opening::_::send_attached \
@@ -381,6 +382,8 @@ audit StreamProof V2.History.Genuine.write V2.History.Genuine.mark V2.track_appe
   StreamProof.observe StreamProof.batch StreamProof.enabled StreamProof.Segment.prepend \
   StreamProof.segment StreamProof.replay StreamProof.extend \
   StreamProof.Example.reconnect StreamProof.Example.growing
+
+audit Backedge Backedge.{unroll,runs,exactRun,fresh,replay,fromStart,serves,badCap,exactFailure,failureFromStart}
 
 lean -DwarningAsError=true -o Wait.olean Wait.lean
 lean -DwarningAsError=true -o Filter.olean Filter.lean
@@ -1028,6 +1031,7 @@ import Bootstrap
 import StreamSourceProof
 import AttachmentEnd
 import StreamProof
+import Backedge
 import Decode
 import Output
 import Forwarding
