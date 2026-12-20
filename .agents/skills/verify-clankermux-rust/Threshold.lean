@@ -9,6 +9,24 @@ def screen (b : Bytes) (r : Std.Usize) (marker : Std.U64) : transfer.Task :=
   ⟨7#u32, ⟨0#u64, marker⟩, 1048576#usize, some ⟨b, r, 0#usize, false⟩, alloc.vec.Vec.new _,
     false, false, none⟩
 
+theorem atExit {limit events finish}
+    (delivered : (StreamProof.history [] [⟨1, 0, .Exited (.Code 7#i32)⟩]).Serves
+      limit 65536 ⟨0,1⟩ events finish) :
+    finish = ⟨0,1⟩ ∧ events = [] := by
+  obtain ⟨atEnd, data, records⟩ := delivered.all (by simp [StreamProof.history, StreamProof.marker])
+    (by simp [StreamProof.history])
+  have empty : events = [] := by
+    have tracked := delivered.tracked
+    cases events with
+    | nil => rfl
+    | cons event tail =>
+      cases event with
+      | marker m => simp [V2.StreamEvent.records, StreamProof.history] at records
+      | output offset bytes =>
+        simp [V2.StreamEvent.payload, StreamProof.history] at data
+        simp [V2.track, data.1] at tracked
+  exact ⟨atEnd, empty⟩
+
 theorem exited (q : input.Session) (b : Bytes) (ready : Std.Usize)
     (remaining : ready.val ≤ b.val.length)
     (last : b.val.length ≤ ready.val + 65536)
@@ -35,24 +53,13 @@ theorem exited (q : input.Session) (b : Bytes) (ready : Std.Usize)
   have r := (Reachable.start init).add finish
   simp only [List.nil_append, List.length_nil] at r
   obtain ⟨y, events, a, charged, k, writer, log, opened, fresh, delivered, observed, deferredLog, chargeCall,
-      _, completed, _, step, count, commit, released⟩ :=
+      _, completed, _, step, count, _, commit, released⟩ :=
     turn r fits 0 t (by simp [StreamProof.history, V2.History.Genuine, t, screen, SnapshotTransferProof.cut, StreamProof.marker]) 0 q (by rfl) writerAt (by rfl) (by change 8 < (1048576#usize).val;decide)
       (by simp [t, screen, UScalar.inBounds]) (by simp [t, screen]; scalar_tac)
       3#u64 (some "end") (alloc.vec.Vec.new _) ⟨b, ready, 0#usize, false⟩ rfl
       (by intro p active; cases Option.some.inj active; exact ⟨remaining, space, by simp [t, screen]; scalar_tac⟩)
       1 false false
-  obtain ⟨atEnd, data, records⟩ := delivered.all (by simp [StreamProof.history, StreamProof.marker])
-    (by simp [StreamProof.history])
-  have empty : events = [] := by
-    have tracked := delivered.tracked
-    cases events with
-    | nil => rfl
-    | cons event tail =>
-      cases event with
-      | marker m => simp [V2.StreamEvent.records, StreamProof.history, t, screen, SnapshotTransferProof.cut] at records
-      | output offset bytes =>
-        simp [V2.StreamEvent.payload, StreamProof.history] at data
-        simp [V2.track, data.1] at tracked
+  obtain ⟨atEnd, empty⟩ := atExit delivered
   subst events
   have done : V2.Activation.done (ActivationProof.status (some "end")) 1 (cursor y.task.cursor) := by
     rw [atEnd];rfl
@@ -98,7 +105,7 @@ theorem threshold (q : input.Session) (b : Bytes) (ready : Std.Usize)
   have r := appended.add finish
   simp only [List.nil_append, List.length_nil, length] at r
   obtain ⟨y, events, a, charged, k, writer, log, opened, fresh, delivered, observed, deferredLog, chargeCall,
-      _, completed, due, step, count, commit, released⟩ :=
+      _, completed, due, step, count, _, commit, released⟩ :=
     turn r fits 2 t (by simp [StreamProof.history, V2.History.Genuine, t, screen, SnapshotTransferProof.cut])
       0 q (by simp [request, V2.Serve.preflight, t, screen, SnapshotTransferProof.cut, StreamProof.history,
         V2.History.minimumTail, V2.Cursor.covers, length, StreamProof.marker, Server.burstDeadline])

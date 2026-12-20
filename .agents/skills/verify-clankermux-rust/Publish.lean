@@ -39,6 +39,12 @@ open StreamProof V2.Activation
 def carry (t : transfer.Task) (a : Task) : transfer.Task :=
   {t with cursor := ⟨a.cursor.offset, a.cursor.marker⟩, completed := a.complete}
 
+def ChunkAttempt (t : transfer.Task) (p : transfer.PendingSnapshot)
+    (k : Std.Usize) (w : transfer.Writer) : Prop :=
+  ∃ bytes : Slice Std.U8,
+    bytes.val = (p.bytes.val.drop p.sent.val).take (k.val - p.sent.val) ∧
+    w.val = t.writer.val ++ emitted t.channel bytes (k.val = p.bytes.val.length)
+
 theorem deferred {s c l xs ms split x y n} (r : Reachable c l xs ms s)
     (fits : UScalar.inBounds .U64 xs.length) (bounds : Finality.Bounds c l xs ms x)
     (start : (history xs ms).Genuine (cursor x.task.cursor))
@@ -67,6 +73,7 @@ theorem deferred {s c l xs ms split x y n} (r : Reachable c l xs ms s)
       u.priority = ok (Server.historyDue (p.live_bytes.val + (events.flatMap V2.StreamEvent.payload).length)) ∧
       u.send_snapshot_chunk = ok (true, next) ∧
       k.val = min p.bytes.val.length (p.sent.val + min t.max_frame.val 65536) ∧
+      ChunkAttempt t p k w ∧
       (observe id u).commit_chunk k p.bytes.len = ok {observe id next with log} ∧
       log.val = (if final && k.val == p.bytes.val.length then [.Store true .Release] else []) := by
   intro h stage final
@@ -84,9 +91,9 @@ theorem deferred {s c l xs ms split x y n} (r : Reachable c l xs ms s)
   subst charged
   let task := {stage with complete := final, log := out}
   let u := carry {t with snapshot := some {p with live_bytes := b}, last_output := timestamp t y.budget now} task
-  obtain ⟨k, bytes, w, log, sentChunk, offset, _, commit, value, _⟩ :=
+  obtain ⟨k, bytes, w, log, sentChunk, offset, data, commit, value, trace⟩ :=
     publish id u {p with live_bytes := b} rfl valid chunkFits room
-  refine ⟨events, task, _, k, w, log, ?_, actual, ?_, applied, rfl, rfl, ?_, ?_, offset, ?_, value⟩
+  refine ⟨events, task, _, k, w, log, ?_, actual, ?_, applied, rfl, rfl, ?_, ?_, offset, ⟨bytes, data, trace⟩, ?_, value⟩
   · rw [width, cutAt, ← full]; exact servedHistory
   · rw [channel]
     simpa [post, observe, active, afterPull, note] using sentFrames

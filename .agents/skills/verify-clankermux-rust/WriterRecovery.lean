@@ -152,7 +152,7 @@ theorem recoverLive (w : writer.Writer) (old : transfer.Task) (x : SnapshotCaptu
     exact pos.trans extend.hi
   obtain ⟨before, after, r, n, u, scan, ad, begin, sameCut, again⟩ :=
     restart w old (SnapshotCapture.atCut next x) x.1 x.2.2 h prior loss room valid positive fits space
-  obtain ⟨r', n', packet, u', scan', ad', emit, sent, count, seen, new, done, cleared, finite, all⟩ :=
+  obtain ⟨r', n', packet, u', scan', ad', emit, sent, count, seen, new, done, cleared, _, finite, all⟩ :=
     handoff old ⟨false, none⟩ x gap captured room valid positive fits space
   obtain rfl := core.result.Result.Ok.inj (ok_injective (scan.symm.trans scan'))
   obtain rfl := Option.some.inj (Prod.mk.inj (Prod.mk.inj (ok_injective (ad.symm.trans ad'))).2).2

@@ -51,6 +51,12 @@ theorem handoff (before : transfer.Task) (state : entry.snapshot_capture.Task) (
       n.val = cut.bytes.length ∧ cut.session = view.view false ∧
       (resumed t packet).begin x.1 r gap = ok u ∧
       u.completed = state.done ∧ u.last_output = state.last_output.map UScalar.val ∧
+      (∃ (w : transfer.Writer) (pieces : List (Slice Std.U8)),
+        u = {resumed t packet with writer := w, snapshot := some ⟨x.1, r, 0#usize, gap.isSome⟩} ∧
+        w.val = t.writer.val ++ pieces.map (SnapshotTransferProof.packet .Snapshot t.channel) ++
+          [SnapshotTransferProof.packet .SnapshotReady t.channel emptyBytes] ∧
+        w.val.length ≤ t.writer.val.length + r.val + 1 ∧
+        Started (cut.image r.val) t.max_frame.val (startFrames cut.cursor n.val pieces)) ∧
       (∃ raw, Served u raw) ∧
       ∀ raw, Served u raw →
         ∃ frames, Complete (cut.image r.val) t.max_frame.val frames ∧
@@ -67,12 +73,16 @@ theorem handoff (before : transfer.Task) (state : entry.snapshot_capture.Task) (
     split at bad
     · contradiction
     · contradiction
-  · obtain ⟨k, _, _, _, scan', _, started, _⟩ := start (SnapshotCapture.atCut t x) x.1 x.2.2 gap
+  · obtain ⟨k, m, w, pieces, scan', ad', started, written, count, legal⟩ := start (SnapshotCapture.atCut t x) x.1 x.2.2 gap
       room valid positive (by change before.writer.val.length + x.1.val.length < _; omega)
     have eq : k = r := by cases ok_injective (scan'.symm.trans scan); rfl
     subst k
+    have advertised : m = n :=
+      Option.some.inj (congrArg (fun z => z.2.2) (ok_injective (ad'.symm.trans ad)))
+    subst m
     have same := ok_injective (call.symm.trans started)
     subst u
-    exact ⟨r, n, _, _, scan, ad, OpenProof.attached (task t) .., rfl, length, viewEq, call, rfl, rfl, finite, all⟩
+    exact ⟨r, n, _, _, scan, ad, OpenProof.attached (task t) .., rfl, length, viewEq, call, rfl, rfl,
+      ⟨w, pieces, rfl, written, count, legal⟩, finite, all⟩
 
 end Beginning
