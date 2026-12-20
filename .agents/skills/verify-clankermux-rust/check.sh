@@ -40,6 +40,7 @@ inputs > "$out/inputs"
 spec/check.sh "$out"
 cp crates/server/src/{stream,attach,control,wait,vt,registry,session,commands,log,ws,registry/runner}.rs "$out/"
 cp crates/server/src/connection.rs "$out/server-connection.rs"
+cp crates/server/src/cache.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/client/src/{attachment,connection}.rs "$out/"
 cp crates/ghostty-vt/src/terminal.rs "$out/"
@@ -174,7 +175,8 @@ audit() {
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
-    elif [[ $claim == V2.Read.scrollbackOnly || $claim == V2.Command.latest || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
+    elif [[ $claim == V2.Recent.newest || $claim == V2.Recent.longest || $claim == RecentProof.empty ||
+          $claim == V2.Read.scrollbackOnly || $claim == V2.Command.latest || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
           $claim == V2.ErrorCode.keeps_iff || $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
           $claim == V2.Log.known || $claim == V2.Log.incompleteRecord || $claim == V2.Log.zeroBytes ||
           $claim == V2.Log.unsavedSignal || $claim == V2.Log.fullWindow || $claim == V2.Log.invalidFirst ||
@@ -554,6 +556,19 @@ rustc --edition 2024 -Dwarnings --extern "base64=$b64" --extern "base64=${b64%.r
   "$skill/verify-base64.rs" -o verify-base64
 ./verify-base64
 
+mkdir Recent
+cp "$skill"/Recent/{Types,Funs}External.lean Recent/
+cp "$skill"/{RecentProof.lean,verify-recent.rs} .
+python3 "$skill/recent.py"
+rustc --edition 2024 -Dwarnings verify-recent.rs -o verify-recent
+./verify-recent
+extract Recent --start-from crate::_::new --start-from crate::get --start-from crate::insert --include core::iter::traits::iterator::Iterator::sum -- \
+  --crate-type lib --crate-name recent --edition 2024 -A dead_code recent.rs
+translate Recent TypesExternal Types FunsExternal Funs
+audit RecentProof V2.Recent.newest V2.Recent.longest V2.Recent.bounded V2.Recent.hit RecentProof.empty RecentProof.initial RecentProof.strings \
+  RecentProof.absent RecentProof.lookup RecentProof.query RecentProof.retained \
+  RecentProof.total RecentProof.evict RecentProof.publish RecentProof.Example.stale
+
 mkdir History
 cp "$skill"/History/{TypesExternal,FunsExternal}.lean History/
 cp "$skill/Commands.lean" .
@@ -702,6 +717,7 @@ import Output
 import Forwarding
 import Writer
 import Commands
+import RecentProof
 import Record
 import Payload
 import Search
@@ -728,6 +744,7 @@ cmp ws.rs "$repo/crates/server/src/ws.rs"
 cmp server-read.rs "$repo/crates/server/src/read.rs"
 cmp log.rs "$repo/crates/server/src/log.rs"
 cmp runner.rs "$repo/crates/server/src/registry/runner.rs"
+cmp cache.rs "$repo/crates/server/src/cache.rs"
 cmp commands.rs "$repo/crates/server/src/commands.rs"
 cmp terminal.rs "$repo/crates/ghostty-vt/src/terminal.rs"
 cmp session.rs "$repo/crates/server/src/session.rs"

@@ -29,7 +29,7 @@ rules=(
   Log SessionState Lifecycle MarkerFile Drain OutputLog
   Size
   Base64 Json Payload
-  Read
+  Read Recent
   Connection ControlJson
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin

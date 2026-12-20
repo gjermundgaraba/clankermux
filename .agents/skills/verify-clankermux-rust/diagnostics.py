@@ -18,6 +18,11 @@ reviewed = {
     "History": [
         ("entry::history::Commands::current", "rfind", deque, "TraitDefault"),
     ],
+    "Recent": [
+        ("recent::get", "position", deque, "TraitDefault"),
+        ("recent::insert", "map", deque, "TraitDefault"),
+        ("recent::insert", "sum", "core::iter::adapters::map::Map", "TraitDefault"),
+    ],
     "Packet": [
         ("proto::frame::owned_parts", "map", slice_iter, "TraitDefault"),
         ("proto::frame::owned_parts", "sum", "core::iter::adapters::map::Map", "TraitDefault"),

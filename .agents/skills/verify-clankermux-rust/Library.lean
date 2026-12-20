@@ -121,6 +121,21 @@ theorem cloneBytes (xs : List Std.U8) :
     (List.clone_spec (clone := liftFun1 core.clone.impls.CloneU8.clone) (l := xs) (by intros; rfl))
   rw [clone]; exact congrArg ok (Subtype.ext same)
 
+open ControlFlow in
+def Usize.sumFrom {I : Type _}
+    (it : core.iter.traits.iterator.Iterator I Std.Usize) (xs : I) (start : Std.Usize) : Result Std.Usize :=
+  loop (fun (cursor, acc) => do
+    let (x, tail) ← it.next cursor
+    match x with
+    | none => ok (done acc)
+    | some n => do
+      let sum ← acc + n
+      ok (cont (tail, sum))) (xs, start)
+
+def Usize.Insts.CoreIterTraitsAccumSumUsize.sum {I : Type _}
+    (it : core.iter.traits.iterator.Iterator I Std.Usize) (xs : I) : Result Std.Usize :=
+  Usize.sumFrom it xs 0#usize
+
 noncomputable section
 open core.ops.function core.iter.traits.iterator
 

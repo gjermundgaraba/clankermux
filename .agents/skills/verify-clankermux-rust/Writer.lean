@@ -60,7 +60,7 @@ def lengths : core.iter.traits.iterator.Iterator Counts Std.Usize :=
     (core.iter.traits.iterator.IteratorSliceIter Bytes)
     owned_parts.closure.Insts.CoreOpsFunctionFnMutTupleShared0VecU8Usize
 
-def count (it : Cursor) (acc : Std.Usize) := Packed.sumFrom lengths ⟨it, ()⟩ acc
+def count (it : Cursor) (acc : Std.Usize) := Usize.sumFrom lengths ⟨it, ()⟩ acc
 
 private theorem nextLength (it : Cursor) :
     ∃ t, lengths.next ⟨it, ()⟩ = ok ((pending it).head?.map alloc.vec.Vec.len, ⟨t, ()⟩) ∧
@@ -81,7 +81,7 @@ theorem sumParts (xs : List Bytes) (it : Cursor) (a : Std.Usize) (rest : pending
   | nil =>
     obtain ⟨t, step, _⟩ := nextLength it
     rw [rest] at step
-    rw [count, Packed.sumFrom, loop.eq_def]
+    rw [count, Usize.sumFrom, loop.eq_def]
     simp [step, payload]
   | cons x xs ih =>
     obtain ⟨t, step, tail⟩ := nextLength it
@@ -92,7 +92,7 @@ theorem sumParts (xs : List Bytes) (it : Cursor) (a : Std.Usize) (rest : pending
     simp at shape
     obtain ⟨n, next, val⟩ := ih t b tail (by simp [payload, shape]; omega)
     refine ⟨n, ?_, by simp [val, shape, payload, Nat.add_assoc]⟩
-    rw [count, Packed.sumFrom, loop.eq_def]
+    rw [count, Usize.sumFrom, loop.eq_def]
     simp [step, add]
     exact next
 
@@ -106,7 +106,7 @@ private theorem decideParts (k : proto.frame.FrameType) (ch : Std.U32) (parts : 
   obtain ⟨n, sum, value⟩ := sumParts parts.val ⟨parts, 0⟩ 0#usize
     (by simp [pending]) (by simp; omega)
   simp at value
-  have sum' : Packed.Usize.Insts.CoreIterTraitsAccumSumUsize.sum lengths ⟨⟨parts, 0⟩, ()⟩ = ok n := sum
+  have sum' : Usize.Insts.CoreIterTraitsAccumSumUsize.sum lengths ⟨⟨parts, 0⟩, ()⟩ = ok n := sum
   obtain ⟨capacity, add, _⟩ := specResult (UScalar.add_spec (x := 10#usize) (y := n) (by scalar_tac))
   unfold lengths at sum'
   obtain ⟨r, cast, yes, err⟩ := specResult (core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec n)
