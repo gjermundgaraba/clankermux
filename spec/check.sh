@@ -25,6 +25,7 @@ rules=(
   Journal Status Program Removal Report Attention Clock
   Writer Traffic
   Errors Access
+  Input Write
   SnapshotTransfer
   Log SessionState Lifecycle MarkerFile Drain OutputLog StreamSource
   Printable AttachmentEnd
