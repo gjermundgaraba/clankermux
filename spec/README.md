@@ -43,10 +43,18 @@ for the audit. If a law has no Rust proof, start the Rust cell with
 
 [The index check](Coverage.lean) runs in `spec/check.sh`. It checks the
 tables, local links, protocol headings and JSON exports, and looks up
-the named laws in the compiled v2 modules. The full Rust check also
-resolves the Rust theorems. Each theorem linked in either middle column
-must appear in the fresh axiom audits. Reviewers still check that the
-theorem proves the stated guarantee.
+the named laws in the compiled v2 modules. Register every Lean file under
+`V2/` in [build order](check.sh). Don't declare axioms there.
+
+In the [full Rust check](../.agents/skills/verify-clankermux-rust/check.sh),
+audit every public theorem you write in these modules exactly once, even
+without a coverage link or a Rust proof. This includes helpers outside
+the `V2` namespace. The checker skips private lemmas, projections and
+proofs with no separate source range for their name, such as derived
+instances.
+Reserve `V2.` for spec laws in the audits. The checker also resolves the
+linked Rust theorems and requires their audits. Reviewers still check
+what each theorem proves and any removal of a law.
 
 ## Binary frames
 
