@@ -36,18 +36,18 @@ def get [BEq K]
     (m : HashMap K V S A) (k : K) :=
   ok ((m.entries.find? fun e => e.1 == k).map Prod.snd)
 
-def insert
-    (_ : core.cmp.Eq Std.I64) (_ : core.hash.Hash Std.I64) (_ : core.hash.BuildHasher S H)
-    (m : HashMap Std.I64 V S A) (k : Std.I64) (v : V) :
-    Result (Option V × HashMap Std.I64 V S A) :=
+def insert [BEq K]
+    (_ : core.cmp.Eq K) (_ : core.hash.Hash K) (_ : core.hash.BuildHasher S H)
+    (m : HashMap K V S A) (k : K) (v : V) :
+    Result (Option V × HashMap K V S A) :=
   ok ((m.entries.find? fun e => e.1 == k).map Prod.snd,
     ⟨(k, v) :: m.entries.filter fun e => e.1 != k⟩)
 
-def remove
-    (_ : core.cmp.Eq Std.I64) (_ : core.hash.Hash Std.I64) (_ : core.hash.BuildHasher S H)
-    (_ : core.borrow.Borrow Std.I64 Std.I64) (_ : core.hash.Hash Std.I64) (_ : core.cmp.Eq Std.I64)
-    (m : HashMap Std.I64 V S A) (k : Std.I64) :
-    Result (Option V × HashMap Std.I64 V S A) :=
+def remove [BEq K]
+    (_ : core.cmp.Eq K) (_ : core.hash.Hash K) (_ : core.hash.BuildHasher S H)
+    (_ : core.borrow.Borrow K K) (_ : core.hash.Hash K) (_ : core.cmp.Eq K)
+    (m : HashMap K V S A) (k : K) :
+    Result (Option V × HashMap K V S A) :=
   ok ((m.entries.find? fun e => e.1 == k).map Prod.snd, ⟨m.entries.filter fun e => e.1 != k⟩)
 end std.collections.hash.map.HashMap
 
@@ -188,3 +188,10 @@ end gate
 def alloc.sync.Arc.downgrade {T A : Type} (_ : core.alloc.AllocatorClone A) (s : T) := ok (some s)
 def core.sync.atomic.AtomicU64Align8U64.new (v : Std.U64) := ok v
 def core.sync.atomic.AtomicU64Align8U64.fetch_add (v _ : Std.U64) (_ : core.sync.atomic.Ordering) := ok v
+
+def gate.retain_table {F S A : Type} (f : core.ops.function.Fn F (Std.U32 × gate.Handle) Bool)
+    (table : HashMap Std.U32 gate.Handle S A) (pred : F) : Result (HashMap Std.U32 gate.Handle S A) := do
+  let remaining ← table.entries.filterMapM fun row => do
+    let accepted ← f.call pred row
+    ok (if accepted then some row else none)
+  ok ⟨remaining⟩

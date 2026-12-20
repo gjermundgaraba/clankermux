@@ -214,6 +214,7 @@ audit() {
     if [[ $claim == OpenProof.fields || $claim == V2.Opening.Registry.wrap ||
           $claim == ReadProof.format || $claim == V2.Payload.uniqueErrors ||
           $claim == Wait.recordProjection ||
+          $claim == V2.Channels.rollover || $claim == V2.Channels.replaced ||
           $claim == V2.Publication.attentionChanged || $claim == V2.Publication.uniqueNames ||
           $claim == V2.Channel.endRace ||
           $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
@@ -230,7 +231,8 @@ audit() {
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
-    elif [[ $claim == WriterServeProof.distinctHandles || $claim == ActivationProof.actions || $claim == OpenProof.grow || $claim == V2.Activation.deferred ||
+    elif [[ $claim == WriterServeProof.distinctHandles || $claim == Slots.retained ||
+          $claim == ActivationProof.actions || $claim == OpenProof.grow || $claim == V2.Activation.deferred ||
           $claim == V2.Opening.expired || $claim == V2.Opening.noReport ||
           $claim == V2.Read.rejoinLines || $claim == ReadCharges.table ||
           $claim == Wait.SameArm.preserves || $claim == V2.Wait.exitWins || $claim == V2.Wait.floorBound ||
@@ -297,6 +299,7 @@ audit() {
           $claim == InputProof.stateFields || $claim == InputProof.unitFields || $claim == InputProof.distinctCallbacks ]]; then
       axioms="propext"
     elif [[ $claim == V2.Serve.urgent || $claim == WriterServeProof.bootstrap || $claim == OpenProof.attached || $claim == V2.Activation.fabricated || $claim == V2.Opening.future ||
+          $claim == V2.Channels.reopen ||
           $claim == V2.Opening.Registry.distinct || $claim == V2.Opening.Registry.live || $claim == V2.Opening.Registry.unique ||
           $claim == ReadDispatch.format || $claim == ReadIndex.injective ||
           $claim == V2.Command.Observed.missedRetained ||
@@ -703,6 +706,8 @@ cp "$skill"/{Access,Conn,Pending,Settings}.lean .
 json=$(metadata serde_json)
 extract Gate \
   --start-from crate::opened::finish \
+  --opaque crate::retain_table --start-from crate::_::withdraw --start-from crate::_::restore \
+  --start-from crate::_::store_handle --start-from crate::_::collect \
   --start-from crate::opened::create --start-from crate::registry_ids::initial --start-from crate::registry_ids::allocate --start-from crate::registry_ids::observed \
   --start-from crate::_::input --start-from crate::_::viewport --start-from crate::_::after_size \
   --start-from crate::_::end --start-from crate::selected --start-from crate::after_input \
@@ -1017,6 +1022,16 @@ audit Process OpenProof.{checked,verified,authorized,entered,opening,reservation
 audit Accepted OpenProof.{accepted,grow,resumeLater}
 audit Inbound OpenProof.{lookupId,selected,allowed,success,event,joined}
 audit OpeningExample OpenProof.Example.success
+
+cp "$skill"/{ChannelTable,ChannelRows,Replacement,ChannelReserve,ChannelFinish,ChannelRoute,ChannelInstall,ChannelReuse}.lean .
+audit ChannelTable Slots.{withdraw,put,keep,collect,gone,targeted,others}
+audit ChannelRows V2.Channels.{reopen,rollover,replaced,pendingJoin,collisionHolds} Slots.{slotView,erased,used,retained,removed}
+audit Replacement Slots.{reset,restart}
+audit ChannelReserve Slots.reserve
+audit ChannelFinish Slots.{issued,refused}
+audit ChannelRoute Slots.{beforeCall,route,ready}
+audit ChannelInstall Slots.{reserved,install}
+audit ChannelReuse Slots.{usable,occupied,joined}
 audit CleanBridge OpenProof.printable
 audit Publish ActivationProof.publish ActivationProof.deferred
 audit Beginning Beginning.parked Beginning.handoff
@@ -1293,6 +1308,9 @@ import Preflight
 import WriteProof
 import ChannelExample
 import ChannelSend
+import ChannelInstall
+import ChannelReuse
+import Replacement
 import DetachProof
 import MarkerFile
 import OutputLog
