@@ -381,6 +381,24 @@ Compare [event.py](event.py) and the generated journal.rs with [subscribe](../..
 
 [Library models](Model/FunsExternal.lean) assume an empty default deque, ordered iteration, string equality and cloneable writer identity. The filter threads iterator and predicate state. The mutable writer observer records calls instead of sending. Its remaining tokens count successful replay sends before the first refusal. It ignores diagnostic text. This checks neither locking nor delivery. An oversized reply can become an error after the decision without undoing subscription. The gate, numbering inside the encoded frame, page construction and later fan-out are separate obligations. Run [the event tests](../../../crates/server/tests/events.rs) and [status journey](../verify-clankermux/features/status.md) on the real connection.
 
+### Writer pressure and delivery
+
+[Writer.py](Writer.py) extracts the decisions in [connection.rs](../../../crates/server/src/connection.rs). Compare writer.rs and WriterModel/Funs.lean with both send paths, the high-water recheck, one receive and write, and the shutdown branch. The adapter exposes atomic reads, channel and socket results, overflow selection and timeout outcome. Check the order of charge, overflow notification and send, and the return on failed write before any credit or finish.
+
+| Claim | Check |
+| --- | --- |
+| `WriterProof.wireBytes` | Projecting the encoded frame into the queue preserves every byte and its position. |
+| `WriterProof.offer`, `overflowAccepted`, `last` | Ordinary sends charge the entire encoded frame before attempting enqueue. Crossing 256 KiB plus four times max_frame closes the writer and signals overflow, but that send can succeed. A final frame closes once without a charge. |
+| `WriterProof.recheck`, `write`, `shutdown` | Wait above 256 KiB. A successful ordinary write credits its length and requests a wake at or below the threshold. Selecting overflow skips the flush attempt. |
+| `V2.Writer.Traffic.accounted`, `noReopen`, `WriterProof.repeated` | Count repeated calls separately on one physical queue. Accepted frames occur in order among writes and pending frames. A refused send can leave a charge. A closed receiver can drain the earlier prefix but accepts nothing new. |
+| `WriterProof.replayRefusal` | Replay two or more retained frames with one successful enqueue before refusal. The [journal](Subscription.lean) attempts exactly two frames. Only the first is pending, but both count toward queued bytes. |
+
+Use a single serial order per physical writer, including calls from its clones. The list of tracked calls can omit other producers on that writer. `pending` means accepted but not successfully written. It includes the head after a failed socket write, even though the receiver already removed it and will not retry. Match observed counts, frame bytes, closing state and channel outcomes. The queue starts empty. Keep the counter plus each frame length and the overflow threshold in usize. The replay example starts at the replay loop, after the reply. It assumes the reply has drained and the writer has no outstanding charge. The journal byte limit keeps the two replay frames below the overflow threshold. The proof does not establish that competing atomic operations act as one step, that Tokio wakes a task, or that a peer receives a successful write.
+
+In [the writer proof](WriterProof.lean), replace each projected byte with zero or reverse the byte list. Either edit preserves the charge but must fail `wireBytes` for a frame such as [0, 255]. Restore the projection.
+
+In a disposable copy, change the overflow comparison in `Writer::send` from `>` to `>=`. Expect the source guard to stop the run. Regenerate just the WriterModel block from the changed connection.rs in a fresh check directory with the same dependencies. The offer proof must fail at equality. Restore the source and rerun the full check.
+
 ### Reconnect after more writes
 
 A resize can make a cursor too old even if every byte is available. Compare [OPEN, resume_session and pull](../../../crates/server/src/attach.rs) and the [live cursor](../../../crates/server/src/session.rs) with reconnect.rs and [the proofs](Reconnect.lean). [session.py](session.py) extracts the live expression alongside the viewport decisions, guarding the rest of session.rs once. [turn.py](turn.py) combines that expression with the resume projection, future-marker guard, retention expression and pre-loop gap branch. Inspect the omitted code when a digest changes. Continue means only that the gap check passed.

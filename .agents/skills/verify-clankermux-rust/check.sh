@@ -168,6 +168,7 @@ audit() {
           $claim == V2.MarkerFile.persisted ||
           $claim == V2.Lifecycle.plain || $claim == V2.Lifecycle.created || $claim == V2.Lifecycle.hidden ||
           $claim == V2.Read.defaults || $claim == Rendezvous.sameFrame ||
+          $claim == V2.Writer.interrupted || $claim == V2.Writer.Traffic.run ||
           $claim == Admission.errorName || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
@@ -191,6 +192,10 @@ audit() {
           $claim == V2.Lifecycle.repeated || $claim == V2.Lifecycle.keepsResult ||
           $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
           $claim == Pages.projection ||
+          $claim == V2.Writer.overflow_iff || $claim == V2.Writer.wake_iff ||
+          $claim == V2.Writer.Traffic.append || $claim == V2.Writer.Traffic.map ||
+          $claim == V2.Writer.Traffic.fifo || $claim == V2.Writer.Run.terminal ||
+          $claim == V2.Writer.Queue.sticky || $claim == WriterProof.wireBytes ||
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
           $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
           $claim == V2.Size.noResize || $claim == V2.Size.coalesce ||
@@ -208,6 +213,11 @@ audit() {
           $claim == V2.Lifecycle.pending || $claim == V2.Log.noAdvance || $claim == Rendezvous.readFrame ||
           $claim == V2.offsetRoundTrip || $claim == V2.offsetInverse || $claim == V2.shortOutput ||
           $claim == V2.wordRoundTrip || $claim == V2.bytesRoundTrip || $claim == seqPredicate ||
+          $claim == V2.Writer.trip || $claim == V2.Writer.Run.conservation ||
+          $claim == V2.Writer.Run.prefix || $claim == V2.Writer.Run.canWrite ||
+          $claim == V2.Writer.Traffic.accounted || $claim == V2.Writer.Traffic.noReopen ||
+          $claim == WriterProof.closed || $claim == WriterProof.last ||
+          $claim == WriterProof.interleaveLast ||
           $claim == V2.History.Genuine.mark || $claim == V2.History.Delivers.write ||
           $claim == V2.History.Delivers.mark || $claim == V2.History.Delivers.agree ||
           $claim == V2.SnapshotTransfer.Started.frontier || $claim == V2.SnapshotTransfer.InFlight.interrupt ||
@@ -344,6 +354,29 @@ audit Subscription V2.Journal.longest V2.Journal.emptySuffix V2.Journal.continuo
   V2.Journal.replayBeforeLive V2.Journal.restart V2.Journal.once V2.Journal.boundaries \
   Journal.history Journal.refinesCut Journal.replayCalls Journal.selection Journal.dispatch \
   Journal.Example.replayOrStop
+
+mkdir WriterModel
+cp "$skill/WriterModel/FunsExternal.lean" WriterModel/
+cp "$skill"/{WriterProof,TrafficProof,TrafficExample,JournalJoin}.lean .
+python3 "$skill/Writer.py"
+extract WriterModel \
+  --start-from crate::init --include proto::limits::cap \
+  --start-from crate::_::send --start-from crate::_::send_last --start-from crate::_::is_closed \
+  --start-from crate::_::over_high_water --start-from crate::_::recheck \
+  --start-from crate::write_queued --start-from crate::disconnect -- \
+  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" writer.rs
+translate WriterModel Types FunsExternal Funs
+audit WriterProof V2.Writer.overflow_iff V2.Writer.trip V2.Writer.wake_iff \
+  V2.Writer.Run.conservation V2.Writer.Run.prefix V2.Writer.Run.canWrite V2.Writer.interrupted \
+  WriterProof.wireBytes WriterProof.initial WriterProof.watermark WriterProof.pause WriterProof.recheck WriterProof.closed \
+  WriterProof.offer WriterProof.last WriterProof.exhausted WriterProof.write WriterProof.shutdown \
+  WriterProof.service WriterProof.transfer
+audit TrafficProof V2.Writer.Traffic.append V2.Writer.Traffic.map V2.Writer.Traffic.run \
+  V2.Writer.Traffic.fifo V2.Writer.Traffic.accounted V2.Writer.Run.terminal \
+  V2.Writer.Queue.sticky V2.Writer.Traffic.noReopen WriterProof.record WriterProof.encoded \
+  WriterProof.resolved WriterProof.interleave WriterProof.interleaveLast WriterProof.drainHead
+audit TrafficExample WriterProof.overflowAccepted WriterProof.repeated
+audit JournalJoin WriterProof.replayRefusal
 
 for file in PagesView PagesCopies PagesObservation PagesLoop Pages PagesDispatch; do
   lean -DwarningAsError=true -o "$file.olean" "$file.lean"
@@ -654,6 +687,8 @@ import Record
 import Payload
 import Search
 import Subscription
+import TrafficExample
+import JournalJoin
 import SnapshotTransferProof
 import Rows
 import ResizeControl

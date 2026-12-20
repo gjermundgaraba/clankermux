@@ -23,6 +23,7 @@ rules=(
   Wait Command
   Stream
   Journal Status
+  Writer Traffic
   Errors Access
   SnapshotTransfer
   Log SessionState Lifecycle MarkerFile Drain OutputLog
