@@ -7,7 +7,6 @@ use std::io::Write;
 
 fn main() {
     json_chars();
-    closed_reasons();
     catalog_frames();
     for byte in 0..=u8::MAX {
         let expected = FrameType::ALL.iter().find(|&&t| t as u8 == byte);
@@ -49,10 +48,39 @@ fn main() {
     }
 }
 
-fn closed_reasons() {
+fn event_names(output: &mut std::fs::File) {
+    macro_rules! names {
+        ($ty:ident, $($value:ident),+) => {{
+            let cases = [$(proto::$ty::$value),+];
+            let sent = json!(cases);
+            assert_eq!(serde_json::from_value::<Vec<proto::$ty>>(sent.clone()).unwrap(), cases);
+            sent
+        }};
+    }
+    let names = json!([
+        names!(
+            StatusReason,
+            Report,
+            Clear,
+            Prompt,
+            Exit,
+            Restore,
+            Evicted,
+            Ack
+        ),
+        names!(ProgressState, Remove, Set, Error, Indeterminate, Pause),
+        closed_reasons(),
+        names!(ProgramState, Idle, Working, Done, Blocked, Error),
+        proto::ProgramState::ACKABLE,
+    ]);
+    writeln!(output, "{names}").unwrap();
+}
+
+fn closed_reasons() -> Value {
     use proto::ClosedReason::{Closed, Detached, Removed, Stopping};
 
-    for reason in [Closed, Removed, Stopping, Detached] {
+    let reasons = [Closed, Removed, Stopping, Detached];
+    for reason in reasons {
         let name = match reason {
             Closed => "closed",
             Removed => "removed",
@@ -64,6 +92,7 @@ fn closed_reasons() {
         let decoded: proto::ClosedReason = serde_json::from_value(json!(name)).unwrap();
         assert_eq!(decoded, reason, "{name} deserialization");
     }
+    json!(reasons)
 }
 
 fn json_chars() {
@@ -576,6 +605,7 @@ fn catalog_frames() {
     let vectors: Value =
         serde_json::from_slice(&std::fs::read("vectors/messages.json").unwrap()).unwrap();
     session_replies(&vectors, &mut output);
+    event_names(&mut output);
     handshake(&mut output);
     let mut call = |method: &str, params: Value, result: Value| {
         let sent = Request {

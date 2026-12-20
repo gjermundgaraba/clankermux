@@ -17,7 +17,7 @@ theorem checked (s : Slice Std.U8) (oracle : delivery.Decode) :
   cases h : String.fromUTF8? (delivery.bytes s) <;> cases j : oracle s
   all_goals try rename_i item; rcases item with ⟨r, m⟩
   all_goals
-    simp [delivery.detached, classify, V2.Detach.detached, delivery.decode_object, delivery.core.str.converts.from_utf8,
+    simp [delivery.detached, classify, V2.Detach.detached, V2.AttachmentEnd.Reason.name, delivery.decode_object, delivery.core.str.converts.from_utf8,
       j, h, core.result.Result.ok, delivery.core.option.Option.Insts.CoreOpsTry_traitTry.branch,
       core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,
       alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq,

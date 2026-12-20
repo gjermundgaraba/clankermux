@@ -2,6 +2,7 @@ import ReportProof
 import PagesObservation
 import PublicationSources
 import AttentionProof
+import V2.StatusEvents
 
 open Aeneas Aeneas.Std Result
 open ProgramProof
@@ -132,6 +133,18 @@ private theorem batch {id : String} {sent : List Event} {changes : List V2.Statu
       obtain ⟨x, e', c'⟩ := eventView head
       obtain ⟨xs, a, b⟩ := ih tail
       exact ⟨x :: xs, by simp [e', a], by simp [c', b]⟩
+
+theorem validEvents {id : String} {sent : List Event} {changes : List V2.StatusChange}
+    (same : sent.map (ProgramProof.status id) = changes.map some)
+    (valid : V2.Publication.ValidChanges changes) :
+    ∃ xs : List entry.proto.message.Event, sent.map event = xs.map some ∧
+      ∀ x ∈ xs, (Publication.project x).valid := by
+  obtain ⟨xs, sent', projected⟩ := batch same
+  refine ⟨xs, sent', fun x member => ?_⟩
+  have h := List.mem_map_of_mem (f := Publication.project) member
+  rw [projected] at h
+  obtain ⟨change, source, eq⟩ := List.mem_map.mp h
+  exact eq ▸ valid id change source
 
 open entry.journal.publication
 

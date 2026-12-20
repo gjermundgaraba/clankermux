@@ -96,11 +96,11 @@ theorem opening (s : journal.publication.Attached) (id : Std.U64) (o : journal.p
 def ending : End → V2.Publication.End
   | .Disconnected => .disconnected
   | .Frame (.Error e _) => .error (error e)
-  | .Frame (.Closed c) => match c.reason with
+  | .Frame (.Closed c) => .closed (match c.reason with
     | .Closed => .closed
     | .Removed => .removed
     | .Stopping => .stopping
-    | .Detached => .detached
+    | .Detached => .detached)
 
 theorem closing (t : journal.publication.Task) (s : proto.message.Session) (cause : End) :
     ∃ next, t.closed cause s = ok next ∧ next.id = t.id ∧
@@ -111,7 +111,7 @@ theorem closing (t : journal.publication.Task) (s : proto.message.Session) (caus
   rcases cause with _ | (⟨_ | _ | _ | _, msg⟩ | ⟨code, msg⟩) <;>
     simp [journal.publication.Task.closed, Pending.emit, VecDeque.push_back,
       alloc.string.String.Insts.CoreCloneClone.clone, closed_text, codes, text, project,
-      V2.Publication.close, ending, V2.Publication.End.reason, Pages.project]
+      V2.Publication.close, ending, V2.Publication.End.reason, V2.AttachmentEnd.Reason.name, Pages.project]
 
 def summary (a : Announced) : V2.Publication.Announcement :=
   ⟨a.title, a.pwd, a.attention.map Pages.attention, a.command.map Pages.command⟩

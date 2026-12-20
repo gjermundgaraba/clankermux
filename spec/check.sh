@@ -39,7 +39,7 @@ rules=(
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
   SnapshotCapture
   Opening RegistryIds Registration Activation
-  EventKind Publication PublicationEffects PublicationOffsets
+  EventKind Publication PublicationEffects PublicationOffsets StatusEvents
   ErrorJson Discovery Writing
   PayloadFields SessionShape
 )

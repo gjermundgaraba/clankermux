@@ -4,6 +4,8 @@ inductive ProgramState where
   | idle | working | done | blocked | error
   deriving DecidableEq, Repr
 
+def ProgramState.all : List ProgramState := [.idle, .working, .done, .blocked, .error]
+
 structure StatusRecord where
   id : String
   state : ProgramState
@@ -32,6 +34,15 @@ structure Attention where
 inductive StatusReason where
   | report | clear | prompt | exit | restore | evicted | ack
   deriving DecidableEq, Repr
+
+def StatusReason.name : StatusReason → String
+  | .report => "report"
+  | .clear => "clear"
+  | .prompt => "prompt"
+  | .exit => "exit"
+  | .restore => "restore"
+  | .evicted => "evicted"
+  | .ack => "ack"
 
 inductive StatusChange where
   | changed (record : StatusRecord) (reason : StatusReason)
