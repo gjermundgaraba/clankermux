@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing method classes or permissions, ErrorCode, KEEPS_ATTACHMENT, Event (including variant order), Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, default limits, protocol constants, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, frame parsing, FrameDecoder, standard base64, JSON shape, json_char_len, ViewportWire conversions, the binary output layout or any part of crates/ghostty-vt/src/terminal.rs, crates/server/src/ws.rs, crates/server/src/connection.rs, crates/server/src/control.rs, crates/server/src/attach.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing method classes or permissions, ErrorCode, KEEPS_ATTACHMENT, Event (including variant order), Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, default limits, protocol constants, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, frame parsing, FrameDecoder, standard base64, JSON shape, json_char_len, ViewportWire conversions, the binary output layout or any part of crates/ghostty-vt/src/terminal.rs, crates/server/src/ws.rs, crates/server/src/connection.rs, crates/server/src/control.rs, crates/server/src/attach.rs, crates/server/src/cache.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -28,6 +28,7 @@ On each change run:
 - [Connection permissions and attachment errors](Access.lean).
 - [Stream retention and reads](Proof.lean), [one replay turn](Frames.lean), [batches](Batch.lean), [native cursors](Native.lean), [bootstrap dispatch](Bootstrap.lean) and [reconnect after writes](Reconnect.lean).
 - [Wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [literal matches](Literal.lean) and [wait search](Search.lean).
+- [Read and snapshot caches](#read-and-snapshot-caches).
 - [Plain tail prefixes](Tail.lean), [follow cursors](Follow.lean), [session and command lifetime](Life.lean), [command exit files](MarkerFile.lean), [command output](OutputLog.lean), [command selection](Commands.lean), [viewport decisions](#viewport-decisions) and [event subscriptions](Subscription.lean).
 - [Session pages](Pages.lean), [label, inspect and first subscription page](PagesDispatch.lean).
 - [Event publication](Publication.lean) and [terminal effects](PublicationEffects.lean).
@@ -207,6 +208,29 @@ Both live proofs require the prior scanned offset at or before the end, the stre
 [Read.select and Read.formatOf](Rows.lean) check [the selection rules](../../../spec/V2/Read.lean) for every typed ReadParams. `V2.Read.defaults` gives plain text and the screen with no extra lines. `V2.Read.scrollbackOnly` forbids explicit scrollback, including zero, on every other scope.
 
 [read.py](read.py) extracts [Rows::of and the format binding in read](../../../crates/server/src/read.rs). The adapter returns that binding. Check both uses of unwrap_or_default, the two generated Default implementations and the u32 to usize cast in Model/Funs.lean. Check the invalid_request code, not the diagnostic text: the string conversion model discards it. The digest guards the caller outside those selections. The proof does not select terminal contents, establish availability or cover the cache.
+
+### Read and snapshot caches
+
+A hit needs the same key and revision. A stale lookup removes the entry. A hit leaves the queue in insertion order: reading an old value does not keep it from eviction. An oversize insertion returns the new value without replacing anything.
+
+The [registry](../../../crates/server/src/registry.rs) keeps two separate caches. [Reads](../../../crates/server/src/read.rs) use a ReadKey and charge the encoded JSON byte length. [Snapshots](../../../crates/server/src/session.rs) use the session ID and charge the byte vector’s capacity. The [model](../../../spec/V2/Recent.lean) describes this server policy, not a wire requirement. `V2.Recent.longest` shows that every suffix fitting both limits survives eviction after removing the old key.
+
+[RecentProof](RecentProof.lean) checks the [cache methods](../../../crates/server/src/cache.rs):
+
+- `RecentProof.initial` checks that the unmodified constructor returns an empty queue within both bounds. The mutex model delegates its default value to the deque.
+- `RecentProof.query` checks the value and the next queue, including removal. `RecentProof.absent` and `RecentProof.lookup` distinguish the missing key from the first matching key.
+- `RecentProof.publish` checks the return value and the full queue after replacement, summing charges and evicting until both limits hold.
+- `RecentProof.Example.stale` threads the returned queues through creation, insertion, an oversize replacement attempt, a hit on the old revision, a mismatched revision and a final miss on the old revision.
+
+Start each transition with the deque at successful lock acquisition, including any intervening writes. [The adapter](recent.py) replaces the receiver and lock line with that mutable deque. For insertions over 8 MiB the deque is untouched and no lock is needed. Aeneas loses the mutation behind the shared receiver for get and rejects insert. [The native comparison](verify-recent.rs) runs both versions and compares every return and queue in order.
+
+`RecentProof.strings` verifies key equality for modeled strings. Other keys, including ReadKey, must supply that law. A revision mismatch removes a stale entry. Reusing both key and revision across session lifetimes would instead return the old value. The cache cannot enforce [session ID non-reuse](../../../PROTOCOL.md#session). Each transition assumes a queue within eight entries and 8 MiB and successful library operations within their checked bounds.
+
+The library models deque order, not allocation or physical layout, and Arc contents, not reference counts. Recheck the three default iterator calls in Recent.llbc: position and map on the deque iterator, sum on Map. The translated sum calls the [same checked usize loop](Library.lean) as the frame encoder. The check does not prove locking, poison handling, freshness of a caller’s key or revision, or the meaning of the cached bytes.
+
+To check the lock boundary, run the Recent extraction on an unmodified copy of cache.rs with one root, `crate::_::get` or `crate::_::insert`. The former discards the updated queue from remove. The latter fails at the eviction loop.
+
+To challenge stale removal, replace `entries.remove(index);` with `let _ = entries.get(index);` in a scratch cache.rs. Check that the whole-file digest rejects the change. After reviewing and updating only the scratch digest, generate recent.rs and restore the original cache.rs for the native comparison. It should fail on the mismatched revision. Separately translate the changed recent.rs and run the unchanged proof. `RecentProof.lookup` should fail because the returned queue still contains the stale entry.
 
 ### Plain tail prefixes
 
@@ -595,7 +619,7 @@ Does the writer append every byte in order and encode the total payload length? 
 
 [The adapter](parts.py) copies the protocol sources into scratch and appends a public twin of [the private writer](../../../crates/proto/src/frame.rs). Only its name, visibility and argument type change: `&[&[u8]]` becomes `&[Vec<u8>]`. Compare both bodies byte for byte. [Check the LLBC](diagnostics.py) for both iterator receivers, both wrappers' dispatch and the calls in both bodies. The closure changes from slice length to vector length. The final append gains a vector dereference. Those checks do not prove observational equivalence for the borrowed Rust function.
 
-Inspect Packet/Funs.lean. The actual translated map closure computes each length. [The sum contract](Packet/FunsExternal.lean) starts at zero, asks the translated iterator for each element and uses checked usize addition. It does not model a particular standard library fold optimization. The header call uses the [direct translation](Protocol.lean), not a second header model. The final loop uses the supplied iterator, vector dereference, byte clone and vector extension.
+Inspect Packet/Funs.lean. The actual translated map closure computes each length. [The shared sum contract](Library.lean) starts at zero, asks the translated iterator for each element and uses checked usize addition. It does not model a particular standard library fold optimization. The header call uses the [direct translation](Protocol.lean), not a second header model. The final loop uses the supplied iterator, vector dereference, byte clone and vector extension.
 
 - `Writer.sumParts` and `Writer.appendParts` work from an arbitrary iterator position and running total or output prefix. `Writer.emit` proves the exact header and concatenated bytes when the payload fits u32. Above u32, `Writer.tooLong` proves the translated result is `fail .panic`. In the current translation, `expect` receives a failed conversion.
 - Require ten plus the full payload length to fit usize. Assume allocation and reservation succeed, including the reservation **before** the u32 check. Aeneas models `Vec::with_capacity` as an empty vector. The proof does not observe the reservation or cover capacity limits, allocator failure, usize overflow or a release build's wrapping arithmetic.
