@@ -1,3 +1,4 @@
+import Iterators
 import PagesCopies
 
 open Aeneas Aeneas.Std Result entry pages
@@ -18,18 +19,8 @@ noncomputable abbrev mapper :=
 private theorem walk (s : Slice Attachment) (i : Nat) (acc : List proto.message.AttachmentInfo) :
     alloc.vec.FromIteratorVec.iterToList mapper ⟨⟨s, i⟩, ()⟩ acc =
       ok (acc.reverse ++ (s.val.drop i).map viewer) := by
-  rw [alloc.vec.FromIteratorVec.iterToList]
-  by_cases h : i < s.val.length
-  · have ih := walk s (i + 1) (viewer s.val[i] :: acc)
-    simp [mapper, core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next,
-      core.slice.iter.IteratorSliceIter.next, h, CoreOpsFunctionFnMutTupleShared0AttachmentAttachmentInfo,
-      CoreOpsFunctionFnMutTupleShared0AttachmentAttachmentInfo.call_mut, attach]
-    rw [List.drop_eq_getElem_cons (l := s.val.map viewer) (by simpa using h)]
-    simpa [mapper, CoreOpsFunctionFnMutTupleShared0AttachmentAttachmentInfo] using! ih
-  ·
-    simp [mapper, core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next,
-      core.slice.iter.IteratorSliceIter.next, h, List.drop_eq_nil_of_le (Nat.le_of_not_gt h)]
-termination_by s.val.length - i
+  exact IteratorProof.mapSlice CoreOpsFunctionFnMutTupleShared0AttachmentAttachmentInfo viewer
+    (by simp [CoreOpsFunctionFnMutTupleShared0AttachmentAttachmentInfo.call_mut, attach]) s i acc
 
 def viewers (a : alloc.vec.Vec Attachment) : alloc.vec.Vec proto.message.AttachmentInfo :=
   .from (a.val.map viewer) (by simp)

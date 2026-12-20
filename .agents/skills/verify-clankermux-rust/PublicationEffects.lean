@@ -5,6 +5,7 @@ open Aeneas Aeneas.Std Result entry entry.journal.publication
 open alloc.collections.vec_deque alloc.vec.into_iter
 
 namespace Publication
+open IteratorProof
 
 def adds (s : Effects) (n : Notice) (out : Result Effects) : Prop :=
   ∃ t, out = ok t ∧ t.changed = s.changed ∧ t.offset = s.offset ∧

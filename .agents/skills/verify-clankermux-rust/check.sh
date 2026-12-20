@@ -38,7 +38,7 @@ inputs() (
 inputs > "$out/inputs"
 
 spec/check.sh "$out"
-cp crates/server/src/{stream,attach,control,wait,vt,registry,session,commands,log,ws,registry/runner}.rs "$out/"
+cp crates/server/src/{stream,attach,control,wait,vt,registry,session,records,commands,log,ws,registry/runner}.rs "$out/"
 cp crates/server/src/connection.rs "$out/server-connection.rs"
 cp crates/server/src/cache.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
@@ -61,6 +61,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/history.py"
   python3 "$skill/log.py"
   python3 "$skill/event.py"
+  python3 "$skill/status.py"
   python3 "$skill/pages.py"
   python3 "$skill/publication.py"
   python3 "$skill/read.py"
@@ -195,7 +196,7 @@ audit() {
           $claim == V2.Lifecycle.savedUsesDisk || $claim == V2.Lifecycle.unsavedAfterRetire ||
           $claim == V2.Lifecycle.repeated || $claim == V2.Lifecycle.keepsResult ||
           $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
-          $claim == Pages.projection ||
+          $claim == Pages.projection || $claim == ProgramProof.projection ||
           $claim == V2.Writer.overflow_iff || $claim == V2.Writer.wake_iff ||
           $claim == V2.Writer.Traffic.append || $claim == V2.Writer.Traffic.map ||
           $claim == V2.Writer.Traffic.fifo || $claim == V2.Writer.Run.terminal ||
@@ -235,6 +236,7 @@ audit() {
           $claim == V2.Pages.progress || $claim == V2.Pages.firstException ||
           $claim == V2.Publication.afterRemoval || $claim == V2.Publication.bells ||
           $claim == V2.Publication.complete ||
+          $claim == V2.Program.restoredLimit || $claim == ProgramProof.discarded ||
           $claim == Journal.nextNumbers || $claim == V2.Journal.longest ||
           $claim == V2.Journal.continuous || $claim == V2.Journal.replayBeforeLive ]]; then
       axioms="propext, Quot.sound"
@@ -382,7 +384,8 @@ audit TrafficProof V2.Writer.Traffic.append V2.Writer.Traffic.map V2.Writer.Traf
 audit TrafficExample WriterProof.overflowAccepted WriterProof.repeated
 audit JournalJoin WriterProof.replayRefusal
 
-for file in PagesView PagesCopies PagesObservation PagesLoop Pages PagesDispatch; do
+cp "$skill/Iterators.lean" .
+for file in Iterators PagesView PagesCopies PagesObservation PagesLoop Pages PagesDispatch; do
   lean -DwarningAsError=true -o "$file.olean" "$file.lean"
 done
 audit PagesExample V2.fitting_le V2.truncate_le V2.maximal \
@@ -706,6 +709,23 @@ audit Drain V2.OutputLog.{deadline,failedWrite,chunkRaw,prefixLength,outputRaw,t
 audit OutputLog V2.OutputLog.unsaved OutputLog.wait OutputLog.managed OutputLog.created OutputLog.retirement \
   OutputLog.Example.failedLog OutputLog.Example.flushFailure OutputLog.Example.race
 
+mkdir Status
+cp "$skill"/Status/{TypesExternal,FunsExternal}.lean Status/
+cp "$skill"/{ProgramProof,AckProof}.lean .
+extract Status \
+  --include core::option::_::and_then \
+  --include core::option::_::branch --include core::bool::_::then_some \
+  --include core::option::_::clone \
+  --start-from crate::edit --start-from crate::_::restored --start-from crate::_::tick \
+  --opaque crate::_::announce --include core::option::_::unwrap_or_default \
+  --include core::option::_::is_none_or --include proto::message::_::clone -- \
+  --crate-name statuscheck --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" status.rs
+translate Status TypesExternal Types FunsExternal Funs
+audit ProgramProof V2.Program.noFreshReport V2.Program.ackOnce V2.Program.stored \
+  V2.Program.restoredLimit ProgramProof.clone ProgramProof.acknowledge ProgramProof.insert \
+  ProgramProof.discarded ProgramProof.load ProgramProof.restoredAck ProgramProof.projection
+audit AckProof ProgramProof.sessionAck ProgramProof.controlAck ProgramProof.restore ProgramProof.Example.restoreAck
+
 lean -DwarningAsError=true --stdin <<'LEAN'
 import Pending
 import Conn
@@ -733,6 +753,7 @@ import MarkerFile
 import OutputLog
 import PagesDispatch
 import PublicationPieces
+import AckProof
 LEAN
 
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
@@ -747,6 +768,7 @@ cmp runner.rs "$repo/crates/server/src/registry/runner.rs"
 cmp cache.rs "$repo/crates/server/src/cache.rs"
 cmp commands.rs "$repo/crates/server/src/commands.rs"
 cmp terminal.rs "$repo/crates/ghostty-vt/src/terminal.rs"
+cmp records.rs "$repo/crates/server/src/records.rs"
 cmp session.rs "$repo/crates/server/src/session.rs"
 cmp registry.rs "$repo/crates/server/src/registry.rs"
 cmp wait.rs "$repo/crates/server/src/wait.rs"

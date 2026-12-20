@@ -1,3 +1,4 @@
+import Iterators
 import Publication
 import PagesCopies
 
@@ -8,25 +9,7 @@ namespace Publication
 
 def append (p : Pending) (xs : List Event) : Pending := {p with items := p.items ++ xs}
 
-
-open alloc.vec.into_iter
-
-theorem intoIter {T : Type} (v : alloc.vec.Vec T) :
-    alloc.vec.IntoIteratorVec.into_iter v = ok (show IntoIter T from v) := by rfl
-
-theorem nextEmpty {T : Type} (v : IntoIter T) (h : v.val = []) :
-    IteratorIntoIter.next v = ok (none, v) := by
-  unfold IteratorIntoIter.next
-  split <;> simp_all
-
-def iterOf {T : Type} (xs : List T) (fits : xs.length ≤ Std.Usize.max) : IntoIter T :=
-  alloc.vec.Vec.from xs fits
-
-theorem nextSome {T : Type} (v : IntoIter T) {x : T} {xs : List T}
-    (h : v.val = x :: xs) (fits : xs.length ≤ Std.Usize.max) :
-    IteratorIntoIter.next v = ok (some x, iterOf xs fits) := by
-  unfold IteratorIntoIter.next
-  split <;> simp_all [iterOf]
+open IteratorProof alloc.vec.into_iter
 
 private theorem loopAll (xs : IntoIter Event) (p : Pending) :
     Pending.emit_all_loop xs p = ok (append p xs.val) := by

@@ -5,6 +5,7 @@ open Aeneas Aeneas.Std Result entry entry.journal.publication
 open alloc.vec.into_iter core.iter core.iter.traits.iterator core.iter.adapters
 
 namespace Publication.Offsets
+open IteratorProof
 
 abbrev Item := Std.U64 × Notice
 
