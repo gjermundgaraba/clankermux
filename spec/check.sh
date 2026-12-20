@@ -27,6 +27,7 @@ rules=(
   Errors Access
   SnapshotTransfer
   Log SessionState Lifecycle MarkerFile Drain OutputLog StreamSource
+  Printable AttachmentEnd
   Size
   Base64 Json Payload
   Read Recent

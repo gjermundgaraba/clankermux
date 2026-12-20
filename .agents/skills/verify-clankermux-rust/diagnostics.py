@@ -16,6 +16,11 @@ reviewed = {
     "Gate": [
         ("gate::Connection::permits", "any", "std::collections::hash::map::Values", "TraitDefault"),
     ],
+    "AttachmentEndModel": [
+        ("closing::Session::attachments_finished", "all", slice_iter, "TraitImpl"),
+        ("closing::session::printable", "map", "core::str::iter::Chars", "TraitDefault"),
+        ("closing::session::printable", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
+    ],
     "B64": [
         ("base64::encode::add_padding", "next", "core::ops::range::Range", "TraitImpl"),
     ],

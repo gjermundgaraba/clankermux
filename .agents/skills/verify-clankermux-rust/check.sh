@@ -208,6 +208,9 @@ audit() {
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
           $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
           $claim == V2.StreamSource.resizeBatch ||
+          $claim == V2.AttachmentEnd.oneWinner || $claim == V2.AttachmentEnd.automaticGrace ||
+          $claim == V2.AttachmentEnd.grace || $claim == V2.AttachmentEnd.alreadyRemoved ||
+          $claim == V2.AttachmentEnd.rejoin ||
           $claim == V2.Size.noResize || $claim == V2.Size.coalesce ||
           $claim == V2.SnapshotTransfer.During.conserves || $claim == SnapshotTransferProof.wireBytes ||
           $claim == V2.Publication.catalog || $claim == V2.Publication.kindIndex ||
@@ -231,6 +234,9 @@ audit() {
           $claim == WriterProof.interleaveLast ||
           $claim == V2.History.Genuine.mark || $claim == V2.History.Delivers.write ||
           $claim == V2.History.Delivers.mark || $claim == V2.History.Delivers.agree ||
+          $claim == V2.AttachmentEnd.selected || $claim == V2.AttachmentEnd.immediate ||
+          $claim == V2.AttachmentEnd.explicitGrace || $claim == V2.AttachmentEnd.terminal ||
+          $claim == AttachmentEnd.elapsed || $claim == AttachmentEnd.closeRequest ||
           $claim == V2.StreamSource.run_append || $claim == V2.StreamSource.sealed ||
           $claim == V2.StreamSource.initial || $claim == V2.StreamSource.preserve ||
           $claim == V2.StreamSource.valid || $claim == V2.StreamSource.streamBytes ||
@@ -773,12 +779,33 @@ audit Shell \
   Shell.primary Shell.callbacks Shell.delivery Shell.flushTurn Shell.batchAfterLoad Shell.persistedAfterLoad \
   Shell.callbackHistory Shell.Example.history Shell.Example.reducedLimit
 
+mkdir AttachmentEndModel
+cp "$skill"/AttachmentEndModel/{TypesExternal,FunsExternal}.lean AttachmentEndModel/
+cp "$skill/AttachmentEnd.lean" .
+python3 "$skill/AttachmentEnd.py"
+extract AttachmentEndModel --start-from crate::_::attachments_finished \
+  --start-from crate::_::close_attachments --start-from crate::_::close_finished_attachments \
+  --start-from crate::remove --start-from crate::gate --start-from crate::stop --start-from crate::timer \
+  --start-from crate::grace --start-from crate::missing \
+  --start-from crate::close --start-from crate::error --start-from crate::winner --start-from crate::surplus \
+  --start-from crate::_::received --start-from crate::reason --start-from crate::lookup --start-from crate::detached \
+  --start-from crate::session::printable --include core::option::_::map_or --include core::option::_::is_some_and \
+  --include proto::message::_::eq --include proto::limits::cap -- \
+  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" closing.rs
+translate AttachmentEndModel TypesExternal Types FunsExternal Funs
+audit AttachmentEnd \
+  V2.AttachmentEnd.{oneWinner,closeFirst,terminal,controlExample,detachFound,selected,immediate} \
+  V2.AttachmentEnd.{explicitGrace,automaticGrace,grace,alreadyRemoved,rejoin} \
+  AttachmentEnd.{allFinished,closeFinished,closeAll,gate,requested,stopped,retired,elapsed,cleanup} \
+  AttachmentEnd.{closeRequest,received,registryId,reasonLimit,cleaned,search,detached}
+
 lean -DwarningAsError=true --stdin <<'LEAN'
 import Pending
 import Conn
 import Reconnect
 import Bootstrap
 import StreamSourceProof
+import AttachmentEnd
 import StreamProof
 import Decode
 import Output
