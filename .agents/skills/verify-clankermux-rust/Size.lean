@@ -272,7 +272,7 @@ theorem close (s : Session) (id : Std.U64) (fresh : s.trace.target = none) :
       simp [target, hr, hp, policyTarget, plain] at ht
     subst t; exact ⟨rfl, rfl⟩
 
-private theorem cloned (p : proto.message.Profile) :
+theorem profileCopy (p : proto.message.Profile) :
     proto.message.Profile.Insts.CoreCloneClone.clone p = ok p := by
   rcases p with ⟨f, b, c, s⟩
   cases f <;> cases b <;> cases c <;> cases s <;>
@@ -309,7 +309,7 @@ private theorem applySteps (s : Session) (l : Live) (r : proto.message.Viewport)
   simp only [Session.apply_report, live, core.option.Option.take, wasRecorded,
     bind_ok, active, core.option.Option.is_some, Session.size, prepared]
   cases pr : r.profile <;> cases src <;> cases h : s.size_policy <;>
-    simp [Session.decide, core.slice.Slice.iter, alloc.vec.Vec.deref, core.bool.Bool.then_some, fresh, Session.set_profile, cloned, different, Session.resize_to, lift,
+    simp [Session.decide, core.slice.Slice.iter, alloc.vec.Vec.deref, core.bool.Bool.then_some, fresh, Session.set_profile, profileCopy, different, Session.resize_to, lift,
       core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any,
       Session.apply_report.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0AttachmentBool.call_mut,
       Session.decide.closure.Insts.CoreOpsFunctionFnMutTupleShared0AttachmentBool.call_mut]

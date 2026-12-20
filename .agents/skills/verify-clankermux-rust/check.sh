@@ -71,6 +71,9 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/status.py"
   python3 "$skill/pages.py"
   python3 "$skill/SnapshotCapture.py"
+  python3 "$skill/Activation.py"
+  python3 "$skill/registry_ids.py"
+  python3 "$skill/opening.py"
   python3 "$skill/publication.py"
   python3 "$skill/read.py"
 )
@@ -112,6 +115,11 @@ cp "$skill"/Pages*.lean "$skill"/Publication*.lean .
 cat "$skill/Publications/TypesExternal.lean" >> Model/TypesExternal.lean
 cat "$skill/Publications/FunsExternal.lean" >> Model/FunsExternal.lean
 extract Model \
+  --opaque crate::opening::printable --include core::option::_::as_deref --include core::option::_::is_some_and \
+  --start-from crate::opening::_::decode --start-from crate::opening::_::validate --start-from crate::opening::_::reserve \
+  --start-from crate::opening::capacity --start-from crate::opening::report --start-from crate::opening::_::send_attached \
+  --start-from crate::opening::register --start-from crate::opening::offer --start-from crate::opening::_::start \
+  --start-from crate::activation::begin --start-from crate::activation::_::commit_chunk --start-from crate::activation::_::after --start-from crate::activation::last \
   --start-from crate::snapshot_capture::cache_hit --start-from crate::snapshot_capture::after_insert \
   --start-from crate::snapshot_capture::normalized \
   --start-from crate::snapshot_capture::path --start-from crate::snapshot_capture::take \
@@ -183,7 +191,7 @@ audit() {
   for claim in "$@"; do
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
-    if [[ $claim == V2.Payload.uniqueErrors ||
+    if [[ $claim == OpenProof.fields || $claim == V2.Opening.Registry.wrap || $claim == V2.Payload.uniqueErrors ||
           $claim == V2.Publication.attentionChanged || $claim == V2.Publication.uniqueNames ||
           $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
@@ -199,7 +207,9 @@ audit() {
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
-    elif [[ $claim == V2.Recent.newest || $claim == V2.Recent.longest || $claim == RecentProof.empty ||
+    elif [[ $claim == ActivationProof.actions || $claim == OpenProof.grow || $claim == V2.Activation.deferred ||
+          $claim == V2.Opening.expired || $claim == V2.Opening.noReport ||
+          $claim == V2.Recent.newest || $claim == V2.Recent.longest || $claim == RecentProof.empty ||
           $claim == V2.Command.stable || $claim == V2.Command.Observed.coalesced ||
           $claim == V2.Command.Observed.redraw || $claim == V2.Read.scrollbackOnly || $claim == V2.Command.latest || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
           $claim == V2.ErrorCode.keeps_iff || $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
@@ -250,7 +260,9 @@ audit() {
           $claim == InputProof.overflow || $claim == InputProof.notRunning ||
           $claim == InputProof.stateFields || $claim == InputProof.unitFields || $claim == InputProof.distinctCallbacks ]]; then
       axioms="propext"
-    elif [[ $claim == V2.Command.Observed.missedRetained ||
+    elif [[ $claim == OpenProof.attached || $claim == V2.Activation.fabricated || $claim == V2.Opening.future ||
+          $claim == V2.Opening.Registry.distinct || $claim == V2.Opening.Registry.live || $claim == V2.Opening.Registry.unique ||
+          $claim == V2.Command.Observed.missedRetained ||
           $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
           $claim == V2.OutputLog.deadline || $claim == V2.OutputLog.prefixLength ||
           $claim == V2.Lifecycle.pending || $claim == V2.Log.noAdvance || $claim == Rendezvous.readFrame ||
@@ -529,6 +541,8 @@ cp "$skill"/Gate/{TypesExternal,FunsExternal}.lean Gate/
 cp "$skill"/{Access,Conn,Pending,Settings}.lean .
 json=$(metadata serde_json)
 extract Gate \
+  --start-from crate::opened::finish \
+  --start-from crate::opened::create --start-from crate::registry_ids::initial --start-from crate::registry_ids::allocate --start-from crate::registry_ids::observed \
   --opaque crate::find \
   --start-from crate::defaults --start-from crate::configure --start-from crate::parse_ring_size \
   --include proto::limits::_::default --include proto::limits::MIB --include core::option::_::is_none_or \
@@ -894,6 +908,22 @@ audit AttachmentEnd \
   AttachmentEnd.{allFinished,closeFinished,closeAll,gate,requested,stopped,retired,elapsed,cleanup} \
   AttachmentEnd.{closeRequest,received,registryId,reasonLimit,cleaned,search,detached}
 
+cp "$skill"/{ActivationProof,RegistryIds,OpenProof,Offer,Registration,Process,Accepted,Inbound,OpeningExample,CleanBridge,Publish,Beginning}.lean .
+audit ActivationProof V2.Activation.{deferred,atExit,residual,fabricated} \
+  ActivationProof.{initial,lastViewer,parked,finished,chunk,attempts,after,actions,served,hello}
+audit RegistryIds V2.Opening.Registry.{distinct,unique,live,wrap} RegistryIds.{initialized,calls,index,step,total,noReuse,rollover}
+audit OpenProof V2.Opening.{stopping,reused,expired,future,noReport,Attempt.reserved,Attempt.rejected} \
+  OpenProof.{fields,channel,decoding,capacity,profileCopy,initial,engine,validate,attached,permit}
+audit Offer OpenProof.{proposal,handle,restored,later}
+audit Registration V2.Opening.{textBound,replacement,exampleText} OpenProof.{clientText,inserted}
+audit Process OpenProof.{checked,verified,authorized,entered,opening,reservation,routed}
+audit Accepted OpenProof.{accepted,grow,resumeLater}
+audit Inbound OpenProof.{lookupId,selected,allowed,success,event,joined}
+audit OpeningExample OpenProof.Example.success
+audit CleanBridge OpenProof.printable
+audit Publish ActivationProof.publish ActivationProof.deferred
+audit Beginning Beginning.parked Beginning.handoff
+
 mkdir Queue WriteTurn
 cp "$skill"/Queue/{TypesExternal,FunsExternal}.lean Queue/
 cp "$skill"/WriteTurn/{TypesExternal,FunsExternal}.lean WriteTurn/
@@ -941,6 +971,10 @@ import Rows
 import ResizeControl
 import Life
 import SnapshotCaptureTransfer
+import Beginning
+import Publish
+import CleanBridge
+import OpeningExample
 import PublicationRetirement
 import InputProof
 import WriteProof

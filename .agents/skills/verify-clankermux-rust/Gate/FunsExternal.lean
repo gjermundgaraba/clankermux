@@ -191,3 +191,6 @@ def find {F : Type} (p : core.ops.function.FnMut F Char Bool) (s : Str) (f : F) 
   search p (← text s).toList f 0
 
 end gate
+def alloc.sync.Arc.downgrade {T A : Type} (_ : core.alloc.AllocatorClone A) (s : T) := ok (some s)
+def core.sync.atomic.AtomicU64Align8U64.new (v : Std.U64) := ok v
+def core.sync.atomic.AtomicU64Align8U64.fetch_add (v _ : Std.U64) (_ : core.sync.atomic.Ordering) := ok v

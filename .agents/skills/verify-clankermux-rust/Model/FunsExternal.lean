@@ -2,6 +2,7 @@ module
 public import Library
 public import Model.Types
 public import V2.PagesText
+public import V2.Printable
 @[expose] public section
 open Aeneas Aeneas.Std Result entry
 noncomputable section
@@ -308,3 +309,8 @@ def Range.filter_map {F : Type} (p : FnMut F (String × runner.Entry) (Option (G
 end entry.pages
 
 def alloc.sync.Arc.new {T : Type} (value : T) : Result (alloc.sync.Arc T) := ok value
+def Str.Insts.CoreFmtDebug.fmt (_ : Str) := core.fmt.DebugUnit.fmt ()
+def Str.Insts.CoreFmtDisplay.fmt (_ : Str) := core.fmt.DebugUnit.fmt ()
+def core.option.Option.Insts.CoreFmtDebug.fmt {T : Type} (_ : core.fmt.Debug T) (_ : Option T) :=
+  core.fmt.DebugUnit.fmt ()
+def entry.opening.printable (s : Str) := ok (V2.AttachmentEnd.printable (decodeStr s))
