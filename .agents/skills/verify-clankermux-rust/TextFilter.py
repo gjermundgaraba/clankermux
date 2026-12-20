@@ -53,7 +53,74 @@ def lift(body):
     )
 
 
-Path("text_filter.rs").write_text(
-    slices + replace(lift(reader), "self.interrupt()", r"self.interrupt('\u{fffd}')")
-)
+def ground(body):
+    lifted = replace(lift(body), "self.interrupt()", r"self.interrupt('\u{fffd}')")
+    call = r"self.ground(byte, '\u{fffd}', '\u{80}', '\u{9f}')"
+    lifted = replace(lifted, "self.ground(byte)", call)
+    method = "fn ground(&mut self, byte: u8)"
+    front, rest = lifted.split(method)
+    decode = """std::str::from_utf8(&self.utf8)
+                        .ok()
+                        .and_then(|s| s.chars().next())"""
+    cast = "byte as char"
+    helpers = (
+        "\nfn ascii(byte: u8) -> char { " + cast + " }\n"
+        "fn decode(bytes: &[u8]) -> Option<char> {\n    "
+        + replace(decode, "&self.utf8", "bytes") + "\n}\n"
+    )
+    rest = replace(rest, cast, "ascii(byte)")
+    rest = replace(rest, decode, "decode(&self.utf8)")
+    rest = replace(rest, r"'\u{80}'..='\u{9f}'", "first..=last")
+    if rest.count(r"'\u{fffd}'") != 3:
+        raise SystemExit("Review text replacements in Filter::ground")
+    return (
+        front + method[:-1] + ", replacement: char, first: char, last: char)"
+        + rest.replace(r"'\u{fffd}'", "replacement") + helpers
+    )
+
+
+def loop_parts(body):
+    _, run = body.split("    fn run<'a>(")
+    run, _ = run.split("\n    fn plain(")
+    done = run[run.index("        let done"):run.index("        let mut boundary")]
+    head = "                if self.vt == Vt::Ground"
+    before = run[run.index(head):run.index("                        let limit")]
+    after = run[run.index("                match self.vt.feed"):run.index("                bytes = rest;")]
+    step = before + "                    }\n                }\n" + after
+    step = replace(step, r"self.interrupt('\u{fffd}')", "self.interrupt(replacement)")
+    step = replace(step, r"self.ground(byte, '\u{fffd}', '\u{80}', '\u{9f}')",
+                   "self.ground(byte, replacement, first, last)")
+    for result in ("consumed", "cut", "boundary.0"):
+        step = replace(step, f"return done({result});", f"return Err(done({result}));")
+    end = run[run.index("\n        if self.vt", run.index("bytes = rest;")):run.index("\n    }\n")]
+    end = replace(end, r"self.emit('\u{fffd}');", "self.emit(replacement);")
+    parts = """
+type Resume = (usize, (usize, usize), Option<usize>);
+impl Filter {
+    fn settle(
+        &mut self, consumed: usize, boundary: (usize, usize), pending_cr: Option<usize>,
+        max: usize, budget: usize, ended: bool, replacement: char,
+    ) -> Ran {
+""" + done + end + """
+    }
+
+    fn slow(
+        &mut self, state: Resume, byte: u8, max: usize, budget: usize,
+        replacement: char, first: char, last: char,
+    ) -> Result<Resume, Ran> {
+        let (mut consumed, mut boundary, mut pending_cr) = state;
+""" + done + step + """
+        Ok((consumed, boundary, pending_cr))
+    }
+}
+"""
+    if parts.count("self.vt == Vt::Ground") != 3:
+        raise SystemExit("Review ground checks in Filter::run")
+    return parts.replace("self.vt == Vt::Ground", "is_ground(&self.vt)") + """
+fn is_ground(v: &Vt) -> bool { *v == Vt::Ground }
+"""
+
+
+adapted = slices + ground(reader)
+Path("text_filter.rs").write_text(adapted + loop_parts(adapted))
 Path("tail_native.rs").write_text(slices + reader)

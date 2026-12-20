@@ -7,6 +7,10 @@ import V2.Tail
 open Aeneas Aeneas.Std Result entry entry.read V2.Tail
 namespace Tail
 
+theorem sameByte : StreamProof.byte = Wait.byte := by
+  funext b
+  exact UInt8.toNat_inj.mp (by rw [Wait.byteValue]; rfl)
+
 def scan (prev : Option Std.U8) (cut : Bool) (first second : Slice Std.U8)
     (limit budget : Nat) (ended : Bool) : Ran :=
   let left := (first.val.map StreamProof.byte).foldl (step limit budget)
@@ -113,13 +117,14 @@ private theorem oneByte (b : Std.U8) (hb : safe b) :
 
 private theorem plainFold (xs : List Std.U8) (good : xs.all safe)
     (previous : Option UInt8) (n : Nat) (value : String) (saved : Point)
-    (limit budget : Nat) (ended : Bool)
+    (limit budget : Nat)
     (room : n + xs.length ≤ limit) (fits : V2.Json.textBytes value + xs.length ≤ budget) :
-    settle limit budget ended ((xs.map Wait.byte).foldl (step limit budget)
-      (.more ⟨⟨value, previous, false, []⟩, n, .ground, saved, none⟩)) =
-        ⟨value ++ ascii xs, n + xs.length, false⟩ := by
+    ∃ last, (xs.map Wait.byte).foldl (step limit budget)
+      (.more ⟨⟨value, previous, false, []⟩, n, .ground, saved, none⟩) =
+        .more ⟨⟨value ++ ascii xs, ((xs.getLast?).map Wait.byte).or previous, false, []⟩,
+          n + xs.length, .ground, last, none⟩ := by
   induction xs generalizing previous n value saved with
-  | nil => simp [settle, Scan.openGroup, Scan.point, Point.report, ascii]
+  | nil => exact ⟨saved,by simp [ascii]⟩
   | cons b xs ih =>
     simp only [List.all_cons, Bool.and_eq_true] at good
     simp only [List.length_cons] at fits room
@@ -136,14 +141,22 @@ private theorem plainFold (xs : List Std.U8) (good : xs.all safe)
     have upper : Wait.byte b < 127 := by simp [UInt8.lt_iff_toNat_lt, Wait.byteValue]; omega
     have diff (m : UInt8) (h : m.toNat < 32) : Wait.byte b ≠ m := mt (congrArg UInt8.toNat) (ne _ h)
     simp only [List.map_cons, List.foldl_cons]
-    have next := ih rest (some (Wait.byte b)) (n + 1) _ ⟨value, n⟩ (by omega) charge
+    obtain ⟨last,next⟩ := ih rest (some (Wait.byte b)) (n + 1) _ ⟨value, n⟩ (by omega) charge
     simp [step, Scan.openGroup, V2.EscapeState.step, Wait.byteValue, show b.val ≠ 27 by omega,
       show ¬limit ≤ n by omega, Text.input, Text.start, diff 10 (by decide), diff 13 (by decide),
       diff 9 (by decide), lower, upper, show Wait.byte b ≠ 127 by intro h; rw [h] at upper; contradiction, Text.emit, offer,
       show V2.Json.textBytes (value.push (Char.ofNat b.val)) ≤ budget by omega,
       Scan.point]
+    refine ⟨last,?_⟩
     rw [next]
-    simp [ascii, String.ofList_cons, String.push_eq_append, String.append_assoc,
+    have output : ((List.getLast? (b :: xs)).map Wait.byte).or previous =
+        (xs.getLast?.map Wait.byte).or (some (Wait.byte b)) := by
+      cases xs with
+      | nil => rfl
+      | cons a tail =>
+        cases h : (a :: tail).getLast? <;> simp [h]
+        exact absurd (List.getLast?_eq_none_iff.mp h) (by simp)
+    simp [ascii,output, String.ofList_cons, String.push_eq_append, String.append_assoc,
       -String.append_singleton, Nat.add_assoc, Nat.add_comm 1]
 
 private theorem admitted (p : Filter) (bytes : Slice Std.U8) (used limit budget : Std.Usize)
@@ -166,6 +179,16 @@ private theorem admitted (p : Filter) (bytes : Slice Std.U8) (used limit budget 
   simp only [take, accepted] at len changed
   exact ⟨n,q,call,len,changed⟩
 
+private theorem price (xs : List Std.U8) (good : xs.all safe) :
+    V2.Json.textBytes (ascii xs) = xs.length := by
+  induction xs with
+  | nil => rfl
+  | cons b bs ih =>
+    simp only [List.all_cons, Bool.and_eq_true] at good
+    have paid := ih good.2
+    simp [V2.Json.textBytes, ascii, oneByte b good.1] at paid ⊢
+    omega
+
 theorem plainRun (prev : Option Std.U8) (bytes : Slice Std.U8) (good : bytes.val.all safe)
     (limit budget : Std.Usize) (ended : Bool) (pos : 0 < limit.val) (room : bytes.val.length ≤ limit.val)
     (fits : bytes.val.length ≤ budget.val) :
@@ -176,21 +199,16 @@ theorem plainRun (prev : Option Std.U8) (bytes : Slice Std.U8) (good : bytes.val
   obtain ⟨n,q,call,len,changed⟩ :=
     admitted p bytes 0#usize limit budget good (by simpa) (by simpa) (by omega)
   simp only [appended, out, String.empty_append, cost, Nat.zero_add] at changed
-  have fold := plainFold bytes.val good (prev.map Wait.byte) 0 "" ⟨"", 0⟩ limit.val budget.val ended
+  obtain ⟨last,fold⟩ := plainFold bytes.val good (prev.map Wait.byte) 0 "" ⟨"", 0⟩ limit.val budget.val
     (by omega) (by simpa [V2.Json.textBytes])
   have projection : run (prev.map Wait.byte) false (bytes.val.map Wait.byte) limit.val budget.val ended =
-      ⟨q.out, n.val, false⟩ := by simpa [changed.1, len, ascii, run, initial] using fold
+      ⟨q.out, n.val, false⟩ := by
+    unfold run initial
+    rw [fold]
+    simp [changed.1,len,ascii,settle,Scan.openGroup,Scan.point,Point.report]
   refine ⟨p,n,q,init,call,projection,len,?_⟩
   rw [changed.1, changed.2.1]
-  suffices h : ∀ xs : List Std.U8, xs.all safe → V2.Json.textBytes (ascii xs) = xs.length from h _ good
-  intro xs h
-  induction xs with
-  | nil => rfl
-  | cons b bs ih =>
-    simp only [List.all_cons, Bool.and_eq_true] at h
-    have paid := ih h.2
-    simp [V2.Json.textBytes, ascii, oneByte b h.1] at paid ⊢
-    omega
+  exact price _ good
 
 def Ready (p : Filter) : Prop := p.vt = .Ground ∧ p.utf8.val = [] ∧ p.skip_cut = false
 
@@ -264,17 +282,58 @@ theorem plainPage {s c l xs ms} (r : Reachable c l xs ms s)
   refine ⟨limit,budget,cap,stop,a,b,prev,init,i,mid,n,final,requested,narrow,kept,total,read,before,
     new,initialReady,first,ready initialReady,second,by omega,?_⟩
   have model : scan prev (p.after.val > p.after.val) a b cap.val budget.val ended = ⟨final.out,n.val,false⟩ := by
-    have obs := plainFold (a.val ++ b.val) good (prev.map Wait.byte) 0 "" ⟨"",0⟩ cap.val budget.val ended
+    obtain ⟨last,rawFold⟩ := plainFold (a.val ++ b.val) good (prev.map Wait.byte) 0 "" ⟨"",0⟩ cap.val budget.val
       (by simp; omega) (by simp [V2.Json.textBytes]; omega)
-    have byte : StreamProof.byte = Wait.byte := by
-      funext x
-      exact UInt8.toNat_inj.mp (by rw [Wait.byteValue]; rfl)
-    simpa [scan, initial, byte, ascii, text, part, out, nv, iv] using obs
+    have obs := congrArg (V2.Tail.settle cap.val budget.val ended) rawFold
+    simpa [scan, initial, sameByte, settle, Scan.openGroup, Point.report, Scan.point, ascii, text, part, out, nv, iv] using obs
   intro f
   have result := TailCaller.livePage p stop s.start { f with out := final.out } ⟨n,false⟩
-    (by simp only [Nat.max_eq_left retained]; unfold UScalar.inBounds at fits ⊢;omega)
+    (by simp only [Nat.max_eq_left retained]; unfold UScalar.inBounds at fits ⊢; omega)
   dsimp only [page]
   rw [ite_eq_right (Nat.ne_of_gt positive), ← raw, ← paid, view, model]
   rw [ite_eq_right (by omega), Nat.max_eq_left retained] at result
   exact result
+def front (bytes : List Std.U8) (split : Nat) : List Std.U8 :=
+  if split = 0 then bytes else bytes.take split
+
+theorem burst (p : Filter) (ready : Ready p) (n limit budget : Std.Usize)
+    (more : n.val < limit.val) (paid : p.json.val = V2.Json.textBytes p.out)
+    (fits : p.json.val ≤ budget.val) (input : List Std.U8) (split : Nat)
+    (slice : Slice Std.U8) (atFront : slice.val = front input split) (saved : Point) :
+    ∃ k q total last, p.plain_window slice n limit budget = ok (k,q) ∧
+      n + k = ok total ∧ total.val = n.val + k.val ∧ k.val ≤ (front input split).length ∧
+      k.val ≤ input.length ∧ (∃ rest, q.out = p.out ++ rest) ∧ Ready q ∧ q.json.val = V2.Json.textBytes q.out ∧
+      q.json.val ≤ budget.val ∧
+      (((input.take k.val).map Wait.byte).foldl (step limit.val budget.val)
+        (.more ⟨⟨p.out,p.previous.map Wait.byte,false,[]⟩,n.val,.ground,saved,none⟩)) =
+      .more ⟨⟨q.out,q.previous.map Wait.byte,false,[]⟩,total.val,.ground,last,none⟩ := by
+  obtain ⟨k,q,call,size,changed,room,within⟩ := window p slice n limit budget more fits
+  let prefixBytes := slice.val.take (min (limit.val - n.val) (budget.val - p.json.val))
+  let batch := prefixBytes.takeWhile safe
+  have right : batch <+: slice.val :=
+    (List.takeWhile_prefix (l := prefixBytes) safe).trans (List.take_prefix ..)
+  have kept : batch <+: input := by
+    apply right.trans
+    rw [atFront]
+    unfold front
+    split
+    · exact List.prefix_refl _
+    · exact List.take_prefix ..
+  have good : batch.all safe := List.all_eq_true.mpr (fun b hb => List.all_eq_true.mp
+    (List.all_takeWhile (l := prefixBytes) (p := safe)) b hb)
+  have len : k.val = batch.length := size
+  have take : input.take k.val = batch := by rw [len, ← List.prefix_iff_eq_take.mp kept]
+  obtain ⟨total,plus,totalLen⟩ := checkedSum n k (show UScalar.inBounds .Usize (n.val + k.val) by scalar_tac) rfl
+  change appended p q batch at changed
+  obtain ⟨out,cost,prev,vt,buf,cut⟩ := changed
+  have view : q.out = p.out ++ ascii batch := out
+  have value : q.json.val = V2.Json.textBytes q.out := by
+    rw [cost,view,V2.Json.appendText,price _ good,paid]
+  obtain ⟨last,fold⟩ := plainFold batch good (p.previous.map Wait.byte) n.val p.out saved limit.val budget.val
+    (by omega) (by omega)
+  refine ⟨k,q,total,last,call,plus,totalLen,by rw [←atFront,len]; exact right.length_le,
+    by rw [len]; exact kept.length_le,⟨_,view⟩,by simp [Ready,vt,buf,cut,ready.1,ready.2.1,ready.2.2],value,within,?_⟩
+  rw [take,fold,view,totalLen,len,prev]
+  cases batch.getLast? <;> rfl
+
 end Tail

@@ -42,6 +42,18 @@ fail = b"pub type Fail = (ErrorCode, String);\n"
 if Path("registry.rs").read_bytes().count(b"\n" + fail) != 1:
     raise SystemExit("Review the error type for Rows::of")
 
+window = (
+    b"""impl Filter {
+    fn plain_window(&mut self, bytes: &[u8], consumed: usize, max: usize, budget: usize) -> usize {
+"""
+    + source[limit:advance]
+    + b"""        n
+    }
+}
+"""
+)
+Path("plain_window.rs").write_bytes(window)
+
 Path("read.rs").write_bytes(
     b"use proto::{ErrorCode, ReadFormat, ReadParams, ReadScope};\n"
     + fail
@@ -51,12 +63,5 @@ Path("read.rs").write_bytes(
     + b"    format\n}\n"
     + source[imports:source.index(b"\n", imports) + 1]
     + source[ran:tests]
-    + b"""impl Filter {
-    fn plain_window(&mut self, bytes: &[u8], consumed: usize, max: usize, budget: usize) -> usize {
-"""
-    + source[limit:advance]
-    + b"""        n
-    }
-}
-"""
+    + window
 )

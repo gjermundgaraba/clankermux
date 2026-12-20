@@ -6,6 +6,8 @@ open Aeneas Aeneas.Std Result logcheck logcheck.proto.message
 
 namespace Record
 
+theorem sameByte : Follow.byte = Wait.byte := Tail.sameByte
+
 def filterInput (i : read.Input) : V2.Log.FilterInput :=
   ⟨i.previous.map Follow.byte, i.data.val.map Follow.byte, i.cut, i.max.val, i.budget.val, i.complete⟩
 
@@ -99,11 +101,8 @@ theorem selectedPlain {e w r frame} (ok : Selected (e, w) frame r)
     Tail.plainRun i.previous i.data.deref (by simpa [alloc.vec.Vec.deref] using good)
       i.max i.budget true (by omega) (by simp [alloc.vec.Vec.deref]; omega)
       (by simp [alloc.vec.Vec.deref]; omega)
-  have byte : Follow.byte = Wait.byte := by
-    funext b
-    exact UInt8.toNat_inj.mp (by rw [Wait.byteValue]; rfl)
   have eq : V2.Recorded.filter (filterInput i) = ⟨q.out, n.val, false⟩ := by
-    simpa [V2.Recorded.filter, filterInput, cut, done, byte, alloc.vec.Vec.deref] using model
+    simpa [V2.Recorded.filter, filterInput, cut, done, sameByte, alloc.vec.Vec.deref] using model
   exact ⟨p, n, q, cut ▸ start, run, len.trans (by simpa [alloc.vec.Vec.deref] using width), projected ▸ eq, congrArg V2.Tail.Ran.text eq, cost⟩
 
 def Plain (w : V2.Log.Window) : Prop :=
