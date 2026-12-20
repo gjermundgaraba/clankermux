@@ -105,7 +105,7 @@ def i : Instance := ⟨⟨1, 2⟩, 7, 0⟩
 def noise : List Observation :=
   [⟨i.epoch, i.channel, .frame .open⟩, ⟨i.epoch, i.channel, .frame .error⟩,
    ⟨i.epoch, i.channel, .frame .gap⟩, ⟨i.epoch, i.channel, .frame .attached⟩,
-   ⟨i.epoch, 9, .opened 1⟩, ⟨⟨1, 3⟩, i.channel, .frame .exited⟩]
+   ⟨i.epoch, 9, .opened 1⟩, ⟨⟨1, 3⟩, i.channel, .opened 2⟩, ⟨⟨1, 3⟩, i.channel, .frame .exited⟩]
 
 def bytes := [65#u8, 66#u8]
 def size : Recorded := ⟨1, 1, .Resized 90#u16 24#u16⟩
@@ -134,7 +134,7 @@ theorem existsTrace :
   have quiet : ∀ e ∈ noise, atSlot i e = none := by
     intro e h
     simp only [noise, List.mem_cons, List.not_mem_nil, or_false] at h
-    rcases h with rfl|rfl|rfl|rfl|rfl|rfl <;> rfl
+    rcases h with rfl|rfl|rfl|rfl|rfl|rfl|rfl <;> rfl
   have add {fs es} (placed : Interleave i fs es) : Interleave i fs (es ++ noise) := by
     induction placed with
     | done =>

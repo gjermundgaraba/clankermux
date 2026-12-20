@@ -263,7 +263,7 @@ audit() {
           $claim == V2.Pending.winner || $claim == V2.Pending.inactive || $claim == V2.Pending.completed ||
           $claim == V2.Pending.persists || $claim == V2.Pending.noLateReply ||
           $claim == V2.Pending.sameSession || $claim == V2.Pending.plain || $claim == V2.Pending.armed ||
-          $claim == V2.Instances.packets || $claim == V2.Instances.ignore ||
+          $claim == V2.Instances.packets || $claim == V2.Instances.ignore || $claim == V2.Instances.foreignInstall ||
           $claim == InstanceProof.place || $claim == InstanceProof.present || $claim == InstanceProof.marked ||
           $claim == V2.Channel.absent || $claim == V2.Channel.failedBeforePermission ||
           $claim == V2.Channel.lostBeforeWrite || $claim == V2.Channel.reportsOnlyWhenLive ||
@@ -347,6 +347,7 @@ audit() {
           $claim == V2.Writer.Traffic.accounted || $claim == V2.Writer.Traffic.noReopen ||
           $claim == WriterProof.closed || $claim == WriterProof.last ||
           $claim == WriterProof.interleaveLast ||
+          $claim == V2.FirstBad.same || $claim == V2.FirstBad.valid ||
           $claim == V2.Instances.append || $claim == V2.Instances.segment || $claim == V2.Instances.sealed ||
           $claim == V2.Instances.reuse || $claim == V2.Instances.typed || $claim == V2.Instances.interrupted ||
           $claim == V2.History.Genuine.mark || $claim == V2.History.Delivers.write ||
@@ -1092,9 +1093,11 @@ audit ChannelFinish Slots.{issued,refused}
 audit ChannelRoute Slots.{beforeCall,route,ready}
 audit ChannelInstall Slots.{reserved,install}
 audit ChannelReuse Slots.{usable,occupied,joined}
-cp "$skill"/{InstanceProof,Continuation,LiveTrace}.lean .
-audit InstanceProof V2.Instances.{append,packets,segment,sealed,reuse,ignore,typed,interrupted} \
+cp "$skill"/{InstanceProof,TraceCheck,Continuation,LiveTrace}.lean .
+audit InstanceProof V2.Instances.{append,packets,segment,sealed,foreignInstall,reuse,ignore,typed,interrupted} \
   InstanceProof.{place,segment,present,marked} InstanceProof.Example.existsTrace
+audit TraceCheck V2.FirstBad.{untilIndex,atIndex,accepted,same,valid,allSlots,first} \
+  InstanceProof.Across.accepted InstanceProof.exported InstanceProof.Example.included
 audit Continuation InstanceProof.continueLive
 audit LiveTrace InstanceProof.Example.liveTrace
 audit CleanBridge OpenProof.printable

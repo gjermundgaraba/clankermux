@@ -780,9 +780,19 @@ An OPEN request alone cannot reset finality. [The instance model](../../../spec/
 
 [Slots.install](ChannelInstall.lean) keeps the effective request, resume candidate and activation task from the same call that produced the handle. [The later check](Continuation.lean) needs a valid view of the same live session and the intervening writes. If bootstrap chooses a snapshot, the resume attempt leaves the task alone. Otherwise the packet advertises the selected byte and marker and no snapshot length. The returned cursor and channel, with the negotiated frame cap, start replay.
 
-Use the [batch bounds and source premise](#exit-across-batches). [The comparison](InstanceProof.lean) places every new descriptor in order. It also permits a supplied interleaving with observations ignored by this slot, and checks every prefix, including part of a batch. It does not establish epoch identity, scheduling, delivery or equivalence to the exported first-error index.
+Use the [batch bounds and source premise](#exit-across-batches). [The comparison](InstanceProof.lean) places every new descriptor in order. It also permits a supplied interleaving with observations ignored by this slot, and checks every prefix, including part of a batch. It does not establish epoch identity, scheduling or delivery.
 
 [The example](LiveTrace.lean) uses a supplied typed OPEN on a default control connection and a synthetic stream with room for two bytes and two markers. Write A, resize to 90 by 24 at byte 1, write B, then resume on channel 7 at (1,0). ATTACHED advertises that cursor and the current 90 by 24 screen. A subsequent exit with code 7 leaves the replay with the resize, B and exit. Starting the same replay at (1,1) skips only the resize. Change the expected cursor, the retained resize or the slot in a scratch copy and require a mismatch.
+
+### First invalid event
+
+[The comparison](../../../spec/V2/FirstBad.lean) checks the exporter's loop against a separate scan per connection and channel. It counts every event, including disconnects. Empty batches add nothing. For typed slots, supply one server epoch, channels below 2³² and any issuance numbers for successful opens. The comparison forgets issuance, not phase. Take each prefix before dropping ignored events.
+
+[The replay proof](TraceCheck.lean) gives a sufficient condition for acceptance: for each slot, supply an ignored prefix, then zero or more installations and their ordered replay descriptors. Use the [same replay bounds](#exit-across-batches) on each segment. This does not identify actual installations, parse client traces or validate payloads. A fragment can pass without an OPEN.
+
+[The installed example](LiveTrace.lean) supplies a nonempty replay on connection 2, channel 7. Match its resize, output and exit to the trace across batch boundaries. A rejected request on connection 3 and a GAP on channel 9 leave the replay alone. The proof checks every slot before applying `exported`. It compares descriptor kinds and slots, not how event payloads are decoded.
+
+In a scratch copy, let a successful OPEN on the same channel of a different connection reset the slot. Require `V2.Instances.foreignInstall` to fail. Restore the check, then make the exporter return `i + 1` instead of `i` on rejection. Require the one-step comparison `next` to fail. Both checks run before the export and [the replay example](InstanceProof.lean).
 
 ### From a terminal read to the last marker
 

@@ -75,6 +75,12 @@ theorem sealed (i : Instance) (noise : List Observation)
     exact List.filterMap_eq_nil_iff.mpr unchanged
   simp [scan, ignored, atSlot, stream, update, step]
 
+theorem foreignInstall (i j : Instance) (other : j.epoch ≠ i.epoch ∨ j.channel ≠ i.channel) :
+    atSlot i (install j) = none := by
+  rcases other with e | c
+  · simp [atSlot, install, e]
+  · simp [atSlot, install, c]
+
 theorem reuse (i : Instance) (later : Nat) (fresh : i.issuance < later) :
     let j := {i with issuance := later}
     i ≠ j ∧ scan i (i.issuance, .exited)
