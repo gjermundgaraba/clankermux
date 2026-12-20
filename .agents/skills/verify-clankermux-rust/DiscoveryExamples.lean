@@ -57,6 +57,7 @@ private def check (row : Lean.Json) : Except String Unit := do
       | "error" => pure errorMessage
       | "exit" => pure exit
       | "run" => pure runParams
+      | "open" => pure openParams
       | _ => match Method.parse kind with
         | none => throw s!"unknown result {kind}"
         | some m => pure (resultShape m)

@@ -152,6 +152,174 @@ macro_rules! fields {
     };
 }
 
+macro_rules! sample {
+    (frame, $raw:ident) => {
+        serde_json::from_slice(&serde_json::to_vec($raw).unwrap()).unwrap()
+    };
+    (reply, $raw:ident) => {
+        serde_json::from_value($raw.clone()).unwrap()
+    };
+    ($source:ident $ty:ty, $raw:expr, $($field:ident),+) => {{
+        let raw = &$raw;
+        let typed: $ty = sample!($source, raw);
+        fields!(typed, raw, $($field),+);
+        assert_eq!(json!(typed), *raw);
+        typed
+    }};
+}
+
+fn channel_fields(vectors: &Value, output: &mut std::fs::File) {
+    let raw = &vectors["open/full"];
+    let open: proto::Open = decode_object(&serde_json::to_vec(raw).unwrap()).unwrap();
+    assert_eq!(json!(open), *raw);
+    fields!(open, raw, session, read_only);
+    let resume = open.resume.as_ref().unwrap();
+    fields!(resume, raw["resume"], incarnation, offset, marker);
+    let resuming = proto::Open {
+        resume: Some(proto::Resume {
+            incarnation: "renewed".into(),
+            offset: 1 << 34,
+            marker: 19,
+        }),
+        ..open
+    };
+    let mut expected = raw.clone();
+    expected["resume"] = json!({"incarnation":"renewed", "offset":17179869184u64, "marker":19});
+    assert_eq!(json!(resuming), expected);
+    let size = resuming.viewport.unwrap();
+    fields!(size, raw["viewport"], cols, rows, cell_width, cell_height);
+    let profile = resuming.profile.unwrap();
+    fields!(profile, raw["profile"], fg, bg, cursor);
+    assert_eq!(profile.scheme, Some(proto::Scheme::Dark));
+
+    let short = &vectors["open/minimal"];
+    let minimal: proto::Open = decode_object(&serde_json::to_vec(short).unwrap()).unwrap();
+    assert_eq!(json!(minimal), *short);
+    fields!(minimal, short, session, read_only);
+    assert_eq!(
+        (minimal.resume, minimal.viewport, minimal.profile),
+        (None, None, None)
+    );
+    let without_flag = json!({"session": minimal.session});
+    let defaulted: proto::Open =
+        decode_object(&serde_json::to_vec(&without_flag).unwrap()).unwrap();
+    assert!(!defaulted.read_only);
+    writeln!(output, "{}", json!(["open", without_flag, true])).unwrap();
+
+    for key in ["read_only", "viewport", "profile", "resume"] {
+        let mut invalid = without_flag.clone();
+        invalid[key] = Value::Null;
+        let accepted = decode_object::<proto::Open>(&serde_json::to_vec(&invalid).unwrap()).is_ok();
+        writeln!(output, "{}", json!(["open", invalid, accepted])).unwrap();
+    }
+
+    let mut flat = raw["viewport"].clone();
+    flat["profile"] = raw["profile"].clone();
+    let viewport: proto::Viewport = decode_object(&serde_json::to_vec(&flat).unwrap()).unwrap();
+    assert_eq!(json!(viewport), flat);
+    assert_eq!(
+        viewport,
+        proto::Viewport {
+            size,
+            profile: Some(profile)
+        }
+    );
+
+    let attached = sample!(
+        frame proto::Attached,
+        vectors["attached/snapshot"],
+        offset,
+        marker,
+        cols,
+        rows,
+        snapshot_bytes
+    );
+    let session = attached.session;
+    fields!(
+        session,
+        vectors["attached/snapshot"]["session"],
+        id,
+        offset,
+        marker,
+        cols,
+        rows
+    );
+    let resumed = proto::Attached {
+        session,
+        cols: 83,
+        rows: 27,
+        offset: 901,
+        marker: 1,
+        snapshot_bytes: None,
+    };
+    assert_eq!(
+        json!(resumed),
+        json!({
+            "offset":901, "marker":1, "cols":83, "rows":27,
+            "session": vectors["attached/snapshot"]["session"]
+        })
+    );
+    sample!(frame proto::Gap, vectors["gap/basic"], from, to);
+    sample!(
+        frame proto::Resized,
+        vectors["resized/basic"],
+        seq,
+        offset,
+        cols,
+        rows
+    );
+    let exited = sample!(frame proto::Exited, vectors["exited/code"], seq, offset);
+    assert_eq!(exited.exit, proto::Exit::Code { code: 1 });
+    let error = sample!(frame proto::ErrorMessage, vectors["error/request"], id, message);
+    assert_eq!(error.code, proto::ErrorCode::NoSuchSession);
+    let closed = sample!(frame proto::Closed, vectors["closed/detached"], message);
+    assert_eq!(closed.reason, proto::ClosedReason::Detached);
+}
+
+fn result_fields(vectors: &Value) {
+    sample!(reply proto::Started, vectors["started/basic"], session, log);
+    let read = sample!(reply proto::Read, vectors["read/running"], cols, rows);
+    let cursor = read.cursor.unwrap();
+    fields!(cursor, vectors["read/running"]["cursor"], x, y);
+    sample!(
+        reply proto::Tail,
+        vectors["tail/truncated"],
+        start_offset,
+        next_offset,
+        complete,
+        truncated
+    );
+    let sent = sample!(reply proto::Sent, vectors["sent/wait"], at);
+    let at = sent.at;
+    fields!(at, vectors["sent/wait"]["at"], offset, marker);
+    let mut progress = vectors["progress/basic"].clone();
+    progress["unsaved"] = true.into();
+    let parsed = sample!(
+        reply proto::Progress,
+        progress,
+        start_offset,
+        next_offset,
+        unsaved
+    );
+    assert!(!parsed.incomplete);
+}
+
+fn catalog_fields(catalog: &proto::catalog::Catalog, raw: &Value) {
+    for (i, method) in catalog.methods.iter().enumerate() {
+        let description = &raw["methods"][i];
+        fields!(method, description, name, summary, params, result);
+        for (j, sample) in method.examples.iter().enumerate() {
+            fields!(sample, description["examples"][j], params, result);
+        }
+    }
+    for (i, event) in catalog.events.iter().enumerate() {
+        fields!(event, raw["events"][i], name, summary);
+    }
+    for (i, frame) in catalog.frames.iter().enumerate() {
+        fields!(frame, raw["frames"][i], name, channel, summary);
+    }
+}
+
 fn until(typed: &proto::Until, raw: &Value) {
     fields!(typed, raw, exited, prompt);
     if let Some(output) = &typed.output {
@@ -487,7 +655,9 @@ fn catalog_frames() {
         assert_eq!(serde_json::from_str::<Reply>(reply).unwrap(), answer);
         writeln!(output, "{}", json!([method, req, reply])).unwrap();
     };
-    call("describe", json!({}), json!(catalog));
+    let raw = json!(catalog);
+    catalog_fields(&catalog, &raw);
+    call("describe", json!({}), raw);
     for method in &catalog.methods {
         call(
             "describe",
@@ -506,6 +676,8 @@ fn catalog_frames() {
             vectors["sent/plain"].clone(),
         );
     }
+    channel_fields(&vectors, &mut output);
+    result_fields(&vectors);
     use proto::Event;
     let mut emit = |name: &str, example: &Value| {
         let numbered: proto::Numbered = serde_json::from_value(example.clone()).unwrap();
