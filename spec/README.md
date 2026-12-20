@@ -89,6 +89,14 @@ supplies generated tables outside `rule` regions and the
   [Finality.lean](V2/Finality.lean), not the [table](../PROTOCOL.md#stream-finality).
   The exporter enumerates the transitions and supplies the examples
   and scope text.
+- [Size](V2/size.json): [Size.lean](V2/Size.lean) lists the policies.
+  [SessionJson.lean](V2/SessionJson.lean) names them on the wire.
+  [Export.lean](Export.lean) supplies the descriptions.
+- [Queries](V2/queries.json): [Queries.lean](V2/Queries.lean) selects the
+  answer source for each family. The exporter supplies the query names and
+  descriptions and formats the fallback colours from [Colors.lean](V2/Colors.lean).
+  See [client coverage](coverage/client.md) for the Rust handlers and what
+  remains open in Ghostty.
 - [Frames](V2/frames.json): [Wire.lean](V2/Wire.lean) defines the names,
   tags, directions, channels and payload classes. The [catalog check](../xtask/src/wire.rs)
   compares all rows in order. It does not check a parser.

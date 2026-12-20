@@ -692,7 +692,7 @@ Trace the inputs separately: [OPEN and close](../../../crates/server/src/attach.
 | `Viewport.smallest` | None exactly when there are no reported viewports. Otherwise both dimensions are lower bounds on all reports and each comes from a report. They need not come from the same viewer. |
 | `Viewport.chooseSize` | Explicit resize uses the supplied size and clears the owner under every policy. For a viewer report, Latest uses the supplied size and sets the owner to that ID if still attached, otherwise clears it. Smallest uses the minima or falls back to the current size. Fixed uses the current size. Both preserve the prior owner. All decisions preserve the policy and viewer list. |
 
-[Size.lean](../../../spec/V2/Size.lean) defines the [protocol rule](../../../PROTOCOL.md#size). Use the [policy proofs](Size.lean) and [resize proofs](Resize.lean) together. All selection results describe **requested** dimensions. A request is not a marker.
+[Size.lean](../../../spec/V2/Size.lean) defines the [protocol rule](../../../PROTOCOL.md#size). Use the [policy proofs](Size.lean) and [resize proofs](Resize.lean) together. All selection results describe **requested** dimensions. A request is not a marker. [Discovery](../../../spec/V2/Discovery.lean) and the [policy table](../../../spec/V2/size.json) share the cases checked by `V2.Size.complete` and the names in [SessionJson](../../../spec/V2/SessionJson.lean). Compare the [exporter’s descriptions](../../../spec/Export.lean) with `State.select`, `close` and `setPolicy`; the proofs don’t check English.
 
 | Claim | What to check |
 | --- | --- |
@@ -706,6 +706,7 @@ Compare [session.py](session.py) with the original methods and the generated fil
 
 Check [the control proof](ResizeControl.lean) against [the resize body](../../../crates/server/src/control.rs). Compare the span from `p.policy.is_some_and` through the report call with resize_order.rs. The [extractor](session.py) records policy, size read and report calls. Optimized MIR must expose both stateful calls. Check ResizeOrder/Funs.lean for both branches and the combined change flag. [TypesExternal](ResizeOrder/TypesExternal.lean) shares the extracted policy and profile types and models Option tags (None 0, Some 1). These are discriminants, not a memory layout.
 
+- `ResizeControl.arm` joins `Sizing.submitted` to the timer branch on the same `live.timer_running`. Compare the guarded `COALESCE` declaration and `tokio::time::sleep` argument with resize_order.rs. Only a new arm records the delay. [Library](Library.lean) models `from_millis` in nanoseconds. Change just the sleep argument or just the constant, re-extract and require the proof to fail. The final `wake` takes the queued value if nothing intervenes. For a later wake, use the live state then, not the original report. The proof does not run Tokio or infer a deadline.
 - `ResizeControl.tick` checks the span from `let changed = pending` through `is_some_and` in [report_coalesced](../../../crates/server/src/session.rs). The timer passes the report and sender taken at wake to `apply_report`. Even after exit, the saved recorded bit can signal a change. With no report, `ResizeControl.idle` checks that the timer signals nothing. Try reversing the operands of `||`: a recorded change would skip the report. Neither theorem covers delivery.
 - `ResizeControl.order` checks call order, missing axes and the returned change flag for every request and both supplied feedback flags. Try replacing `|=` by `=` in the generated Rust, or moving the size read before policy selection. Re-extract and require the proof to fail independently of the caller digest.
 - `ResizeControl.policyThenAxes` composes validation, policy recomputation and an explicit report with the two actual resize calls on one reachable history. Supply an active session, a policy that requests a resize, at least one axis, room for two markers and revisions, and the next size reading. That reading must reflect the first target on success or the previous dimensions on refusal. Check `ResizeControl.Example.twoRequests` for both outcomes. The proof stops before session event emission.
@@ -1407,6 +1408,109 @@ Inspect the [derived copies](../../../crates/proto/src/message.rs) in both Model
 The extracted `index` uses Aeneas’s checked u64-to-usize conversion. Its `expect` ignores the error formatter, modeled with the unit formatter. The proof establishes that in-range reads need no error path. Check that `Stream.read` still uses the extracted option branch and passes both pieces to concatenation. The model borrows the supplied slices and joins their bytes in order if the length fits usize. It trusts deque lookup by logical index, copying a byte unchanged and propagating an absent value as `None`. These contracts cover the calls here, not arbitrary clone implementations.
 
 Apply the write bounds at every step. The proofs don't establish that callers enforce them or that memory is available. Page context alone doesn't check the tail filter. For a real reconnect use [attach-resume](../verify-clankermux/features/attachments.md).
+
+### PTY query answers
+
+[Queries](../../../spec/V2/Queries.lean) specifies the source of each answer.
+The [table](../../../spec/V2/queries.json) uses those choices and default
+colours. It doesn't generate or verify Ghostty's escape sequences.
+
+[QueryProof](QueryProof.lean) checks the server's handler methods, the
+scheme number and the size struct passed back to Ghostty. [query.py](query.py)
+extracts the struct expression without the pointer write. It names the
+`NonZeroU32::get` calls and treats the stored number as the return value.
+Supply the server's current handler fields, not a client terminal's colours.
+[The colour rules](../../../spec/V2/Colors.lean) distinguish profile defaults
+from effective OSC replies. A program override survives a profile change.
+Reset one colour and check that the others stay overridden. Check the scheme
+separately, including the direct query with mode 2031 off. The Lean rules
+do not verify how Ghostty applies defaults or processes OSC commands.
+
+The Rust luminance comparison is an input to the extraction.
+[QueryVectors](QueryVectors.lean) exports the three additive contributions
+for each channel value and the threshold. `V2.Queries.separate` checks
+that comparing their sum with the strict threshold gives `belowHalf`.
+Invert that comparison in Lean only and require the proof to fail.
+The high branch takes the integer
+fifth root of the scaled twelfth power. Each channel rounds down by less
+than one part in a trillion, so the weighted sum can fall short by less
+than 10,000 units. [verify-colors](verify-colors.rs) checks that no value
+below half is that close and compares all 16,777,216 RGB decisions to the
+unchanged Rust functions on the build host. This is an exhaustive check
+there, not a floating-point proof.
+
+Given one callback and a buffer with room, `callbacks` joins the exact
+appended bytes to the answer branch of `flush_effects`. It stops before
+notice processing. Empty buffers make no attempt. Nonempty ones go to
+[InputProof.bridge](InputProof.lean) with no completion sender. Supply the
+same observed input port and sender outcome. The trace records the rejected
+message at the warning site, not log delivery. Registration, pointers,
+Ghostty, PTY writes and client effects remain outside these theorems.
+
+### Profile application
+
+[PaletteProof](PaletteProof.lean) checks the three `set_color` calls in
+`Session::set_profile` in order, including ignored return values. The
+[adapter](palette.py) keeps the actual loop, `Profile` fields and mode
+check. It removes the session ID clone used only for logging. Supply
+strings within the library bound, parsing by string bytes, revision room
+and the same luminance comparison as for [queries](#pty-query-answers).
+The effect projection keeps the other handler fields fixed and calls
+the extracted before and after selectors.
+
+[ProfileTurn](ProfileTurn.lean) compares those calls against
+[the profile rules](../../../spec/V2/Palette.lean). The engine supplies
+color-call results and mode reads. A changed, known answer with mode 2031
+on requests a report. [Observed.cleared](PaletteProof.lean) records the
+implementation’s silence when clearing a known answer, not a protocol
+requirement.
+
+[ProfileReport](ProfileReport.lean) starts with a live, unexited session
+and fresh size and profile traces. Replay the profile observed by
+`Sizing.applyReport` on the matching handler. Omitting the profile keeps
+the answer. An empty profile requests all three fallback defaults and clears the
+answer. Check the direct query independently of mode 2031. For two
+successive profile steps, carry the handler, revision and submission trace
+forward. Both steps use the same mode, colour, encoder, available permits
+and sender observations. This does not show that two enqueues fit without
+a drain.
+These are projections of the profile steps, not two entire resize calls.
+They don't establish object identity, count duplicate writes to the same
+trace slot or cover intervening operations.
+
+[QueryProof.encoded](QueryProof.lean) checks the Rust report wrapper from
+scheme tag through the returned byte vector. Aeneas rejects `&raw mut written`
+as an unsupported operation. [query.py](query.py) replaces that foreign
+call with a reference adapter and omits the debug assertion. Supply the
+actual encoder output for the tag, capacity, zeroed buffer and initial
+count. Require valid pointers, matching ABI, a returned length at most
+32 and a successful status in debug builds. The proof does not infer
+Ghostty's bytes or status. [PaletteProof.pushed](ProfileTurn.lean) offers
+exactly the returned prefix with no completion sender. Supply the observed
+port and sender decision. Rejection records the warning argument, not
+log delivery. No theorem here proves a PTY write.
+
+Change the scheme tag or copy the whole buffer instead of the written
+prefix. Re-extract and require `encoded` to fail. Drop a report's profile
+or feed the handler its old background and require `viewport` or
+`reportCall` to fail. Test the real reply paths separately with
+`cargo test --locked -p server --test attach queries_are_answered_from_the_latest_profile_and_cell_size`.
+
+### Profile color parsing
+
+[Hex](../../../spec/V2/Hex.lean) separates the stated grammar (`false`)
+from the Rust parser's tolerance for leading plus in a two-byte channel
+(`true`). For example, `#+f+F+5` currently selects `#0f0f05`.
+[RGBProof](RGBProof.lean) checks both grammars against `parse_rgb`
+and supplies the extracted result to the profile application above.
+
+[rgb.py](rgb.py) gives prefix removal and range indexing names for
+extraction. The contracts handle a leading ASCII hash and in-bounds
+slicing of ASCII input. The radix contract uses `Hex.byte true` for
+two bytes in base 16. [verify-rgb](verify-rgb.rs) compares all 16,384
+two-byte ASCII pairs against Rust's `u8::from_str_radix` and inserts each
+pair at each position in the unmodified parser. This tests those library
+assumptions; it doesn't prove Rust's standard library.
 
 ## Challenge the claims
 

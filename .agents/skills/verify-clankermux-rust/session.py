@@ -59,10 +59,13 @@ target = at(b"        let resized = self.resize_to(")
 resize = at(b"    fn resize_to(")
 policy = at(b"    pub fn set_policy(")
 profile = at(b"    pub fn set_profile(")
+constant = at(b"pub const COALESCE:")
+arm = at(b"    if live.timer_running {")
 queue = at(b"    live.pending = Some(match live.pending.take()")
 queued = after(b"    live.timer_running = true;")
 wake = at(b"                live.timer_running = false;")
 take = after(b"                live.pending.take()")
+(delay,) = re.findall(rb"^        tokio::time::sleep\((.+)\)\.await;$", source[queued:wake], re.M)
 decision = at(b"            let changed = pending")
 notify = at(b"                .then(|| s.to_proto(false));")
 guard(source, [
@@ -207,5 +210,11 @@ impl Notification {
 fn tick(s: &mut Notification, pending: Option<Pending>) -> bool {
 """
     + source[decision:notify].rstrip()
-    + b";\n    changed\n}\n"
+    + b";\n    changed\n}\nuse std::time::Duration;\n"
+    + source[constant:after(b"pub const COALESCE:")]
+    + b"""struct Timer { timer_running: bool }
+fn arm(live: &mut Timer, sleep: &mut Option<Duration>) {
+"""
+    + source[arm:queued]
+    + b"    *sleep = Some(" + delay + b");\n}\n"
 )

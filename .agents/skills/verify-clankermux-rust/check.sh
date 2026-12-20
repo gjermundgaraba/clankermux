@@ -209,7 +209,7 @@ translate() {
   if [[ $model == Packet ]]; then options=(-namespace Packed); fi
   if [[ $model == OptimizedWire ]]; then options=(-namespace Optimized); fi
   if [[ $model == History ]]; then options=(-namespace Saved); fi
-  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct || $model == ClientStep ]]; then options=(-loops-to-rec); fi
+  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct || $model == Palette || $model == ClientStep ]]; then options=(-loops-to-rec); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${options[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
@@ -232,6 +232,9 @@ audit() {
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
     if [[ $claim == V2.Refresh.replay || $claim == V2.Refresh.applied ||
+          $claim == V2.Queries.replace || $claim == V2.Queries.omitted ||
+          $claim == RGBProof.fields || $claim == PaletteProof.raw ||
+          $claim == V2.Queries.noRead || $claim == QueryProof.fields ||
           $claim == OpenProof.fields || $claim == V2.Opening.Registry.wrap ||
           $claim == ReadProof.format || $claim == V2.Payload.uniqueErrors ||
           $claim == Wait.recordProjection ||
@@ -339,14 +342,15 @@ audit() {
           $claim == V2.AttachmentEnd.oneWinner || $claim == V2.AttachmentEnd.automaticGrace ||
           $claim == V2.AttachmentEnd.grace || $claim == V2.AttachmentEnd.alreadyRemoved ||
           $claim == V2.AttachmentEnd.rejoin ||
-          $claim == V2.Size.noResize || $claim == V2.Size.coalesce ||
+          $claim == V2.Queries.complete || $claim == V2.Queries.separate ||
+          $claim == V2.Size.complete || $claim == V2.Size.noResize || $claim == V2.Size.coalesce ||
           $claim == V2.SnapshotCapture.waitsOnly || $claim == V2.SnapshotCapture.lastObservation ||
           $claim == V2.SnapshotCapture.timeout || $claim == V2.SnapshotCapture.parkSuccess ||
           $claim == V2.SnapshotCapture.parkImage || $claim == V2.SnapshotCapture.retryExample ||
           $claim == SnapshotCapture.discard ||
           $claim == V2.SnapshotTransfer.During.conserves || $claim == SnapshotTransferProof.wireBytes ||
           $claim == V2.Queries.override || $claim == V2.Queries.reset ||
-          $claim == V2.Queries.independent ||
+          $claim == V2.Queries.independent || $claim == PaletteProof.Observed.cleared ||
           $claim == V2.Program.Clock.filter || $claim == V2.Program.Clock.clean ||
           $claim == V2.Program.segment || $claim == V2.Program.survivors ||
           $claim == V2.Publication.catalog || $claim == V2.Publication.kindIndex ||
@@ -438,6 +442,7 @@ audit() {
           $claim == Journal.nextNumbers || $claim == V2.Journal.longest ||
           $claim == V2.Journal.continuous || $claim == V2.Journal.replayBeforeLive ||
           $claim == Offer.endpoints ||
+          $claim == V2.Queries.floorHigh ||
           $claim == V2.Input.bound || $claim == WriteProof.receiptFields ]]; then
       axioms="propext, Quot.sound"
     fi
@@ -654,7 +659,7 @@ audit Rows V2.Read.defaults V2.Read.scrollbackOnly Read.formatOf Read.select
 audit Tail Tail.fresh Tail.plainPredicate Tail.plain Tail.window Tail.Example.beforeQuote
 
 audit Viewport Viewport.smallest Viewport.chooseSize Viewport.Example.reports
-audit Size V2.Size.smallest_iff V2.Size.noReports V2.Size.ownerAfterReport V2.Size.ownerAfterClose \
+audit Size V2.Size.complete V2.Size.smallest_iff V2.Size.noReports V2.Size.ownerAfterReport V2.Size.ownerAfterClose \
   V2.Size.noResize V2.Size.coalesce V2.Size.reuseTimer V2.Size.oneWake V2.Size.afterClose V2.Size.twoMarkers \
   Sizing.eqID Sizing.ownerEq Sizing.dropOwner \
   Sizing.checkSize Sizing.checkResize Sizing.explicitSize Sizing.recordViewport Sizing.coalesced \
@@ -662,15 +667,16 @@ audit Size V2.Size.smallest_iff V2.Size.noReports V2.Size.ownerAfterReport V2.Si
 audit Resize Resize.cellValue Resize.resizeTo Resize.noProcess Resize.marker Resize.reportMarker Resize.closeWake Resize.Example.afterClose
 
 mkdir ResizeOrder
-cp "$skill"/ResizeOrder/TypesExternal.lean ResizeOrder/
+cp "$skill"/ResizeOrder/{TypesExternal,FunsExternal}.lean ResizeOrder/
 cp "$skill"/ResizeControl.lean .
 extract ResizeOrder \
-  --start-from crate::route --start-from crate::tick --opaque proto::message::SizePolicy --opaque proto::message::Profile \
+  --start-from crate::route --start-from crate::tick --start-from crate::arm \
+  --opaque proto::message::SizePolicy --opaque proto::message::Profile \
   --mir optimized --rustc-arg=-Zinline-mir=yes --rustc-arg=-Zinline-mir-hint-threshold=60 -- \
   --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" resize_order.rs
-translate ResizeOrder TypesExternal Types Funs
+translate ResizeOrder TypesExternal Types FunsExternal Funs
 audit ResizeControl ResizeControl.order ResizeControl.policyThenAxes ResizeControl.Example.twoRequests \
-  V2.Size.late ResizeControl.tick ResizeControl.idle
+  V2.Size.late ResizeControl.arm ResizeControl.tick ResizeControl.idle
 
 audit Journal Journal.evict Journal.nextLeast Journal.nextNumbers Journal.initial Journal.emit \
   Journal.retainedSuffix Journal.exactFiltering Journal.cursor Journal.diagnostic Journal.subscribe Journal.Example.replay
@@ -1683,6 +1689,48 @@ translate ClientStep TypesExternal Types FunsExternal Funs
 audit ClientReply V2.Client.{retained,retry,stable,discarded} ClientReply.{codes,reasons,deliver,ended,writes,closed,gap,refusal} \
   ClientReply.{fields,stop,opening,applied,malformed,observed,discarded}
 audit ClientLoss ClientReply.{recovered,lostEarlier,Example.responses}
+cp -R "$skill/Query" .
+cp "$skill"/{QueryProof.lean,QueryVectors.lean,verify-colors.rs} .
+python3 "$skill/query.py"
+extract Query --start-from crate::color_scheme_report --opaque crate::encode --opaque crate::Encoder \
+  --opaque crate::get --start-from crate::report --start-from crate::_::raw \
+  --start-from crate::default_color --start-from crate::_::color_scheme --start-from crate::_::size \
+  --start-from crate::_::write_pty --start-from crate::_::flush_effects \
+  --opaque crate::_::below --opaque crate::Shades --opaque crate::Ticket --opaque crate::Code \
+  --opaque crate::Port --opaque crate::Seen --opaque crate::_::push_input --include core::option::_::map \
+  --include ghostty_vt_sys::bindings::GHOSTTY_COLOR_SCHEME_LIGHT \
+  --include ghostty_vt_sys::bindings::GHOSTTY_COLOR_SCHEME_DARK -- \
+  --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern ghostty_vt_sys=libghostty_vt_sys.rlib query.rs
+translate Query TypesExternal Types FunsExternal Funs
+audit QueryProof V2.Queries.{complete,noRead,floorHigh,separate} \
+  QueryProof.{fields,defaults,report,raw,encoded,selected,append,parked,quiet,offered,callbacks}
+rustc --edition 2024 -Dwarnings -O verify-colors.rs
+lean -DwarningAsError=true --run QueryVectors.lean | ./verify-colors
+
+cp -R "$skill/Palette" .
+cp "$skill"/{PaletteProof,ProfileTurn,ProfileReport}.lean .
+python3 "$skill/palette.py"
+extract Palette --start-from crate::_::set_profile --opaque crate::Rgb --include core::option::_::unwrap_or \
+  --opaque crate::Keep --opaque crate::Channels --opaque crate::Driver --opaque crate::Port --opaque crate::Code \
+  --opaque crate::Done --opaque crate::Error --opaque crate::Parse --opaque crate::_::push_input --opaque crate::_::mode \
+  --opaque crate::_::set_color --opaque crate::_::scheme_answer --opaque crate::parse_rgb --opaque crate::default_color \
+  --opaque crate::color_scheme_report --include core::option::_::and_then --include core::option::_::map -- \
+  --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" "${args[@]}" palette.rs
+translate Palette TypesExternal Types FunsExternal Funs
+audit PaletteProof PaletteProof.Observed.{changed,cleared} PaletteProof.{fallback,three,current,updates}
+audit ProfileTurn PaletteProof.{raw,fields,defaults,attempted,parked,live,idle,pushed}
+
+cp -R "$skill/Rgb" .
+cp "$skill"/{RGBProof.lean,HexVectors.lean,verify-rgb.rs} .
+python3 "$skill/rgb.py"
+extract Rgb --opaque crate::strip --opaque crate::slice --start-from crate::parse_rgb -- \
+  --crate-type lib --edition 2024 -Dwarnings rgb.rs
+translate Rgb TypesExternal Types FunsExternal Funs
+audit RGBProof V2.Hex.{accepted,tolerance} RGBProof.{fields,parse,matched,strict,values,turn}
+audit ProfileReport V2.Queries.{replace,omitted} PaletteProof.{queried,reportCall,viewport,consecutive}
+rustc --edition 2024 -Dwarnings verify-rgb.rs
+lean -DwarningAsError=true --run HexVectors.lean | ./verify-rgb
+
 
 lean -DwarningAsError=true --stdin <<'LEAN'
 import ReadSender
@@ -1767,6 +1815,10 @@ import Replacement
 import DetachProof
 import InboxProof
 import ClientLoss
+import RGBProof
+import ProfileTurn
+import ProfileReport
+import QueryProof
 import MarkerFile
 import OutputLog
 import Launch

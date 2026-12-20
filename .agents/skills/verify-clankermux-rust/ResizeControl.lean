@@ -151,6 +151,28 @@ open entry.size
 def pushed (p : Pending) : resize_order.Pending :=
   ⟨⟨size p.report.size, p.report.profile⟩, p.from, p.recorded⟩
 
+theorem arm (s : V2.Size.State) (l : Live) (id : Std.U64) (a : Option Attachment)
+    (v : proto.message.Viewport) (left right : List V2.Size.Viewer)
+    (found : s.viewers = left ++ (a.map Sizing.viewer).toList ++ right)
+    (matchId : ∀ x ∈ a, x.id = id)
+    (unique : id.val ∉ (left ++ right).map V2.Size.Viewer.id) :
+    let w := V2.Size.Window.mk s (l.pending.map Sizing.pending) l.timer_running
+    let (next, schedule) := w.submit id.val (Sizing.report v)
+    ∃ dirty updated p,
+      entry.size.record a v.size = ok (dirty, updated) ∧
+      queue l id v dirty false = ok (⟨some p, true⟩, schedule) ∧
+      next = ⟨{s with viewers := left ++ (updated.map Sizing.viewer).toList ++ right},
+        some (Sizing.pending p), true⟩ ∧
+      resize_order.arm ⟨l.timer_running⟩ none = ok (⟨true⟩,
+        if schedule then some (V2.Size.coalesceMillis * 1000000) else none) ∧
+      wake ⟨some p, true⟩ = ok (some p, ⟨none, false⟩) := by
+  obtain ⟨dirty, updated, p, stored, queued, post⟩ :=
+    Sizing.submitted s l id a v left right found matchId unique
+  refine ⟨dirty, updated, p, stored, queued, post, ?_, Sizing.consume _⟩
+  cases l.timer_running <;>
+    simp [resize_order.arm, resize_order.COALESCE, core.time.Duration.from_millis,
+      V2.Size.coalesceMillis]
+
 theorem idle (s : V2.Size.State) (l : Live) (empty : l.pending = none) (running flag : Bool) :
     wake l = ok (none, ⟨none, false⟩) ∧
       resize_order.tick ⟨none, flag⟩ none =

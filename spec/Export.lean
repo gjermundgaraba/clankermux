@@ -2,6 +2,8 @@ import V2.Wire
 import V2.Access
 import V2.Listener
 import V2.Finality
+import V2.SessionJson
+import V2.Queries
 import Lean.Data.Json
 
 open Lean
@@ -130,6 +132,58 @@ def limitRule : Json :=
   Json.mkObj [("protocol", toJson protocolVersion), ("id", "default-limits"),
     ("source", "spec/V2/Limits.lean"), ("limits", toJson fields)]
 
+def sizeDescription : Size.Policy → String
+  | .latest =>
+    "The most recent report wins. `size.owner` is the `channel` of the attachment that made it, " ++
+    "absent after a `resize` or once that attachment closes"
+  | .smallest =>
+    "The smallest `cols` and, separately, the smallest `rows` among the attachments' recorded viewports, " ++
+    "recomputed at each report and when an attachment closes; unchanged while none has reported"
+  | .fixed => "Reports are recorded and not applied"
+
+def sizeRows := Size.policies.map fun p => (s!"`{Payload.policyName p}`", sizeDescription p)
+
+#guard (sizeRows.map Prod.fst).eraseDups.length == Size.policies.length
+#guard Size.policies.all fun p =>
+  [Payload.policyName p, sizeDescription p].all fun s => !s.isEmpty && !s.contains '\n'
+
+def queryLabel : Queries.Family → String
+  | .device => "DA1, DA2, DA3, DSR, CPR, DECRQM"
+  | .kitty => "Kitty keyboard, kitty graphics"
+  | .version => "XTVERSION"
+  | .capabilities => "XTGETTCAP"
+  | .colors => "OSC 10, 11, 12"
+  | .scheme => "CSI ? 996 n colour scheme"
+  | .size => "XTWINOPS size reports"
+  | .program => "OSC 7501 `?`"
+  | .clipboard => "OSC 52 read"
+
+def hexChannel (x : UInt8) : String :=
+  let hex := "0123456789abcdef".toList
+  String.ofList [hex[x.toNat / 16]!,hex[x.toNat % 16]!]
+
+def defaultColor (kind : Queries.Kind) : String :=
+  let c := Queries.fallback kind
+  "`#" ++ hexChannel c.red ++ hexChannel c.green ++ hexChannel c.blue ++ "`"
+
+def queryAnswer : Queries.Source → String
+  | .terminal => "From the server's terminal"
+  | .version => "`clankermux <version>`"
+  | .terminfo => "Ghostty's terminfo for `xterm-ghostty`"
+  | .effective =>
+    "Effective foreground, background and cursor colours; fallbacks " ++ defaultColor .foreground ++ ", " ++ defaultColor .background ++
+    " and " ++ defaultColor .cursor
+  | .scheme =>
+    "`profile.scheme`; else from `profile.bg` when set, dark below relative luminance 0.5; else no answer"
+  | .dimensions => "Session size; the session's cell size, else 0"
+  | .support => "Supported; the effect is installed"
+  | .silent => "Not answered"
+
+def queryRows := Queries.families.map fun q => (queryLabel q, queryAnswer (Queries.source q))
+
+#guard (queryRows.map Prod.fst).eraseDups.length == Queries.families.length
+#guard queryRows.all fun (left,right) => [left,right].all fun s => !s.isEmpty && !s.contains '\n'
+
 def main (args : List String) : IO Unit := do
   let [out] := args | throw <| IO.userError "expected an output directory"
   let path := System.FilePath.mk out
@@ -182,3 +236,7 @@ def main (args : List String) : IO Unit := do
     ("initial", toJson initial), ("transitions", toJson transitions),
     ("examples", toJson examples), ("projection", toJson projection), ("reconnect", toJson reconnect)]
   IO.FS.writeFile (path / "finality.json") (rule.pretty 110 ++ "\n")
+  IO.FS.writeFile (path / "size.json")
+    ((pairRule "size" "spec/V2/Size.lean" ("Policy", "Size") sizeRows).pretty 110 ++ "\n")
+  IO.FS.writeFile (path / "queries.json")
+    ((pairRule "queries" "spec/V2/Queries.lean" ("Query", "Answer") queryRows).pretty 110 ++ "\n")

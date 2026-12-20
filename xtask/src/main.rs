@@ -110,6 +110,8 @@ const REGIONS: &[&str] = &[
     "type Open",
     "type Attached",
     "rule stream-finality",
+    "rule size",
+    "rule queries",
     "errors",
 ];
 
@@ -118,6 +120,8 @@ const RULES: &[&str] = &[
     include_str!("../../spec/V2/header.json"),
     include_str!("../../spec/V2/default-limits.json"),
     include_str!("../../spec/V2/carriers.json"),
+    include_str!("../../spec/V2/size.json"),
+    include_str!("../../spec/V2/queries.json"),
 ];
 
 fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
