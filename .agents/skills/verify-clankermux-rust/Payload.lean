@@ -95,4 +95,14 @@ theorem checkCases :
   obtain ⟨b, hb, _, eb⟩ := check (w 0#u16)
   exact ⟨⟨a, ha, ea⟩, ⟨b, "", hb, eb⟩⟩
 
+open entry.proto.message (SizeInfo SizePolicy)
+
+theorem defaultSize (d : V2.Size.Dimensions) :
+    ∃ s, SizeInfo.Insts.CoreDefaultDefault.default = .ok s ∧
+      Sizing.policy s.policy = (V2.Size.start d).policy ∧
+      s.owner.map UScalar.val = (V2.Size.start d).owner := by
+  refine ⟨⟨.Latest, none⟩, ?_, rfl, rfl⟩
+  simp [SizeInfo.Insts.CoreDefaultDefault.default, SizePolicy.Insts.CoreDefaultDefault.default,
+    entry.core.option.Option.Insts.CoreDefaultDefault.default]
+
 end Payload

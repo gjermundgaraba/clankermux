@@ -1,4 +1,5 @@
 mod access;
+mod discovery;
 mod payload;
 mod wire;
 
@@ -122,6 +123,7 @@ fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let catalog = proto::catalog::catalog(None);
     wire::check(&catalog)?;
     access::check(&catalog)?;
+    discovery::check(&catalog)?;
     let doc_path = root.join("PROTOCOL.md");
     let doc = std::fs::read_to_string(&doc_path).expect("read PROTOCOL.md");
     let doc = proto::render::splice(&doc, &catalog, RULES, REGIONS)

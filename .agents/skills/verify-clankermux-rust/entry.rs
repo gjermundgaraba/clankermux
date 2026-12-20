@@ -94,3 +94,7 @@ mod ioctl {
         if *fail { Err(()) } else { Ok(()) }
     }
 }
+
+fn size_default() -> proto::SizeInfo {
+    proto::SizeInfo::default()
+}

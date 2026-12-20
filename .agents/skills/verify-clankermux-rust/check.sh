@@ -122,7 +122,7 @@ extract Model \
   --start-from crate::reconnect::open --start-from crate::reconnect::resume_session \
   --start-from crate::_::gap --include core::option::_::filter \
   --start-from crate::read::_::of --start-from crate::read::format_of \
-  --include proto::message::_::default --include core::option::_::unwrap_or_default \
+  --start-from crate::size_default --include proto::message::_::default --include core::option::_::unwrap_or_default \
   --start-from crate::read::_::new --start-from crate::read::_::plain_window \
   --start-from crate::accept::_::parsed --include core::hint::must_use \
   --start-from crate::size::check_size --start-from crate::size::validate --start-from crate::size::explicit \
@@ -166,7 +166,8 @@ audit() {
   for claim in "$@"; do
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
-    if [[ $claim == V2.Publication.attentionChanged || $claim == V2.Publication.uniqueNames ||
+    if [[ $claim == V2.Payload.uniqueErrors ||
+          $claim == V2.Publication.attentionChanged || $claim == V2.Publication.uniqueNames ||
           $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
@@ -199,7 +200,7 @@ audit() {
           $claim == V2.Lifecycle.survives || $claim == V2.Lifecycle.retires || $claim == V2.Lifecycle.once ||
           $claim == V2.Lifecycle.savedUsesDisk || $claim == V2.Lifecycle.unsavedAfterRetire ||
           $claim == V2.Lifecycle.repeated || $claim == V2.Lifecycle.keepsResult ||
-          $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
+          $claim == V2.Payload.frameAgreement || $claim == V2.FrameKind.serverBit || $claim == V2.track_append ||
           $claim == Pages.projection || $claim == ProgramProof.projection ||
           $claim == V2.Writer.overflow_iff || $claim == V2.Writer.wake_iff ||
           $claim == V2.Writer.Traffic.append || $claim == V2.Writer.Traffic.map ||
@@ -236,7 +237,7 @@ audit() {
           $claim == V2.StreamSource.valid || $claim == V2.StreamSource.streamBytes ||
           $claim == V2.StreamSource.markerBound || $claim == StreamSourceProof.legal ||
           $claim == V2.SnapshotTransfer.Started.frontier || $claim == V2.SnapshotTransfer.InFlight.interrupt ||
-          $claim == V2.StreamExample.reconnect || $claim == V2.Client.charged ||
+          $claim == V2.Payload.describeSubset || $claim == V2.StreamExample.reconnect || $claim == V2.Client.charged ||
           $claim == V2.StreamExample.due || $claim == StreamProof.bytes_preserved ||
           $claim == StreamProof.genuine || $claim == StreamProof.observe ||
           $claim == V2.Size.noReports || $claim == Sizing.consume ||
@@ -482,7 +483,7 @@ audit Payload V2.Json.signedId V2.Json.unsignedId V2.Json.lastMember V2.Json.col
   V2.Payload.closed V2.Payload.required V2.Payload.extension V2.Payload.profileShape \
   V2.Payload.cursorAfter V2.Payload.viewportShape Payload.profileProjection Payload.profileJson \
   Payload.read Payload.write Payload.sends Payload.roundTrip Payload.witness \
-  Payload.check Payload.checkCases
+  Payload.check Payload.checkCases Payload.defaultSize
 
 lean -DwarningAsError=true --run Chars.lean > chars.bin
 
@@ -548,7 +549,7 @@ jq -e -s 'length == 2 and .[0].reason == "compiler-artifact" and
     [ .resolve.nodes[] | select(.id as $id | $callers | index($id)) |
       [.deps[] | select(.name == "base64" and any(.dep_kinds[]; .kind == null)) | .pkg]
     ] == [[$build[0].package_id], [$build[0].package_id]]' >/dev/null
-b64=$(jq -r 'select(.reason == "compiler-artifact") | .filenames[] | select(endswith(".rmeta"))' base64.json)
+b64=$(metadata base64 base64)
 b64src=$(jq -r 'select(.reason == "compiler-artifact") | .target.src_path' base64.json)
 cp -R "${b64src%/lib.rs}" base64-src
 b64hash=$(cd base64-src && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
@@ -568,6 +569,22 @@ lean -DwarningAsError=true --run "$skill/Base64Vectors.lean" > base64.txt
 rustc --edition 2024 -Dwarnings --extern "base64=$b64" --extern "base64=${b64%.rmeta}.rlib" \
   "$skill/verify-base64.rs" -o verify-base64
 ./verify-base64
+
+mkdir Ref
+cp "$skill"/Ref/{TypesExternal,FunsExternal}.lean Ref/
+cp "$skill/Discovery.lean" .
+extract Ref --start-from crate::catalog::ref_name --opaque serde_json::value::Value \
+  --mir optimized --rustc-arg=-Zinline-mir=yes --rustc-arg=-Zinline-mir-hint-threshold=4 -- \
+  --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
+translate Ref TypesExternal Types FunsExternal Funs
+audit Discovery V2.Payload.frameAgreement V2.Payload.uniqueErrors V2.Payload.describeExact \
+  V2.Payload.describeSubset V2.Payload.unknownMethod V2.Payload.sendSelection V2.Payload.resizeChanges \
+  V2.Payload.numbered V2.Payload.eventTag V2.Payload.exitVariant V2.Payload.sendData V2.Payload.followData \
+  V2.Payload.noErrorId V2.Payload.errorId \
+  V2.Payload.errorShape V2.Payload.pageShape V2.Payload.subscribedShape \
+  V2.Payload.helloShape V2.Payload.helloReceived V2.Payload.requestShape V2.Payload.requestAdmission \
+  V2.Payload.welcomeShape V2.Payload.established V2.Payload.resolves Discovery.lookup
+lean -DwarningAsError=true --run "$skill/DiscoveryExamples.lean"
 
 mkdir Recent
 cp "$skill"/Recent/{Types,Funs}External.lean Recent/
@@ -789,6 +806,7 @@ import Shell
 import RecentProof
 import Record
 import Payload
+import Discovery
 import Search
 import Subscription
 import TrafficExample
