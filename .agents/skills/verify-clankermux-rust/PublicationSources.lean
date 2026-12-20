@@ -106,7 +106,7 @@ theorem closing (t : journal.publication.Task) (s : proto.message.Session) (caus
     ∃ next, t.closed cause s = ok next ∧ next.id = t.id ∧
       next.registry.items.map project = t.registry.items.map project ++
         V2.Publication.close (Pages.project s) t.id.val (ending cause) := by
-  have text : literal (toStr "disconnected") = ok "disconnected" := by simp [literal, toStr]; decide +kernel
+  have text : entry.journal.literal (toStr "disconnected") = ok "disconnected" := Journal.diagnostic _ _
   have codes (c : ErrorCode) : error_text c = ok (error c).name := by cases c <;> rfl
   rcases cause with _ | (⟨_ | _ | _ | _, msg⟩ | ⟨code, msg⟩) <;>
     simp [journal.publication.Task.closed, Pending.emit, VecDeque.push_back,

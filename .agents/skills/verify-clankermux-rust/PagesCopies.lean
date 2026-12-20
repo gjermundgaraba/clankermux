@@ -59,11 +59,7 @@ theorem deref (text : String) (fits : text.utf8ByteSize ≤ Std.U32.max) :
   have size : text.toByteArray.size ≤ Std.U32.max := by simpa using fits
   rw [alloc.string.String.Insts.CoreOpsDerefDerefStr.deref, alloc.string.String.as_str, dite_eq_left size]
   refine ⟨_, rfl, ?_⟩
-  simp only [decodeStr, toStr, RustString.bytes, Slice.val, Slice.from, Data.ListN.ListN.from_to_inverse,
-    List.map_map, Function.comp_def]
-  change String.fromUTF8Lossy ⟨(text.toByteArray.data.toList.map (fun b : UInt8 => UInt8.ofNat b.toNat)).toArray⟩ = text
-  simp
-  exact String.fromUTF8Lossy_eq_of_isValidUTF8 text.isValidUTF8
+  exact decodeStr_toStr _ _
 
 theorem cutoff (s : String) (n : Nat) :
     let k := (V2.truncate s n).utf8ByteSize

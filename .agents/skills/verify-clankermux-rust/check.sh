@@ -57,6 +57,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/gate.py"
   python3 "$skill/pending.py"
   python3 "$skill/settings.py"
+  python3 "$skill/budget.py"
   python3 "$skill/accept.py"
   python3 "$skill/session.py"
   python3 "$skill/StreamSource.py"
@@ -118,7 +119,7 @@ extract Model \
   --opaque crate::journal::publication::_::get \
   --include core::option::_::is_some_and \
   --opaque crate::journal::publication::Slots \
-  --opaque crate::journal::publication::retain --opaque crate::journal::publication::literal \
+  --opaque crate::journal::publication::retain --opaque crate::journal::literal \
   --opaque crate::journal::publication::closed_text --opaque crate::journal::publication::error_text \
   --start-from crate::roots --start-from crate::plain::_::resolve \
   --start-from crate::plain::_::unscanned --include core::option::_::as_ref --opaque memchr::memmem::find \
@@ -141,7 +142,7 @@ extract Model \
   --start-from crate::journal::init --start-from crate::journal::_::emit \
   --start-from crate::journal::_::select --start-from crate::journal::request \
   --opaque crate::journal::_::clone --opaque crate::journal::_::send \
-  --opaque crate::journal::_::reply --opaque crate::journal::_::reject \
+  --opaque crate::journal::ahead --opaque crate::journal::_::reply --opaque crate::journal::_::reject \
   --start-from crate::journal::_::subscribe --include core::bool::_::then_some \
   --include core::option::_::default --include core::option::_::branch --include proto::limits::cap \
   --include proto::frame::OUTPUT_OFFSET_LEN --include proto::message::_::clone -- \
@@ -194,6 +195,7 @@ audit() {
           $claim == V2.Pending.winner || $claim == V2.Pending.inactive || $claim == V2.Pending.completed ||
           $claim == V2.Pending.persists || $claim == V2.Pending.noLateReply ||
           $claim == V2.Pending.sameSession || $claim == V2.Pending.plain || $claim == V2.Pending.armed ||
+          $claim == V2.Writing.fits || $claim == V2.Writing.oversized || $claim == V2.Writing.distinct ||
           $claim == V2.Connection.scopeAdvertised || $claim == V2.Connection.closeDoesNotWrite ||
           $claim == V2.Connection.overflowStops || $claim == V2.Connection.timeoutFirst || $claim == V2.Connection.timerDisabled ||
           $claim == V2.Client.attemptedPrefix || $claim == DetachProof.payload ||
@@ -383,7 +385,7 @@ audit ResizeControl ResizeControl.order ResizeControl.policyThenAxes ResizeContr
   V2.Size.late ResizeControl.tick ResizeControl.idle
 
 audit Journal Journal.evict Journal.nextLeast Journal.nextNumbers Journal.initial Journal.emit \
-  Journal.retainedSuffix Journal.exactFiltering Journal.cursor Journal.subscribe Journal.Example.replay
+  Journal.retainedSuffix Journal.exactFiltering Journal.cursor Journal.diagnostic Journal.subscribe Journal.Example.replay
 audit Subscription V2.Journal.longest V2.Journal.emptySuffix V2.Journal.continuous \
   V2.Journal.replayBeforeLive V2.Journal.restart V2.Journal.once V2.Journal.boundaries \
   Journal.history Journal.refinesCut Journal.replayCalls Journal.selection Journal.dispatch \
@@ -512,6 +514,7 @@ extract Gate \
   --opaque crate::find \
   --start-from crate::defaults --start-from crate::configure --start-from crate::parse_ring_size \
   --include proto::limits::_::default --include proto::limits::MIB --include core::option::_::is_none_or \
+  --include proto::frame::HEADER_LEN --start-from crate::_::reply --start-from crate::_::error --start-from crate::_::fatal \
   --start-from crate::first --start-from crate::disconnect --start-from crate::schedule \
   --start-from crate::inspected --include core::option::_::take \
   --start-from crate::fresh --start-from crate::_::clear --start-from crate::register \
@@ -559,6 +562,18 @@ audit Pending V2.Pending.winner V2.Pending.inactive V2.Pending.completed V2.Pend
   Ticket.queue Ticket.acknowledged Ticket.launch Ticket.arm Ticket.waited Ticket.stopped \
   Ticket.acknowledgedAfterCancel Ticket.sendReuse V2.Pending.sameSession V2.Pending.plainOutstanding \
   Ticket.schedule Ticket.chain Ticket.exhausted Ticket.isolated Ticket.blocked
+
+cp "$skill"/{Budget,BudgetStep,BudgetTraffic,BudgetExample,BudgetLate}.lean .
+audit Budget V2.Writing.fits V2.Writing.oversized V2.Writing.distinct V2.Writing.fallbackOverhead \
+  Budget.records Budget.errorFrame Budget.contexts Budget.reply Budget.routes Budget.reports \
+  Budget.json Budget.page
+audit BudgetStep Budget.issued Budget.selectedShape Budget.packetChoice Budget.frameCharge Budget.replyCharge
+audit BudgetTraffic Budget.encodedFrame Budget.select Budget.attempted Budget.selectError Budget.capped \
+  Budget.rejected Budget.resultShape Budget.subscription
+audit BudgetExample Budget.Example.lengths Budget.Example.shape Budget.Example.substitution \
+  Budget.Example.diagnosticLength Budget.Example.refusal
+audit BudgetLate Budget.Example.argLength Budget.Example.largeItem Budget.Example.fullLength \
+  Budget.Example.compactReady Budget.Example.stillSubscribed
 
 (cd "$repo" && cargo build --locked --ignore-rust-version -p base64@0.23.1 --message-format=json) > base64.json
 jq -e -s 'length == 2 and .[0].reason == "compiler-artifact" and
@@ -895,6 +910,7 @@ import Search
 import Subscription
 import TrafficExample
 import JournalJoin
+import BudgetLate
 import SnapshotTransferProof
 import Rows
 import ResizeControl

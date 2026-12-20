@@ -68,8 +68,19 @@ private def check (row : Lean.Json) : Except String Unit := do
     unless (e.member? "event").bind Json.string? == some kind do throw s!"event {kind}"
   | _ => throw "unexpected probe row"
 
+private def subscriptionFrames (row : Lean.Json) : Except String Unit := do
+  let reply := replyObject 1 (subscribedObject (fun _ => .null) ⟨1,0⟩ (.inl ⟨[], none⟩))
+  let errors := [errorObject (some 1) .limitExceeded "reply exceeds max_frame",
+    errorObject (some 1) .limitExceeded "error details exceed max_frame",
+    errorObject (some (-7)) .invalidRequest "after 42 is above the latest event, 0"]
+  let expected := (reply :: errors).map (fun j => Lean.Json.str j.compact)
+  unless (← row.getArr?).toList == expected do throw "subscription reply or error bytes"
+
 def main : IO Unit := do
   let lines ← IO.FS.lines "catalog.jsonl"
-  if lines.isEmpty then throw <| IO.userError "empty catalog probe"
-  for line in lines do
-    IO.ofExcept (Lean.Json.parse line >>= check)
+  if h : 1 < lines.size then
+    IO.ofExcept (Lean.Json.parse lines[0] >>= subscriptionFrames)
+    for line in lines[1:] do
+      IO.ofExcept (Lean.Json.parse line >>= check)
+  else
+    throw <| IO.userError "incomplete catalog probe"

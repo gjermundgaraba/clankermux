@@ -220,13 +220,18 @@ theorem cursor {l xs d s} (h : Valid l xs d s) (bound : xs.length < Std.U64.max)
     simp [core.option.Option.map_or,
       State.cursor.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU64VecU8U64.call_once]
 
+theorem diagnostic (s : String) (fit : s.toByteArray.size ≤ Std.U32.max) :
+    entry.journal.literal (toStr s fit) = ok s :=
+  congrArg ok (decodeStr_toStr s fit)
+
 open scoped Classical in
 theorem subscribe {r : Registry} {xs d s} (h : Valid r.config.limits xs d s)
     (bound : xs.length < Std.U64.max) (first : Bool) (after : Std.U64) (incarnation : String)
     (page : proto.message.Page) :
     let out := r.select s first ⟨some after, some incarnation⟩ page
     if first = false ∨ (incarnation = r.incarnation ∧ xs.length < after.val) then
-      ∃ message, out = ok (.Err (.InvalidRequest, message), none, first)
+      out = ok (.Err (.InvalidRequest, if first then
+        s!"after {after.val} is above the latest event, {xs.length}" else "already subscribed"), none, first)
     else
       ∃ oldest latest : Std.U64, oldest.val = d + 1 ∧ latest.val = xs.length ∧
         if incarnation = r.incarnation ∧ fits r.config.limits (xs.drop after.val) then
@@ -236,11 +241,11 @@ theorem subscribe {r : Registry} {xs d s} (h : Valid r.config.limits xs d s)
   obtain ⟨oldest, latest, cur, ov, lv⟩ := cursor h bound
   simp only [Registry.select, cur, bind_ok, alloc.string.String.Insts.CoreCmpPartialEqString.eq]
   cases first
-  · simp [alloc.string.String.Insts.CoreConvertFromShared0Str.from]
+  · simp [diagnostic]
   by_cases same : incarnation = r.incarnation
   · by_cases future : xs.length < after.val
-    · simp [same, lv, future, core.fmt.rt.Argument.new_display, core.fmt.Arguments.new,
-        alloc.fmt.format, core.hint.must_use, core.fmt.rt.Argument, core.fmt.Arguments]
+    · simp [same, lv, future, ahead]
+      rfl
     · obtain ⟨i, add, iv⟩ := succ64 after (by omega)
       simp [same, lv, future, add, iv, ov, core.bool.Bool.then_some, h.minimal.2]
       refine ⟨oldest, ov, latest, lv, ?_⟩

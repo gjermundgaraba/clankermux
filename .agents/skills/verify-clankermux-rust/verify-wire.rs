@@ -159,9 +159,57 @@ fn until(typed: &proto::Until, raw: &Value) {
     }
 }
 
+fn subscription_frames(output: &mut std::fs::File) {
+    let answer = Reply {
+        id: 1,
+        result: proto::Subscribed {
+            sessions: Some(vec![]),
+            next: None,
+            oldest: 1,
+            latest: 0,
+            gap: None,
+        },
+    };
+    let reply = encode_json_frame(FrameType::Reply, 0, &answer);
+    let failure = |id, code, message: &str| {
+        encode_json_frame(
+            FrameType::Error,
+            0,
+            &proto::ErrorMessage {
+                id: Some(id),
+                code,
+                message: message.into(),
+            },
+        )
+    };
+    let error = failure(
+        1,
+        proto::ErrorCode::LimitExceeded,
+        "reply exceeds max_frame",
+    );
+    let fallback = failure(
+        1,
+        proto::ErrorCode::LimitExceeded,
+        "error details exceed max_frame",
+    );
+    let rejected = failure(
+        -7,
+        proto::ErrorCode::InvalidRequest,
+        "after 42 is above the latest event, 0",
+    );
+    let bytes = json!([
+        body(FrameType::Reply, &reply),
+        body(FrameType::Error, &error),
+        body(FrameType::Error, &fallback),
+        body(FrameType::Error, &rejected),
+    ]);
+    writeln!(output, "{bytes}").unwrap();
+}
+
 fn catalog_frames() {
     let catalog = proto::catalog::catalog(Some("0"));
     let mut output = std::fs::File::create("catalog.jsonl").unwrap();
+    subscription_frames(&mut output);
     handshake(&mut output);
     let mut call = |method: &str, params: Value, result: Value| {
         let sent = Request {

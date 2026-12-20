@@ -94,12 +94,11 @@ impl Task {
 """ + span(attach, "        let removed = matches!(", "        if let End::Frame(ending) = end")
         .replace("closed.reason.to_string()", "closed_text(closed.reason)")
         .replace("code.to_string()", "error_text(*code)")
-        .replace('"disconnected".into()', 'literal("disconnected")')
+        .replace('"disconnected".into()', 'super::literal("disconnected")')
     + span(attach, "        self.registry.emit(Event::AttachmentClosed", "    fn send_ending(") + """
 }
 fn closed_text(_c: ClosedReason) -> String { unreachable!() }
 fn error_text(_e: ErrorCode) -> String { unreachable!() }
-fn literal(_s: &str) -> String { unreachable!() }
 
 impl Pending {
     fn register(&mut self, snapshot: proto::Session) -> proto::Session {
