@@ -147,6 +147,14 @@ def decimal : List Char → Option Nat
   | '+' :: ds => if ds.all Char.isDigit then V2.Settings.decimal ds else none
   | ds => if ds.all Char.isDigit then V2.Settings.decimal ds else none
 
+def U16.Insts.CoreStrTraitsFromStrParseIntError.from_str (s : Str) :
+    Result (core.result.Result Std.U16 core.num.error.ParseIntError) := do
+  let input ← text s
+  match decimal input.toList with
+  | none => ok (.Err ())
+  | some n =>
+    if h : n < 2^16 then ok (.Ok (UScalar.ofNatCore _ h)) else ok (.Err ())
+
 def U64.Insts.CoreStrTraitsFromStrParseIntError.from_str (s : Str) :
     Result (core.result.Result Std.U64 core.num.error.ParseIntError) := do
   let input ← text s
@@ -195,3 +203,10 @@ def gate.retain_table {F S A : Type} (f : core.ops.function.Fn F (Std.U32 × gat
     let accepted ← f.call pred row
     ok (if accepted then some row else none)
   ok ⟨remaining⟩
+
+def gate.core.option.Option.ok_or {T E : Type} (o : Option T) (e : E) : core.result.Result T E :=
+  match o with
+  | none => .Err e
+  | some v => .Ok v
+def gate.core.option.Option.or {T : Type} (a b : Option T) : Result (Option T) :=
+  ok (a <|> b)

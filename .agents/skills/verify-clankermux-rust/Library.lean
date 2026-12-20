@@ -215,3 +215,9 @@ def core.iter.traits.iterator.Iterator.find.default {I P T : Type}
     if hit then ok (some x, rest) else
       core.iter.traits.iterator.Iterator.find.default d p rest f'
 partial_fixpoint
+
+def core.result.Result.map_or {T E U F : Type} (op : core.ops.function.FnOnce F T U)
+    (r : core.result.Result T E) (d : U) (f : F) : Result U :=
+  match r with
+  | .Ok t => op.call_once f t
+  | .Err _ => Aeneas.Std.Result.ok d

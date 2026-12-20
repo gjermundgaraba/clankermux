@@ -77,6 +77,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/Activation.py"
   python3 "$skill/registry_ids.py"
   python3 "$skill/opening.py"
+  python3 "$skill/carrier.py"
   python3 "$skill/publication.py"
   python3 "$skill/read.py"
   python3 "$skill/last.py"
@@ -216,6 +217,8 @@ audit() {
           $claim == Wait.recordProjection ||
           $claim == V2.Channels.rollover || $claim == V2.Channels.replaced ||
           $claim == V2.Publication.attentionChanged || $claim == V2.Publication.uniqueNames ||
+          $claim == V2.Carrier.localTLS || $claim == V2.Carrier.tcpNeedsTailnet ||
+          $claim == V2.Carrier.timeout || $claim == V2.Carrier.explicit || $claim == V2.Carrier.needsAddress ||
           $claim == V2.Channel.endRace ||
           $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
@@ -232,6 +235,7 @@ audit() {
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
     elif [[ $claim == WriterServeProof.distinctHandles || $claim == Slots.retained ||
+          $claim == V2.Carrier.override || $claim == V2.Carrier.noCommand ||
           $claim == ActivationProof.actions || $claim == OpenProof.grow || $claim == V2.Activation.deferred ||
           $claim == V2.Opening.expired || $claim == V2.Opening.noReport ||
           $claim == V2.Read.rejoinLines || $claim == ReadCharges.table ||
@@ -298,7 +302,9 @@ audit() {
           $claim == InputProof.overflow || $claim == InputProof.notRunning ||
           $claim == InputProof.stateFields || $claim == InputProof.unitFields || $claim == InputProof.distinctCallbacks ]]; then
       axioms="propext"
-    elif [[ $claim == V2.Serve.urgent || $claim == WriterServeProof.bootstrap || $claim == OpenProof.attached || $claim == V2.Activation.fabricated || $claim == V2.Opening.future ||
+    elif [[ $claim == Carrier.unixPeer || $claim == Carrier.localBind || $claim == Carrier.upgrade ||
+          $claim == Carrier.certFiles || $claim == Carrier.outbound || $claim == Carrier.transport ||
+          $claim == V2.Serve.urgent || $claim == WriterServeProof.bootstrap || $claim == OpenProof.attached || $claim == V2.Activation.fabricated || $claim == V2.Opening.future ||
           $claim == V2.Channels.reopen ||
           $claim == V2.Opening.Registry.distinct || $claim == V2.Opening.Registry.live || $claim == V2.Opening.Registry.unique ||
           $claim == ReadDispatch.format || $claim == ReadIndex.injective ||
@@ -705,6 +711,16 @@ cp "$skill"/Gate/{TypesExternal,FunsExternal}.lean Gate/
 cp "$skill"/{Access,Conn,Pending,Settings}.lean .
 json=$(metadata serde_json)
 extract Gate \
+  --start-from crate::parse_ws_bind --start-from crate::needs_tailnet --start-from crate::address \
+  --start-from crate::message_ceiling --opaque core::result::_::map_or --start-from crate::normalized \
+  --start-from crate::proxy_ready --start-from crate::browser_ready --start-from crate::callback \
+  --start-from crate::finish_upgrade --start-from crate::stream_access --start-from crate::socket_access \
+  --start-from crate::tcp_target --start-from crate::tcp_access --start-from crate::inbound --start-from crate::outbound \
+  --start-from crate::other --start-from crate::socket_path --start-from crate::parent_mode \
+  --start-from crate::socket_mode --start-from crate::tls_files --start-from crate::tls_listener \
+  --start-from crate::relayed --start-from crate::relay_result --start-from crate::unix \
+  --start-from crate::proxy --start-from crate::listen --start-from crate::origin \
+  --start-from crate::default_port --start-from crate::upgrade_timeout --include core::option::_::ok_or \
   --start-from crate::opened::finish \
   --opaque crate::retain_table --start-from crate::_::withdraw --start-from crate::_::restore \
   --start-from crate::_::store_handle --start-from crate::_::collect \
@@ -755,6 +771,20 @@ audit Conn V2.Connection.scopeAdvertised V2.Connection.versionFirst V2.Connectio
   Rendezvous.outcome Rendezvous.envelope Rendezvous.gateFields Rendezvous.close Rendezvous.receive \
   Rendezvous.sameFrame Rendezvous.parsedRoute Rendezvous.decodedRoute Rendezvous.handshakeThenRequest \
   Rendezvous.Example.helloList Rendezvous.requestHead Rendezvous.welcome Rendezvous.deadline Rendezvous.readFrame Rendezvous.startDefaults
+cp "$skill"/{Carrier,Listener,Upgrade,CarExample,Origin,Joined,WebSocket,Browser,Verdict}.lean .
+audit Carrier V2.Carrier.{ports,empty,repeated,noScopedControl,requiresUUID,localTLS,tcpNeedsTailnet,timeout} \
+  Carrier.{unixPeer,localBind,scheme,modes,allowList,one,pair,more,noValue,scopedWelcome} \
+  Carrier.{decoded,number,bindRule,needs,choose,messageLimit,upgrade,normalization}
+audit Listener V2.Carrier.{explicit,needsAddress,override,noCommand} \
+  Carrier.{socket,modesRequested,tcpTarget,certFiles,listener,relay,relayResult}
+audit Upgrade Carrier.{tcp,denied,upgraded,started}
+audit CarExample Carrier.Example.{shape,watch}
+audit Origin V2.Carrier.{absent,noOrigin} Carrier.{authorize,browserResponse}
+audit Joined Carrier.{trusted,duplicates,absent,scope,allSessions} Carrier.Example.{admission,originCases}
+audit WebSocket V2.Carrier.{controls,exact} Carrier.{control,binary,outbound,transport}
+audit Browser Carrier.Example.tlsBrowser
+audit Verdict V2.Carrier.{noPublicBrowser,oneValue} Carrier.{callback,rejected}
+
 audit Settings V2.Settings.establish Settings.multiplier Settings.checked Settings.bytes Settings.ring Settings.admitted \
   Settings.defaults Settings.configure Settings.library Settings.serve Settings.asymmetric
 audit Pending V2.Pending.winner V2.Pending.inactive V2.Pending.completed V2.Pending.persists \
@@ -1267,6 +1297,10 @@ import WaitTickets
 import Pending
 import Conn
 import Settings
+import Listener
+import WebSocket
+import Browser
+import Verdict
 import Reconnect
 import Bootstrap
 import StreamSourceProof
