@@ -7,6 +7,7 @@ mod reconnect;
 mod resize;
 mod size;
 mod source;
+mod snapshot_capture;
 pub mod stream;
 mod vt;
 

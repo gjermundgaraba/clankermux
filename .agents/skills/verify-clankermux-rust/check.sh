@@ -46,6 +46,7 @@ cp crates/server/src/cache.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/client/src/{attachment,connection}.rs "$out/"
 cp crates/ghostty-vt/src/terminal.rs "$out/"
+cp crates/ghostty-vt/src/error.rs "$out/ghostty-error.rs"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
 cp -R crates/proto/src "$out/proto"
 mkdir "$out/vectors"
@@ -67,6 +68,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/event.py"
   python3 "$skill/status.py"
   python3 "$skill/pages.py"
+  python3 "$skill/SnapshotCapture.py"
   python3 "$skill/publication.py"
   python3 "$skill/read.py"
 )
@@ -108,6 +110,16 @@ cp "$skill"/Pages*.lean "$skill"/Publication*.lean .
 cat "$skill/Publications/TypesExternal.lean" >> Model/TypesExternal.lean
 cat "$skill/Publications/FunsExternal.lean" >> Model/FunsExternal.lean
 extract Model \
+  --start-from crate::snapshot_capture::cache_hit --start-from crate::snapshot_capture::after_insert \
+  --start-from crate::snapshot_capture::normalized \
+  --start-from crate::snapshot_capture::path --start-from crate::snapshot_capture::take \
+  --start-from crate::snapshot_capture::request --start-from crate::snapshot_capture::settings \
+  --start-from crate::snapshot_capture::retry_window --start-from crate::snapshot_capture::encode \
+  --start-from crate::snapshot_capture::finish --start-from crate::snapshot_capture::_::initial \
+  --start-from crate::snapshot_capture::_::output --start-from crate::snapshot_capture::_::resize_to \
+  --start-from crate::snapshot_capture::_::set_profile --start-from crate::snapshot_capture::_::end \
+  --start-from crate::snapshot_capture::_::reset --start-from crate::snapshot_capture::_::read_park \
+  --include core::result::_::map_err \
   --include core::option::_::and_then \
   --start-from crate::pages::dispatch --opaque crate::pages::Codec \
   --opaque crate::pages::_::range --opaque crate::pages::_::find_row --opaque crate::pages::_::filter_map \
@@ -176,6 +188,7 @@ audit() {
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
           $claim == ReportProof.projection || $claim == Observed.reasonProjection ||
           $claim == Shell.projection || $claim == V2.Command.Observed.stale || $claim == V2.MarkerFile.persisted ||
+          $claim == V2.SnapshotCapture.coherent ||
           $claim == V2.StreamSource.exampleSignal ||
           $claim == V2.Lifecycle.plain || $claim == V2.Lifecycle.created || $claim == V2.Lifecycle.hidden ||
           $claim == V2.Read.defaults || $claim == Rendezvous.sameFrame ||
@@ -217,6 +230,10 @@ audit() {
           $claim == V2.AttachmentEnd.grace || $claim == V2.AttachmentEnd.alreadyRemoved ||
           $claim == V2.AttachmentEnd.rejoin ||
           $claim == V2.Size.noResize || $claim == V2.Size.coalesce ||
+          $claim == V2.SnapshotCapture.waitsOnly || $claim == V2.SnapshotCapture.lastObservation ||
+          $claim == V2.SnapshotCapture.timeout || $claim == V2.SnapshotCapture.parkSuccess ||
+          $claim == V2.SnapshotCapture.parkImage || $claim == V2.SnapshotCapture.retryExample ||
+          $claim == SnapshotCapture.discard ||
           $claim == V2.SnapshotTransfer.During.conserves || $claim == SnapshotTransferProof.wireBytes ||
           $claim == V2.Program.Clock.filter || $claim == V2.Program.Clock.clean ||
           $claim == V2.Program.segment || $claim == V2.Program.survivors ||
@@ -248,6 +265,7 @@ audit() {
           $claim == V2.StreamSource.initial || $claim == V2.StreamSource.preserve ||
           $claim == V2.StreamSource.valid || $claim == V2.StreamSource.streamBytes ||
           $claim == V2.StreamSource.markerBound || $claim == StreamSourceProof.legal ||
+          $claim == V2.SnapshotCapture.exactCut || $claim == SnapshotCapture.reset || $claim == SnapshotCapture.empty ||
           $claim == V2.SnapshotTransfer.Started.frontier || $claim == V2.SnapshotTransfer.InFlight.interrupt ||
           $claim == V2.Payload.describeSubset || $claim == V2.StreamExample.reconnect || $claim == V2.Client.charged ||
           $claim == V2.StreamExample.due || $claim == StreamProof.bytes_preserved ||
@@ -685,6 +703,13 @@ audit SnapshotTransferProof \
   SnapshotTransferProof.{wireBytes,scan,ready,priority,charge,chargedPriority,inactive,delay,boundary,advertise,start,chunk} \
   SnapshotTransferProof.{liveBatch,Served.follows,progress,complete,Example.history,Example.truncated,Example.urgent}
 
+cp "$skill"/{SnapshotCapture,SnapshotCaptureTransfer}.lean .
+audit SnapshotCapture \
+  V2.SnapshotCapture.{coherent,exactCut,waitsOnly,lastObservation,timeout,parkSuccess,parkImage,retryExample,Coherent.transfer} \
+  SnapshotCapture.{live,reset,route,unreadable,noLive,changed,parked,limits,deadline,failed,onFailure} \
+  SnapshotCapture.{initial,revisions,empty,discard,invalidate,remember,success,otherSession,witness,requested}
+audit SnapshotCaptureTransfer SnapshotCapture.handoff
+
 mkdir Life
 cp "$skill"/Life/*External.lean Life/
 cp "$skill"/Life.lean .
@@ -877,6 +902,7 @@ import SnapshotTransferProof
 import Rows
 import ResizeControl
 import Life
+import SnapshotCaptureTransfer
 import PublicationRetirement
 import DetachProof
 import MarkerFile
@@ -902,6 +928,7 @@ cmp runner.rs "$repo/crates/server/src/registry/runner.rs"
 cmp cache.rs "$repo/crates/server/src/cache.rs"
 cmp commands.rs "$repo/crates/server/src/commands.rs"
 cmp terminal.rs "$repo/crates/ghostty-vt/src/terminal.rs"
+cmp ghostty-error.rs "$repo/crates/ghostty-vt/src/error.rs"
 cmp records.rs "$repo/crates/server/src/records.rs"
 cmp session.rs "$repo/crates/server/src/session.rs"
 cmp registry.rs "$repo/crates/server/src/registry.rs"
