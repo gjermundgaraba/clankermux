@@ -40,12 +40,13 @@ inputs > "$out/inputs"
 spec/check.sh "$out"
 cp crates/server/src/{stream,attach,control,wait,vt,registry,session,park,records,commands,log,ws,registry/runner}.rs "$out/"
 cp crates/clankermux/src/main.rs "$out/cli-main.rs"
+cp crates/clankermux/src/attach.rs "$out/cli-attach.rs"
 cp crates/server/src/lib.rs "$out/server-lib.rs"
 cp crates/server/src/pty.rs "$out/server-pty.rs"
 cp crates/server/src/connection.rs "$out/server-connection.rs"
 cp crates/server/src/cache.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
-cp crates/client/src/{attachment,connection}.rs "$out/"
+cp crates/client/src/{attachment,connection,queue}.rs "$out/"
 cp crates/ghostty-vt/src/{formatter,terminal,keys}.rs "$out/"
 cp crates/ghostty-vt/src/error.rs "$out/ghostty-error.rs"
 cp crates/ghostty-vt/src/lib.rs "$out/ghostty-lib.rs"
@@ -68,6 +69,8 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/consumer.py"
   python3 "$skill/budget.py"
   python3 "$skill/accept.py"
+  python3 "$skill/inbox.py"
+  python3 "$skill/client_step.py"
   python3 "$skill/session.py"
   python3 "$skill/StreamSource.py"
   python3 "$skill/input.py"
@@ -206,7 +209,7 @@ translate() {
   if [[ $model == Packet ]]; then options=(-namespace Packed); fi
   if [[ $model == OptimizedWire ]]; then options=(-namespace Optimized); fi
   if [[ $model == History ]]; then options=(-namespace Saved); fi
-  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct ]]; then options=(-loops-to-rec); fi
+  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct || $model == ClientStep ]]; then options=(-loops-to-rec); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${options[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
@@ -257,7 +260,7 @@ audit() {
           $claim == V2.Lifecycle.plain || $claim == V2.Lifecycle.created || $claim == V2.Lifecycle.hidden ||
           $claim == V2.Read.defaults || $claim == Rendezvous.sameFrame ||
           $claim == V2.Serve.tie || $claim == V2.Writer.interrupted || $claim == V2.Writer.Traffic.run ||
-          $claim == Admission.errorName || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
+          $claim == Admission.errorName || $claim == V2.Inbox.exactFit || $claim == V2.Client.discarded || $claim == ClientReply.reasons || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
@@ -355,7 +358,8 @@ audit() {
           $claim == V2.Refresh.listCut || $claim == Refresh.eventFields ||
           $claim == V2.StreamExample.skipped || $claim == V2.Journal.restart ||
           $claim == V2.Journal.once || $claim == V2.Journal.boundaries || $claim == V2.Input.total ||
-          $claim == InputProof.overflow || $claim == InputProof.notRunning ||
+          $claim == ClientReply.fields || $claim == V2.Client.stable ||
+          $claim == V2.Client.retained || $claim == InboxProof.replyFields || $claim == InputProof.overflow || $claim == InputProof.notRunning ||
           $claim == InputProof.stateFields || $claim == InputProof.unitFields || $claim == InputProof.distinctCallbacks ]]; then
       axioms="propext"
     elif [[ $claim == Carrier.unixPeer || $claim == Carrier.localBind || $claim == Carrier.upgrade ||
@@ -390,6 +394,7 @@ audit() {
           $claim == V2.Shutdown.barriers || $claim == V2.Shutdown.failedJoins ||
           $claim == V2.Shutdown.attempted || $claim == ShutdownCheck.cancelled ||
           $claim == ShutdownCheck.draining || $claim == ShutdownCheck.present ||
+          $claim == V2.Client.retry || $claim == V2.Inbox.full || $claim == V2.Inbox.over || $claim == V2.Inbox.bounded ||
           $claim == V2.OutputLog.deadline || $claim == V2.OutputLog.prefixLength ||
           $claim == V2.Lifecycle.pending || $claim == V2.Log.noAdvance || $claim == Rendezvous.readFrame ||
           $claim == V2.offsetRoundTrip || $claim == V2.offsetInverse || $claim == V2.shortOutput ||
@@ -1639,6 +1644,46 @@ audit CodecNamed CatalogQuery.{predicate,firstMatch,matched,carry,sender,nullInp
 audit CodecWitness Codec.Example.{won,malformed}
 audit DispatchSignal Operation.{signal,hangup}
 
+mkdir InboxWidth Inbox
+cp "$skill"/Inbox/{TypesExternal,FunsExternal}.lean Inbox/
+cp "$skill/InboxProof.lean" .
+inbox=(--crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto"
+       --extern "tokio=$(metadata tokio tokio)" "${args[@]}" inbox.rs)
+extract InboxWidth --start-from crate::event_width --start-from crate::wire_width --start-from crate::outgoing \
+  --start-from crate::width --start-from crate::bound --consts values -- "${inbox[@]}"
+translate InboxWidth Types Funs
+extract Inbox --start-from crate::_::send_frame --opaque crate::_::ended --opaque crate::end_routes \
+  --opaque crate::Visits --start-from crate::_::send --start-from crate::_::end --opaque crate::post \
+  --opaque crate::Posts --opaque crate::Frame --include core::option::_::and_then -- "${inbox[@]}"
+translate Inbox TypesExternal Types FunsExternal Funs
+audit InboxProof V2.Inbox.{full,over,exactFit,bounded,localLoss} \
+  InboxProof.{layout,convert,wide,finish,replyFields,send,transmit,attempted,closedRoute} \
+  Pressure.{earlier,refused,recovery} InboxProof.nonterminal
+
+mkdir ClientStep
+cp "$skill"/ClientStep/{TypesExternal,FunsExternal}.lean ClientStep/
+cp "$skill"/{ClientReply,ClientLoss}.lean .
+extract ClientStep --start-from crate::login --opaque crate::_::offer --include core::bool::_::then_some \
+  --start-from crate::_::new --start-from crate::_::open --start-from crate::_::ended --start-from crate::_::attached \
+  --opaque crate::Factory --opaque crate::_::with_handler --opaque crate::_::set_max_continuation_bytes \
+  --include proto::message::_::clone --include proto::limits::cap \
+  --start-from crate::_::history --opaque crate::Reader --opaque crate::_::push \
+  --opaque crate::_::ready_available --opaque crate::_::ready --opaque crate::_::drain \
+  --start-from crate::_::dispatch_held --opaque crate::status --include proto::frame::_::eq \
+  --start-from crate::_::stream --start-from crate::following --start-from crate::_::handle --start-from crate::_::apply \
+  --opaque crate::_::gap --opaque crate::_::closed --opaque crate::_::errormessage --include proto::message::_::eq \
+  --opaque crate::keeps_attachment --opaque crate::Console --opaque crate::_::write_all --opaque crate::_::flush \
+  --opaque crate::_::resized --opaque crate::_::exited --opaque proto::frame::parse_output \
+  --opaque crate::Decode --opaque crate::_::vt_write --opaque crate::_::resize \
+  --opaque crate::observe --opaque crate::Calls --opaque crate::Terminal \
+  --opaque proto::message::Session --opaque proto::message::Exit \
+  --include core::hint::must_use -- \
+  --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" "${args[@]}" client_step.rs
+translate ClientStep TypesExternal Types FunsExternal Funs
+audit ClientReply V2.Client.{retained,retry,stable,discarded} ClientReply.{codes,reasons,deliver,ended,writes,closed,gap,refusal} \
+  ClientReply.{fields,stop,opening,applied,malformed,observed,discarded}
+audit ClientLoss ClientReply.{recovered,lostEarlier,Example.responses}
+
 lean -DwarningAsError=true --stdin <<'LEAN'
 import ReadSender
 import DispatchSignal
@@ -1720,6 +1765,8 @@ import ChannelReuse
 import LiveTrace
 import Replacement
 import DetachProof
+import InboxProof
+import ClientLoss
 import MarkerFile
 import OutputLog
 import Launch
@@ -1750,8 +1797,10 @@ cmp LIB_VERSION "$repo/vendor/libghostty-vt/LIB_VERSION"
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp attachment.rs "$repo/crates/client/src/attachment.rs"
 cmp connection.rs "$repo/crates/client/src/connection.rs"
+cmp queue.rs "$repo/crates/client/src/queue.rs"
 cmp control.rs "$repo/crates/server/src/control.rs"
 cmp cli-main.rs "$repo/crates/clankermux/src/main.rs"
+cmp cli-attach.rs "$repo/crates/clankermux/src/attach.rs"
 cmp server-lib.rs "$repo/crates/server/src/lib.rs"
 cmp server-pty.rs "$repo/crates/server/src/pty.rs"
 cmp server-connection.rs "$repo/crates/server/src/connection.rs"

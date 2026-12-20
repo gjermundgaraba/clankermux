@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, expectTypeOf, test } from "vitest";
 
 import vectors from "../../../../../crates/proto/vectors/frames.json";
 import limits from "../../../../../crates/proto/vectors/limits.json";
@@ -11,7 +11,13 @@ import {
   parseFrame,
   parseOutput,
 } from "../../src/proto/index.ts";
+import type { CursorParams, Resume, Session } from "../../src/proto/index.ts";
 import { vectors as messages } from "./messages.ts";
+
+type WaitCursor = (typeof messages)["params/wait"]["after"];
+expectTypeOf<CursorParams>().toExtend<WaitCursor>();
+expectTypeOf<Pick<Session, keyof WaitCursor>>().toExtend<WaitCursor>();
+expectTypeOf<Resume>().toExtend<(typeof messages)["open/full"]["resume"]>();
 
 function hex(s: string): Uint8Array {
   return Uint8Array.from(Buffer.from(s, "hex"));
@@ -60,11 +66,19 @@ test("frame vectors", () => {
   }
 });
 
-test("output offsets above 2^32 and payloads shorter than one", () => {
+test("OUTPUT needs an eight-byte offset in the safe integer range", () => {
   const output = parseOutput(hex("2a00000000000000616263"))!;
   expect(output.offset).toBe(42);
   expect(new TextDecoder().decode(output.bytes)).toBe("abc");
   expect(parseOutput(hex("0000000001000000"))!.offset).toBe(2 ** 32);
+  expect(parseOutput(hex("2a0000000200000041"))).toEqual({
+    offset: 2 ** 33 + 42,
+    bytes: hex("41"),
+  });
+  expect(parseOutput(hex("ffffffffffff1f00"))).toEqual({
+    offset: Number.MAX_SAFE_INTEGER,
+    bytes: new Uint8Array(),
+  });
   expect(parseOutput(hex("0000000000002000"))).toBeUndefined();
   expect(parseOutput(hex("2a000000000000"))).toBeUndefined();
 });
