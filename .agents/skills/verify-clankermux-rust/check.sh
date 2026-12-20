@@ -185,7 +185,7 @@ audit() {
           $claim == V2.Pending.sameSession || $claim == V2.Pending.plain || $claim == V2.Pending.armed ||
           $claim == V2.Connection.scopeAdvertised || $claim == V2.Connection.closeDoesNotWrite ||
           $claim == V2.Connection.overflowStops || $claim == V2.Connection.timeoutFirst || $claim == V2.Connection.timerDisabled ||
-          $claim == V2.Client.attemptedPrefix ||
+          $claim == V2.Client.attemptedPrefix || $claim == DetachProof.payload ||
           $claim == V2.Log.noResult || $claim == V2.MarkerFile.publication || $claim == V2.MarkerFile.recovered ||
           $claim == V2.OutputLog.failedWrite || $claim == V2.OutputLog.chunkRaw ||
           $claim == V2.OutputLog.outputRaw || $claim == V2.OutputLog.unsaved ||
@@ -694,6 +694,20 @@ audit MarkerFile V2.MarkerFile.persisted V2.MarkerFile.publication V2.MarkerFile
   MarkerFile.diskResponses MarkerFile.afterRemoval \
   MarkerFile.Example.found MarkerFile.Example.interrupted MarkerFile.Example.writeRefused
 
+mkdir Delivery
+cp "$skill"/Delivery/{TypesExternal,FunsExternal}.lean Delivery/
+cp "$skill"/DetachProof.lean .
+python3 "$skill/route.py"
+extract Delivery --start-from crate::route --include proto::frame::_::eq --include proto::frame::HEADER_LEN \
+  --opaque crate::_::json --opaque crate::serde_json --opaque crate::decode_object --opaque crate::Oracle \
+  --opaque crate::Loss --opaque crate::Decode --include proto::message::KEEPS_ATTACHMENT \
+  --include proto::message::_::eq --include core::option::_::replace --include core::option::_::as_ref -- \
+  --crate-type lib --edition 2024 -Dwarnings --extern "proto=$proto" "${args[@]}" delivery.rs
+translate Delivery TypesExternal Types FunsExternal Funs
+audit DetachProof V2.Detach.{sizes,fits,preserves,full} DetachProof.Strict.checked \
+  DetachProof.Bounded.{frame,same,written,once,retry} DetachProof.{length,bytes,small,lost,selected} \
+  DetachProof.{route,ignored,written,payload,conforms,different}
+
 mkdir Drain
 cp "$skill"/Drain/{TypesExternal,FunsExternal}.lean Drain/
 cp "$skill"/{Drain,OutputLog}.lean .
@@ -729,6 +743,7 @@ import Rows
 import ResizeControl
 import Life
 import PublicationRetirement
+import DetachProof
 import MarkerFile
 import OutputLog
 import PagesDispatch
