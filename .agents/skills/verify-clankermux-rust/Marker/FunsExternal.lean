@@ -8,7 +8,6 @@ open Aeneas Aeneas.Std Result
 namespace marker
 def alloc.string.String.Insts.CoreConvertFromShared0Str.from := logcheck.alloc.string.String.Insts.CoreConvertFromShared0Str.from
 
-def core.str.Str.len (s : Str) := ok (Slice.len s)
 def env.Path.join (p : env.Path) (id : Str) := ok { p with target := some id }
 
 def env.io.Error.to_string (_ : env.io.Error) := ok ""

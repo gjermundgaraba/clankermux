@@ -258,7 +258,7 @@ def lookup (s : State) (id : Str) (r : Except V2.ErrorCode Nat) : Prop :=
 theorem get (s : State) (id : Str) : lookup s id (V2.Lifecycle.get (slot (s.sessions id))) := by
   obtain ⟨o, call, visible⟩ := visible s id
   cases o <;> simp [lookup, V2.Lifecycle.get, ← visible, State.get,
-    call, lifecycle.core.option.Option.ok_or_else, logcheck.core.option.Option.ok_or_else,
+    call, core.option.Option.ok_or_else,
     State.get.closure.Insts.CoreOpsFunctionFnOnceTuplePairErrorCodeString.call_once, alloc.string.String.new]
 
 theorem retain (file : tempfile.NamedTempFile) : keep_log file = ok ⟨file.key, true⟩ := by

@@ -56,12 +56,6 @@ def internal (err : core.io.error.Error) := ok (proto.message.ErrorCode.Internal
 def base64.engine.general_purpose.Engine.encode (_ : base64.engine.general_purpose.Engine)
     (b : alloc.vec.Vec Std.U8) := ok (payload b.val)
 
-def core.option.Option.ok_or_else {T E F : Type} (f : core.ops.function.FnOnce F Unit E)
-    (x : Option T) (err : F) : Result (core.result.Result T E) := do
-  match x with
-  | none => let e ← f.call_once err (); ok (.Err e)
-  | some v => ok (.Ok v)
-
 def core.option.Option.as_deref {T U : Type} (d : core.ops.deref.Deref T U) (x : Option T) :
     Result (Option U) := do
   match x with

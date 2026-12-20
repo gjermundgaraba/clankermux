@@ -237,14 +237,6 @@ end entry.journal.Writer
 
 def core.slice.Slice.last {T : Type} (s : Slice T) := ok s.val.getLast?
 
-def entry.core.option.Option.ok_or_else {T E F : Type} (f : FnOnce F Unit E) (x : Option T) (ctx : F) :
-    Result (core.result.Result T E) := do
-  match x with
-  | none => do
-    let e ← f.call_once ctx ()
-    ok (.Err e)
-  | some y => ok (.Ok y)
-
 def Shared0T.Insts.CoreFmtDisplay.fmt {T : Type} (d : core.fmt.Display T) := d.fmt
 def alloc.string.String.Insts.CoreFmtDisplay.fmt (_ : String) (f : core.fmt.Formatter) :
     Result (core.result.Result Unit core.fmt.Error × core.fmt.Formatter) := ok (.Ok (), f)

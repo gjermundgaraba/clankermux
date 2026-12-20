@@ -1,4 +1,5 @@
 module
+public import V2.Settings
 public import Init.Data.String.Lemmas.Lossy
 public import Library
 public import Gate.Types
@@ -134,3 +135,59 @@ def std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
     Result (HashMap K V S alloc.alloc.Global) := ok ⟨[]⟩
 
 def std.hash.random.RandomState.Insts.CoreDefaultDefault.default : Result std.hash.random.RandomState := ok ()
+
+namespace gate
+
+abbrev text := alloc.string.String.Insts.CoreConvertFromShared0Str.from
+
+def asSlice (cs : List Char) := alloc.string.String.as_str (String.ofList cs)
+
+def core.char.methods.Char.is_ascii_digit (c : Char) := ok c.isDigit
+
+def core.str.Str.trim (s : Str) := do
+  asSlice (V2.Settings.trim (← text s).toList)
+def alloc.str.Str.to_ascii_lowercase (s : Str) := do
+  ok (← text s).toLower
+
+def decimal : List Char → Option Nat
+  | '+' :: ds => if ds.all Char.isDigit then V2.Settings.decimal ds else none
+  | ds => if ds.all Char.isDigit then V2.Settings.decimal ds else none
+
+def U64.Insts.CoreStrTraitsFromStrParseIntError.from_str (s : Str) :
+    Result (core.result.Result Std.U64 core.num.error.ParseIntError) := do
+  let input ← text s
+  match decimal input.toList with
+  | none => ok (.Err ())
+  | some n =>
+    if h : n < 2^64 then ok (.Ok (UScalar.ofNatCore _ h)) else ok (.Err ())
+
+def core.str.Str.parse {T E : Type} (f : core.str.traits.FromStr T E) := f.from_str
+
+def split : List Char → Nat → Result (List Char × List Char)
+  | xs, 0 => ok ([], xs)
+  | [], _ + 1 => fail .panic
+  | c :: cs, n + 1 => do
+    if n + 1 < c.utf8Size then fail .panic
+    else
+      let (left, right) ← split cs (n + 1 - c.utf8Size)
+      ok (c :: left, right)
+
+def core.str.Str.split_at (s : Str) (n : Std.Usize) := do
+  let input ← text s
+  let (left, right) ← split input.toList n.val
+  ok (← asSlice left, ← asSlice right)
+
+def search {F : Type} (p : core.ops.function.FnMut F Char Bool) :
+    List Char → F → Nat → Result (Option Std.Usize)
+  | [], _, _ => ok none
+  | c :: cs, f, n => do
+    let (yes, g) ← p.call_mut f c
+    if yes then
+      if h : n ≤ Std.Usize.max then ok (some (UScalar.ofNatCore n (by scalar_tac)))
+      else fail .integerOverflow
+    else search p cs g (n + c.utf8Size)
+
+def find {F : Type} (p : core.ops.function.FnMut F Char Bool) (s : Str) (f : F) := do
+  search p (← text s).toList f 0
+
+end gate

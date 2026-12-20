@@ -98,9 +98,6 @@ def announced (snap : Snapshot) := ok (some snap)
 def Notify.notify_waiters (_ : Notify) : Result Notify := ok ⟨some true⟩
 def Notify.notify_one (_ : Notify) : Result Notify := ok ⟨some false⟩
 
-def core.option.Option.ok_or_else {T E F : Type} :=
-  @logcheck.core.option.Option.ok_or_else T E F
-
 def CancellationToken.clone (t : CancellationToken) := ok t
 
 def tempfile.NamedTempFile.disable_cleanup (f : tempfile.NamedTempFile) (b : Bool) :=
