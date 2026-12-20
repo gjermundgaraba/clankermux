@@ -452,16 +452,22 @@ Waited
 
 Keys
 
-A key is modifiers joined with `+` (`ctrl`, `shift`, `alt`, `super`, any
-order) and a key: `enter`, `tab`, `esc`, `backspace`, `space`, `up`,
-`down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `insert`,
-`delete`, `f1` to `f12`, or one character (`a`, `A` as `shift+a`, `?`,
-`é`). Names ignore case but a single character's. The session's terminal
-encodes each key with the engine's key encoder as a press on a US layout,
-by the program's current modes (cursor and keypad application modes,
-kitty keyboard flags, modifyOtherKeys), so `up` is `ESC [A` or `ESC O A`
-as the program asked; all of a request's keys are encoded against the
-modes when it is handled, and written as one unit.
+Join modifiers (`ctrl`, `shift`, `alt`, `super`, each at most once, in any
+order) and the key with `+`. The key is `enter`, `tab`, `esc`, `backspace`,
+`space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`,
+`insert`, `delete`, `f1` to `f12`, or one non-control Unicode scalar.
+Names ignore ASCII case. Single characters keep their case: `A` means
+`shift+a`. Likewise `?` means `shift+/`. Use `+` for plus, `ctrl++` for
+Control plus. A bare `ctrl+` has no key.
+
+The [Lean rule](spec/V2/SendKeys.lean) models how the server reads keys.
+The current parser also accepts leading zeros, as in `f01` for `f1`.
+
+The engine encodes each press on a US layout using the program's current
+modes (cursor and keypad application modes, kitty keyboard flags,
+modifyOtherKeys). For example, `up` is `ESC [A` or `ESC O A` as the program
+asked. The server encodes all keys in a request against the modes when
+it handles the request and writes them as one unit.
 
 Read
 

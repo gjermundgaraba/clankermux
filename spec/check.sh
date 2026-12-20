@@ -32,7 +32,7 @@ rules=(
   WaitGrowth WaitGrowthExample
   Printable AttachmentEnd
   Size Colors Launch Shutdown
-  Base64 Json Payload
+  Base64 Send SendKeys Paste Json Payload
   Read Recent HistoryRows ReadText Last Tail Buffered Recorded TailRules
   Connection ControlJson Channel
   Carrier Listener Origin WebSocket Verdict

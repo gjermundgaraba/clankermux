@@ -9,6 +9,10 @@ deque = "alloc::collections::vec_deque::iter::Iter"
 slice_iter = "core::slice::iter::Iter"
 overflowing = {"forward_overflowing", "backward_overflowing"}
 reviewed = {
+    "Direct": [
+        ("direct::payload", "map", slice_iter, "TraitDefault"),
+        ("direct::payload", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
+    ],
     "Recovery": [
         ("startup::load", "flatten", "std::fs::ReadDir", "TraitDefault"),
         ("startup::load", "map", "core::iter::adapters::flatten::Flatten", "TraitDefault"),
@@ -185,6 +189,26 @@ def dispatches(crate, methods):
             yield owner, method, dispatch(regular, callee, method, kind), kind
 
 
+def check_direct(crate):
+    sites = {
+        "direct::_::parse": "direct::payload::_::call_mut",
+        "direct::_::decode": "direct::payload",
+        "direct::_::new": "direct::prepare",
+        "direct::_::mode": "direct::prepare",
+        "direct::_::encode": "direct::prepare",
+        "direct::encode_paste": "direct::prepare",
+    }
+    functions = crate["fun_decls"]
+    seen = []
+    for caller in filter(None, functions):
+        for call in fields(caller["body"], "Call"):
+            target = call["call"]["func"].get("Regular", {}).get("kind", {}).get("Fun")
+            if target is not None and (callee := name(functions[target])) in sites:
+                seen.append((callee, name(caller)))
+    if sorted(seen) != sorted(sites.items()):
+        raise SystemExit(f"Review send codec call sites: {seen}")
+
+
 def check_writer(twin, expected):
     source = "proto::frame::encode_parts"
     owned = "proto::frame::owned_parts"
@@ -240,6 +264,8 @@ if expected:
         actual = sorted(dispatches(llbc["translated"], methods | warnings))
     except (KeyError, TypeError, IndexError, ValueError) as error:
         raise SystemExit(f"Review {model}.llbc: unexpected dispatch structure ({error})") from error
+    if model == "Direct":
+        check_direct(llbc["translated"])
     if model == "Packet":
         check_writer(llbc["translated"], expected)
     if actual != sorted(expected):
