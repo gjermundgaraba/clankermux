@@ -76,7 +76,7 @@ theorem sessionAck (s : statuscheck.Session) (ids : Option (Slice String))
     let requested := ids.map (·.val)
     let rows := (table s.records).rows
     ∃ reply next sent, Session.ack s ids = ok (reply, next) ∧
-      next.id = s.id ∧ next.records.tick = s.records.tick ∧
+      next.id = s.id ∧ next.records_limit = s.records_limit ∧ next.records.tick = s.records.tick ∧
       Keyed next.records.by_id ∧ Marked next.records.by_id ∧
       (table next.records).rows = (V2.Program.ack requested rows).2 ∧
       reply.val = (V2.Program.acked requested rows).map (·.id) ∧
@@ -95,7 +95,7 @@ theorem sessionAck (s : statuscheck.Session) (ids : Option (Slice String))
   rw [alloc.vec.Vec.val_from] at writes
   obtain ⟨calls, called, proof⟩ := push s.calls (saved, events) call
   refine ⟨reply, {s with records := saved, events, calls}, acked.val.map (notify s.id),
-    ?_, rfl, tick, k, m, updated, ?_, more, ?_, proof⟩
+    ?_, rfl, rfl, tick, k, m, updated, ?_, more, ?_, proof⟩
   · unfold Session.ack
     rw [changes, bind_ok]
     have deref : alloc.vec.Vec.deref acked = acked.slice := by
@@ -116,18 +116,18 @@ theorem controlAck (s : statuscheck.Session) (ids : Option (Slice String))
     let requested := ids.map (·.val)
     let rows := (table s.records).rows
     ∃ reply next sent, edit s ids = ok ((reply, !sent.isEmpty), next) ∧
-      next.id = s.id ∧ next.records.tick = s.records.tick ∧
+      next.id = s.id ∧ next.records_limit = s.records_limit ∧ next.records.tick = s.records.tick ∧
       Keyed next.records.by_id ∧ Marked next.records.by_id ∧
       (table next.records).rows = (V2.Program.ack requested rows).2 ∧
       reply.record_ids.val = (V2.Program.acked requested rows).map (·.id) ∧
       next.events.val = s.events.val ++ sent ∧
       sent.map (status s.id) = (V2.Program.ack requested rows).1.map some ∧
       next.calls.val = s.calls.val ++ [(next.records, next.events)] := by
-  obtain ⟨reply, next, sent, run, id, tick, k, m, rows, returned, events, payloads, calls⟩ :=
+  obtain ⟨reply, next, sent, run, id, limit, tick, k, m, rows, returned, events, payloads, calls⟩ :=
     sessionAck s ids keys marks room call
   have length := congrArg List.length payloads
   simp only [V2.Program.ack, List.length_map] at length
-  refine ⟨⟨reply⟩, next, sent, ?_, id, tick, k, m, rows, returned, events, payloads, calls⟩
+  refine ⟨⟨reply⟩, next, sent, ?_, id, limit, tick, k, m, rows, returned, events, payloads, calls⟩
   have emptiness : reply.val.length = sent.length := by simp [returned, length]
   have b : decide (reply.val.length = 0) = sent.isEmpty := by
     rw [emptiness]
@@ -177,7 +177,7 @@ private def saved : proto.message.Session :=
     none, ⟨.Fixed, none⟩⟩
 
 private def start (records : Records) : statuscheck.Session :=
-  ⟨records, "session", .new _, .new _⟩
+  ⟨records, 2#usize, "session", .new _, .new _⟩
 
 private def failed (seen : Bool) : V2.StatusRecord :=
   { id := "a", state := .error, app := some "runner", title := some "build", msg := some "log"
@@ -210,7 +210,7 @@ theorem restoreAck :
   have initial : table rows = expected false := loaded.trans (by decide +kernel)
   have size : rows.by_id.length = 2 := by
     simpa [table, expected] using congrArg (fun t => t.rows.length) initial
-  obtain ⟨reply, once, sent, run, id, tick, keys', marks', result, answer, sentEq, items, announce⟩ :=
+  obtain ⟨reply, once, sent, run, id, _, tick, keys', marks', result, answer, sentEq, items, announce⟩ :=
     controlAck (start rows) none keys marks (by simp [start, size]; scalar_tac)
       (by simp [start]; scalar_tac)
   change (table once.records).rows = (V2.Program.ack none (table rows).rows).2 at result
@@ -225,7 +225,7 @@ theorem restoreAck :
   have count : sent.length = 2 := by
     simpa [V2.Program.ack, V2.Program.acked, expected, failed, done,
       V2.Program.target, V2.Program.ackable] using congrArg List.length items
-  obtain ⟨again, twice, more, repeatRun, _, same, _, _, result', answer', sentEq', items', _⟩ :=
+  obtain ⟨again, twice, more, repeatRun, _, _, same, _, _, result', answer', sentEq', items', _⟩ :=
     controlAck once none keys' marks' (by simp [sentEq, start, size', count]; scalar_tac)
       (by simp [announce, start]; scalar_tac)
   rw [seen] at result' answer' items'

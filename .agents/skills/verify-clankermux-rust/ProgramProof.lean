@@ -6,6 +6,17 @@ open Aeneas Aeneas.Std Result statuscheck statuscheck.proto.message V2.Program
 
 namespace ProgramProof
 
+theorem stringCopy (s : String) (fits : s.toByteArray.size ≤ Std.U32.max) :
+    core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str
+      (toStr s fits) = ok s := by
+  simp only [core.convert.IntoFrom.into,
+    alloc.string.String.Insts.CoreConvertFromShared0Str.from, Result.ok.injEq,
+    toStr, RustString.bytes, Slice.val, Slice.from, Data.ListN.ListN.from_to_inverse,
+    List.map_map, Function.comp_def]
+  change String.fromUTF8Lossy ⟨(s.toByteArray.data.toList.map (fun b : UInt8 => UInt8.ofNat b.toNat)).toArray⟩ = s
+  simp
+  exact String.fromUTF8Lossy_eq_of_isValidUTF8 s.isValidUTF8
+
 abbrev Cell := String × StatusRecord × Std.U64
 abbrev Rows := List Cell
 
