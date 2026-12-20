@@ -36,6 +36,7 @@ rules=(
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
   EventKind Publication PublicationEffects PublicationOffsets
+  ErrorJson Discovery
 )
 diff -u <(find V2 -name '*.lean' | LC_ALL=C sort) <(printf 'V2/%s.lean\n' "${rules[@]}" | LC_ALL=C sort)
 for rule in "${rules[@]}"; do
@@ -43,7 +44,8 @@ for rule in "${rules[@]}"; do
 done
 lean -DwarningAsError=true --run Export.lean "$work"
 lean -DwarningAsError=true --run PayloadExport.lean > "$work/payload.json"
-exports=(finality header default-limits frames access payload)
+lean -DwarningAsError=true --run DiscoveryExport.lean > "$work/discovery.json"
+exports=(finality header default-limits frames access payload discovery)
 for export in "${exports[@]}"; do
   if [[ ${1-} == --write ]]; then
     cp "$work/$export.json" "V2/$export.json"
