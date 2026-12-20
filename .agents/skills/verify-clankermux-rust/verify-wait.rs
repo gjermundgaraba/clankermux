@@ -4,7 +4,7 @@ fn session(now: Instant, state: u8) -> Session {
     let mut stream = Stream::new(64, 8);
     stream.append(b"a\x1b[31mb\xff");
     stream.add_marker(crate::stream::MarkerKind::Resized { cols: 80, rows: 25 });
-    let body = if state == 2 {
+    let body = if state >= 2 {
         Body::Parked(Parked {
             offset: 23,
             marker: 1,
@@ -36,7 +36,7 @@ fn session(now: Instant, state: u8) -> Session {
     }
     Session {
         id: "wait".into(),
-        exited_at: (state != 0).then(String::new),
+        exited_at: matches!(state, 1 | 2).then(String::new),
         exit: (state == 1).then_some(Exit::Code { code: 7 }),
         wake: Arc::new(Notify::new()),
         records,
@@ -86,7 +86,7 @@ pub(crate) fn verify() {
     let mut count = 0;
     for pattern in [None, Some(""), Some("é."), Some("(")] {
         for bits in 0..16 {
-            for state in 0..3 {
+            for state in 0..4 {
                 for ms in [None, Some(0), Some(3600000)] {
                     for deadline in [None, Some(now), Some(future)] {
                         let until = Until {

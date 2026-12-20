@@ -333,6 +333,7 @@ audit() {
           $claim == V2.StreamExample.due || $claim == StreamProof.bytes_preserved ||
           $claim == StreamProof.genuine || $claim == StreamProof.observe ||
           $claim == V2.Size.noReports || $claim == Sizing.consume ||
+          $claim == V2.Wait.grows || $claim == Wait.Active.shifted ||
           $claim == Wait.lifting || $claim == Wait.liftingMax || $claim == Wait.liftingMin ||
           $claim == V2.Wait.eviction || $claim == V2.Wait.keepsReach || $claim == Wait.byteValue ||
           $claim == Wait.runPredicate || $claim == Wait.retainPredicate ||
@@ -1118,6 +1119,12 @@ audit RelockExample Wait.parkedMatch Wait.livePoll Wait.parkedPoll Wait.Example.
 cp "$skill/OutputTurn.lean" .
 audit OutputTurn Wait.SameArm.preserves Wait.literalTurn Wait.regexTurn Wait.Turn.{removed,expired,timeout}
 
+cp "$skill"/{WaitLeg,WaitRun,WaitStart,WaitRunExample}.lean .
+audit WaitLeg V2.Wait.{grows,relock,advances,single,longer} Wait.Leg.Align.{sameHandle,check,alreadyRemoved} Wait.Active.shifted
+audit WaitRun Wait.{continuous,activeWait,activeSend}
+audit WaitStart Wait.waitRun Wait.sendRun
+audit WaitRunExample V2.Wait.Witness.{spurious,notGrowth,split,resize} Wait.Example.acrossChecks
+
 cp "$skill"/{WaitSpawn,SendExample}.lean .
 audit WaitSpawn Wait.spawn
 audit SendExample Wait.Example.{emptyLiteral,liveZero,lateTrace,lateSend}
@@ -1134,7 +1141,7 @@ audit ParkedExample V2.damagedText V2.validText \
   Wait.{recordProjection,testStatus,picks,selection,statusSpec,orderedReports,prompt} \
   Wait.{recheck,latest,elapsed,quietDue,remainingSpec,fallback,fallbackSpec,liveObserve,parkedObserve} \
   Wait.{scan,miss,removed,hit,liveMatch,sameClock,preserved,sameSample,admissible} \
-  Wait.Example.{clockControl,parkedZero}
+  Wait.Example.{restored,clockControl,parkedZero}
 
 mkdir Shutdown
 cp "$skill"/Shutdown/{TypesExternal,FunsExternal}.lean Shutdown/
@@ -1260,7 +1267,7 @@ import ReadCache
 import ReadEffects
 import TailSender
 import SendExample
-import OutputTurn
+import WaitRunExample
 import ParkedExample
 import RelockExample
 import WaitTickets

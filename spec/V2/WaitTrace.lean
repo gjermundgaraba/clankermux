@@ -95,6 +95,19 @@ theorem timeoutAt {matcher w t before r next pos}
   grind [matchAt]
 
 
+theorem advances {matcher} {w : Arm} {t} {before : Window} {r : Round} {h : History} {ring needle}
+    (output : w.facts.output = some needle) (live : r.live = some (h,ring))
+    (current : before.scanned ≤ h.bytes.length) :
+    (turn matcher w t before r).1.scanned = h.bytes.length := by
+  have read : ∃ chunk, unscanned before.scanned ring h.bytes = some chunk :=
+    ⟨_, ite_eq_right (Nat.not_lt.mpr current)⟩
+  obtain ⟨chunk, read⟩ := read
+  have trim (w : Window) : (compact w).scanned = w.scanned := by unfold compact; split <;> rfl
+  have added : (extend before chunk).scanned = h.bytes.length := (noOverlap read).2.1
+  simp only [turn,observe,live,output,read]
+  cases needle <;> simp [scan, added]
+  split <;> simp [trim, added]
+
 theorem searched {matcher w t before r next pos needle}
     (output : w.facts.output = some needle) (valid : ConsistentSample before r.sample r.live)
     (held : turn matcher w t before r = (next, .fired .timeout pos)) : pos.offset = next.scanned := by
@@ -104,18 +117,11 @@ theorem searched {matcher w t before r next pos needle}
     simp only [turn, resolve, observe, Prod.mk.injEq] at held
     grind [matchAt, fallback, remaining]
   obtain ⟨same, bound⟩ := valid
-  have read : ∃ chunk, unscanned before.scanned ring h.bytes = some chunk :=
-    ⟨_, ite_eq_right (Nat.not_lt.mpr bound)⟩
-  obtain ⟨chunk, read⟩ := read
-  have len := (noOverlap read).2.1
-  rw [sampled, same]
-  replace held := congrArg Prod.fst held
-  simp only [turn, observe, output, read] at held
-  rw [← held]
-  have trim (w : Window) : (compact w).scanned = w.scanned := by unfold compact; split <;> rfl
-  have added : (extend before chunk).scanned = h.bytes.length := len
-  cases needle <;> simp [scan, History.cursor, added]
-  split <;> simp [trim, added]
+  have endPos := advances (matcher := matcher) (t := t)
+    (r := ⟨s, some (h,ring), removed, marker, stop, notify⟩) output rfl bound
+  rw [held] at endPos
+  rw [sampled,same]
+  exact endPos.symm
 
 theorem eviction :
     let h : History := ((⟨[65,66],[]⟩ : History).mark (.resized 80 24)).mark (.resized 90 24)

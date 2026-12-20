@@ -29,6 +29,7 @@ rules=(
   Lossy WaitMark WaitArm Decision WaitDriver WaitTrace
   SnapshotTransfer Serve
   Log SessionState Lifecycle MarkerFile Drain OutputLog StreamSource
+  WaitGrowth WaitGrowthExample
   Printable AttachmentEnd
   Size Launch Shutdown
   Base64 Json Payload

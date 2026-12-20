@@ -15,8 +15,7 @@ theorem parkedZero (emptyRegex : regex.regex.bytes.Regex) (emptyHit : emptyRegex
   obtain ⟨w, init, facts, _, _, _, scanned, _, writer, empty⟩ :=
     initWait (looking emptyRegex) ⟨0#u64,0#u64⟩
   have key : Keyed parked.records := by simp [Keyed, ProgramProof.Keyed, asTable, parked]
-  have current : parked.cursor = ok pos := by simp [plain.decision.Session.cursor, parked, pos]
-  have live : parked.live = ok none := by simp [plain.decision.Session.live, parked]
+  obtain ⟨current,live,_,_⟩ := restored
   let o : Observation := ⟨none, .Ok (.Fired ⟨.Exited,pos,none,none,none⟩)⟩
   have got : w.observe parked (some 0) = ok o := by
     rw [Waiter.observe, fallback _ _ key pos none _ current live]

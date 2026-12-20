@@ -370,9 +370,7 @@ end tokio.time.instant.Instant
 
 def core.option.Option.is_none_or {T F : Type} (f : FnOnce F T Bool)
     (x : Option T) (c : F) : Result Bool :=
-  match x with
-  | none => ok true
-  | some v => f.call_once c v
+  statuscheck.core.option.Option.is_none_or f x c
 
 def core.option.Option.zip {T U : Type} (x : Option T) (y : Option U) :=
   ok (x.bind fun a => y.map (a, ·))
@@ -402,8 +400,9 @@ def core.iter.traits.iterator.Iterator.min.default {T : Type} (_ : Iterator (Lis
       ok (if c == .gt then b else a)) x
     ok (some best)
 
-def alloc.collections.btree.map.BTreeMap.values {K V A : Type} (_ : core.alloc.AllocatorClone A)
-    (m : alloc.collections.btree.map.BTreeMap K V A) := ok (m.map Prod.snd)
+def alloc.collections.btree.map.BTreeMap.values {K V A : Type} (a : core.alloc.AllocatorClone A)
+    (m : alloc.collections.btree.map.BTreeMap K V A) :=
+  _root_.alloc.collections.btree.map.BTreeMap.values (A := A) ⟨a.cloneCloneInst⟩ m
 
 def asStatus (r : proto.message.StatusRecord) : statuscheck.proto.message.StatusRecord :=
   ⟨r.id, match r.state with
