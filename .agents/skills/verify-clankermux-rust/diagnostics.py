@@ -7,9 +7,13 @@ iterator = "core::iter::traits::iterator::Iterator"
 double_ended = "core::iter::traits::double_ended::DoubleEndedIterator"
 deque = "alloc::collections::vec_deque::iter::Iter"
 slice_iter = "core::slice::iter::Iter"
+overflowing = {"forward_overflowing", "backward_overflowing"}
 reviewed = {
     "Gate": [
         ("gate::Connection::permits", "any", "std::collections::hash::map::Values", "TraitDefault"),
+    ],
+    "B64": [
+        ("base64::encode::add_padding", "next", "core::ops::range::Range", "TraitImpl"),
     ],
     "History": [
         ("entry::history::Commands::current", "rfind", deque, "TraitDefault"),
@@ -30,6 +34,8 @@ reviewed = {
 
 
 def trait(method):
+    if method in overflowing:
+        return "core::iter::range::Step"
     return double_ended if method == "rfind" else iterator
 
 
@@ -118,23 +124,26 @@ if charon:
 
 expected = reviewed.get(model, [])
 methods = {method for _, method, _, _ in expected}
+warnings = overflowing if model == "B64" else methods
 log = re.sub(r"\x1b\[[0-9;]*m", "", Path(model + ".log").read_text())
 messages = [line for line in log.splitlines()
             if line and not line.startswith(("[Info ] ", "Source: ", "Compiler source: "))]
-if sorted(messages) != sorted(map(warning, methods)):
-    raise SystemExit(f"Review {model}.log: expected {sorted(methods)}, got {messages}")
+if sorted(messages) != sorted(map(warning, warnings)):
+    raise SystemExit(f"Review {model}.log: expected {sorted(warnings)}, got {messages}")
 if expected:
     llbc = json.loads(Path(model + ".llbc").read_text())
     if llbc["charon_version"] != "0.1.322" or llbc["has_errors"]:
         raise SystemExit(f"Review Charon extraction: {model}.llbc")
     try:
-        actual = sorted(dispatches(llbc["translated"], methods))
+        actual = sorted(dispatches(llbc["translated"], methods | warnings))
     except (KeyError, TypeError, IndexError, ValueError) as error:
         raise SystemExit(f"Review {model}.llbc: unexpected dispatch structure ({error})") from error
     if actual != sorted(expected):
         raise SystemExit(f"Review {model}.llbc: expected {expected}, got {actual}")
-    for method in sorted(methods):
+    if model == "B64" and Path("B64/Funs.lean").read_text().count(
+            "core.iter.range.IteratorRange.next core.iter.range.StepUsize") != 1:
+        raise SystemExit("Review B64 range.next and its Step instance")
+    for method in sorted(warnings):
         print(f"{model} warning: missing {trait(method)}::{method} field")
-        for owner, item, ty, kind in actual:
-            if item == method:
-                print(f"  {owner} → {ty} ({kind})")
+    for owner, item, ty, kind in actual:
+        print(f"  {owner} → {ty}::{item} ({kind})")

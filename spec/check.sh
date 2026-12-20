@@ -27,7 +27,7 @@ rules=(
   SnapshotTransfer
   Log SessionState Lifecycle MarkerFile
   Size
-  Json Payload
+  Base64 Json Payload
   Read
   Connection ControlJson
   Pending

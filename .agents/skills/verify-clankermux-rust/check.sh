@@ -30,7 +30,7 @@ inputs() (
   printf "Charon "
   charon version
   lean --version
-  sha256sum Cargo.{toml,lock} crates/{proto,client,server}/Cargo.toml .cargo/config.toml
+  sha256sum Cargo.{toml,lock} crates/{proto,client,server,clankermux}/Cargo.toml .cargo/config.toml
   local roots=(.agents/skills/verify-clankermux-rust)
   if [[ -d spec ]]; then roots+=(spec); fi
   find "${roots[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
@@ -399,6 +399,38 @@ audit Pending V2.Pending.winner V2.Pending.inactive V2.Pending.completed V2.Pend
   Ticket.schedule Ticket.chain Ticket.exhausted Ticket.isolated Ticket.blocked
 printf 'import Pending\nimport Conn\nimport Reconnect\nimport StreamProof\nimport Decode\nimport Output\n' | lean -DwarningAsError=true --stdin
 
+(cd "$repo" && cargo build --locked --ignore-rust-version -p base64@0.23.1 --message-format=json) > base64.json
+jq -e -s 'length == 2 and .[0].reason == "compiler-artifact" and
+  .[0].package_id == "registry+https://github.com/rust-lang/crates.io-index#base64@0.23.1" and
+  .[0].features == ["alloc", "default", "simd-unsafe", "std"] and .[0].target.edition == "2021"
+  and .[1].success' base64.json >/dev/null
+(cd "$repo" && cargo metadata --locked --filter-platform x86_64-unknown-linux-gnu --format-version 1) |
+  jq -e --slurpfile build base64.json '
+    [.packages[] | select(.name == "server" or .name == "clankermux") | .id] as $callers |
+    [ .resolve.nodes[] | select(.id as $id | $callers | index($id)) |
+      [.deps[] | select(.name == "base64" and any(.dep_kinds[]; .kind == null)) | .pkg]
+    ] == [[$build[0].package_id], [$build[0].package_id]]' >/dev/null
+b64=$(jq -r 'select(.reason == "compiler-artifact") | .filenames[] | select(endswith(".rmeta"))' base64.json)
+b64src=$(jq -r 'select(.reason == "compiler-artifact") | .target.src_path' base64.json)
+cp -R "${b64src%/lib.rs}" base64-src
+b64hash=$(cd base64-src && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+echo "base64 0.23.1 src: $b64hash" | tee -a sources
+test "$b64hash" = da5a87860981e1b8aa9aa10278ea1e5e33e960643a753f2f43a70e5606351965
+mkdir B64
+extract B64 --start-from crate::encode::encoded_len --start-from crate::encode::add_padding \
+  --start-from crate::engine::general_purpose::PAD --start-from crate::alphabet::PADDING_SYMBOL -- \
+  --edition 2021 --crate-type lib --crate-name base64 --cfg 'feature="alloc"' --cfg 'feature="default"' \
+  --cfg 'feature="simd-unsafe"' --cfg 'feature="std"' base64-src/lib.rs
+translate B64 Types Funs
+cp "$skill/Base64.lean" .
+audit Base64 V2.Base64.decode_encode V2.Base64.decode_iff V2.Base64.encode_length \
+  V2.Base64.encode_utf8ByteSize V2.Base64.encode_padding V2.Base64.examples V2.Base64.rejects \
+  Base64.config Base64.size Base64.byteSize Base64.padding Base64.oneByte Base64.overflow
+lean -DwarningAsError=true --run "$skill/Base64Vectors.lean" > base64.txt
+rustc --edition 2024 -Dwarnings --extern "base64=$b64" --extern "base64=${b64%.rmeta}.rlib" \
+  "$skill/verify-base64.rs" -o verify-base64
+./verify-base64
+
 mkdir History
 cp "$skill"/History/{TypesExternal,FunsExternal}.lean History/
 cp "$skill/Commands.lean" .
@@ -525,6 +557,7 @@ cmp wait.rs "$repo/crates/server/src/wait.rs"
 cmp vt.rs "$repo/crates/server/src/vt.rs"
 cmp stream.rs "$repo/crates/server/src/stream.rs"
 cmp attach.rs "$repo/crates/server/src/attach.rs"
+diff -qr base64-src "${b64src%/lib.rs}"
 diff -qr proto "$repo/crates/proto/src"
 cmp vectors/messages.json "$repo/crates/proto/vectors/messages.json"
 
