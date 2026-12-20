@@ -41,6 +41,7 @@ spec/check.sh "$out"
 cp crates/server/src/{stream,attach,control,wait,vt,registry,session,records,commands,log,ws,registry/runner}.rs "$out/"
 cp crates/clankermux/src/main.rs "$out/cli-main.rs"
 cp crates/server/src/lib.rs "$out/server-lib.rs"
+cp crates/server/src/pty.rs "$out/server-pty.rs"
 cp crates/server/src/connection.rs "$out/server-connection.rs"
 cp crates/server/src/cache.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
@@ -191,7 +192,7 @@ audit() {
           $claim == ReportProof.projection || $claim == Observed.reasonProjection ||
           $claim == Shell.projection || $claim == V2.Command.Observed.stale || $claim == V2.MarkerFile.persisted ||
           $claim == V2.SnapshotCapture.coherent ||
-          $claim == V2.StreamSource.exampleSignal ||
+          $claim == V2.StreamSource.exampleSignal || $claim == V2.Launch.parkable ||
           $claim == V2.Lifecycle.plain || $claim == V2.Lifecycle.created || $claim == V2.Lifecycle.hidden ||
           $claim == V2.Read.defaults || $claim == Rendezvous.sameFrame ||
           $claim == V2.Writer.interrupted || $claim == V2.Writer.Traffic.run ||
@@ -213,6 +214,11 @@ audit() {
           $claim == V2.Connection.overflowStops || $claim == V2.Connection.timeoutFirst || $claim == V2.Connection.timerDisabled ||
           $claim == V2.Client.attemptedPrefix || $claim == DetachProof.payload ||
           $claim == V2.Log.noResult || $claim == V2.MarkerFile.publication || $claim == V2.MarkerFile.recovered ||
+          $claim == V2.Launch.defaultScreen || $claim == V2.Shutdown.inheritedCancellation ||
+          $claim == LaunchCheck.attributes ||
+          $claim == V2.Shutdown.watchOrder || $claim == V2.Shutdown.sharedDeadline || $claim == V2.Shutdown.alreadyPublished ||
+          $claim == V2.Shutdown.firstTimeout || $claim == V2.Shutdown.closingWatch ||
+          $claim == V2.Shutdown.exampleTimeout ||
           $claim == V2.OutputLog.failedWrite || $claim == V2.OutputLog.chunkRaw ||
           $claim == V2.OutputLog.outputRaw || $claim == V2.OutputLog.unsaved ||
           $claim == V2.Lifecycle.active || $claim == V2.Lifecycle.closed ||
@@ -252,6 +258,11 @@ audit() {
       axioms="propext"
     elif [[ $claim == V2.Command.Observed.missedRetained ||
           $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
+          $claim == V2.Launch.commandValid || $claim == V2.Shutdown.admittedLaunches ||
+          $claim == V2.Shutdown.blockedLaunch || $claim == V2.Shutdown.blockedWatch ||
+          $claim == V2.Shutdown.barriers || $claim == V2.Shutdown.failedJoins ||
+          $claim == V2.Shutdown.attempted || $claim == ShutdownCheck.cancelled ||
+          $claim == ShutdownCheck.draining || $claim == ShutdownCheck.present ||
           $claim == V2.OutputLog.deadline || $claim == V2.OutputLog.prefixLength ||
           $claim == V2.Lifecycle.pending || $claim == V2.Log.noAdvance || $claim == Rendezvous.readFrame ||
           $claim == V2.offsetRoundTrip || $claim == V2.offsetInverse || $claim == V2.shortOutput ||
@@ -921,6 +932,63 @@ translate WriteTurn TypesExternal Types FunsExternal Funs
 audit WriteProof V2.Input.total V2.Input.bound \
   WriteProof.{callbackFields,complete,append,next,turn,run,write,receiptFields,ordered,Example.retry}
 
+mkdir Launch
+cp "$skill"/Launch/{TypesExternal,FunsExternal}.lean Launch/
+cp "$skill/Launch.lean" .
+python3 "$skill/launch.py"
+extract Launch --start-from 'crate::_::run' --start-from 'crate::_::create' \
+  --start-from crate::runner::screen --opaque crate::retain \
+  --opaque crate::contains --start-from crate::terminal --start-from crate::spawn_error \
+  --start-from crate::fallback --start-from crate::spawn \
+  --include proto::limits::cap --include core::option::_::unwrap_or_default --include core::option::_::transpose \
+  --include core::option::_::take --include core::option::_::cloned \
+  --start-from crate::descriptors::plain --start-from crate::descriptors::terminal \
+  --opaque crate::descriptors::_::stdin --opaque crate::descriptors::_::stdout \
+  --opaque crate::descriptors::_::stderr --opaque crate::descriptors::_::kill_on_drop \
+  --start-from crate::kept_or_none --opaque crate::keep_log --opaque crate::File --opaque crate::tempfile \
+  --start-from crate::started --start-from crate::may_log --opaque crate::log --start-from crate::login --start-from crate::program \
+  --start-from crate::size --start-from crate::blank \
+  --start-from crate::park --start-from crate::route --opaque crate::pipe \
+  --include proto::message::_::default --include core::option::_::default \
+  --include core::option::_::clone --include core::tuple::_::default --opaque crate::lookup \
+  --opaque crate::bytes --opaque crate::strings --opaque crate::pairs -- \
+  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" launch.rs
+translate Launch TypesExternal Types FunsExternal Funs
+audit Launch V2.Launch.parkable V2.Launch.commandValid V2.Launch.inheritedIgnored \
+  V2.Launch.terminalNames V2.Launch.plainEnv V2.Launch.noLaunch V2.Launch.defaultScreen \
+  V2.Launch.runNeedsLog V2.Launch.launchExamples V2.Launch.noScreenForPipe \
+  V2.Launch.cwdOfAdmission V2.Launch.successfulStart V2.Launch.registerOnce LaunchCheck.utf8Length LaunchCheck.deref \
+  LaunchCheck.containsNul LaunchCheck.byteCount LaunchCheck.words LaunchCheck.overrides \
+  LaunchCheck.cap LaunchCheck.check LaunchCheck.retainEnv LaunchCheck.copyShell \
+  LaunchCheck.prepared LaunchCheck.loginFallback LaunchCheck.create LaunchCheck.run \
+  LaunchCheck.spawnFailure LaunchCheck.spawned LaunchCheck.screenWriter \
+  LaunchCheck.getPut LaunchCheck.ptyNames LaunchCheck.terminal LaunchCheck.route \
+  LaunchCheck.launchRun LaunchCheck.launchCreate LaunchCheck.plainStdio LaunchCheck.terminalStdio \
+  LaunchCheck.started LaunchCheck.response LaunchCheck.winsize LaunchCheck.parking LaunchCheck.defaults \
+  LaunchCheck.splitProgram LaunchCheck.registration LaunchCheck.attributes LaunchCheck.createResult LaunchCheck.Example.launched
+
+mkdir Shutdown
+cp "$skill"/Shutdown/{TypesExternal,FunsExternal}.lean Shutdown/
+cp "$skill/Shutdown.lean" .
+python3 "$skill/shutdown.py"
+extract Shutdown --start-from crate::_::stop --start-from crate::_::routine \
+  --start-from crate::_::child --start-from crate::worker --start-from crate::ending \
+  --start-from crate::screen_key --start-from crate::watch_key --start-from crate::again \
+  --start-from crate::matches --opaque crate::Session --opaque crate::_::gone \
+  --opaque crate::_::running --include core::option::_::cloned -- \
+  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" shutdown.rs
+translate Shutdown TypesExternal Types FunsExternal Funs
+audit Shutdown V2.Shutdown.admissionClosed V2.Shutdown.inheritedCancellation \
+  V2.Shutdown.admittedLaunches V2.Shutdown.sharedDeadline V2.Shutdown.alreadyPublished \
+  V2.Shutdown.firstTimeout V2.Shutdown.closingWatch V2.Shutdown.blockedLaunch \
+  V2.Shutdown.blockedWatch V2.Shutdown.blockedJoin V2.Shutdown.barriers V2.Shutdown.failedJoins \
+  V2.Shutdown.attempted V2.Shutdown.exampleTimeout ShutdownCheck.schedule V2.Shutdown.runWithoutLog \
+  V2.Shutdown.watchOrder ShutdownCheck.runWithoutLog ShutdownCheck.waiting ShutdownCheck.joinUntilEmpty \
+  ShutdownCheck.registeredWatch ShutdownCheck.registeredExample \
+  ShutdownCheck.admission ShutdownCheck.refused ShutdownCheck.refusedRun ShutdownCheck.routine \
+  ShutdownCheck.cancelled ShutdownCheck.project ShutdownCheck.snapshot ShutdownCheck.draining \
+  ShutdownCheck.present ShutdownCheck.save ShutdownCheck.notices ShutdownCheck.closing
+
 lean -DwarningAsError=true --stdin <<'LEAN'
 import Pending
 import Conn
@@ -956,6 +1024,8 @@ import WriteProof
 import DetachProof
 import MarkerFile
 import OutputLog
+import Launch
+import Shutdown
 import PagesDispatch
 import SessionSender
 import PublicationPieces
@@ -970,6 +1040,7 @@ cmp connection.rs "$repo/crates/client/src/connection.rs"
 cmp control.rs "$repo/crates/server/src/control.rs"
 cmp cli-main.rs "$repo/crates/clankermux/src/main.rs"
 cmp server-lib.rs "$repo/crates/server/src/lib.rs"
+cmp server-pty.rs "$repo/crates/server/src/pty.rs"
 cmp server-connection.rs "$repo/crates/server/src/connection.rs"
 cmp ws.rs "$repo/crates/server/src/ws.rs"
 cmp server-read.rs "$repo/crates/server/src/read.rs"
