@@ -62,6 +62,12 @@ theorem optional {v j} (rep : Represents v j) {T : Type} (m : codec.Member T)
   | _ => cases a <;> simp [codec.core.option.Option.Insts.CodecMember.decode,
       V2.Param.optional, Member.outcome] at read ⊢ <;> rw [read] <;> simp [codec.P.Insts.CoreOpsFunctionFnOnceTupleTOption.call_once, codec.core.option.Option.Some.constructor]
 
+theorem optionalText {v j} (rep : Represents v j) :
+    codec.core.option.Option.Insts.CodecMember.decode
+      codec.alloc.string.String.Insts.CodecMember v =
+        ok (Member.outcome (V2.Param.maybe V2.Json.string? j)) := by
+  exact optional rep _ _ (text rep)
+
 theorem firstKey {k v es} (fits : Fits ((k,v)::es)) :
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref k =
       ok (toStr k (fits k v (by simp))) := by

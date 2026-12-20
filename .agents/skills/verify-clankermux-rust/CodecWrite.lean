@@ -82,4 +82,27 @@ theorem failure (v : ErrorMessage) :
           (toStr "message", some (.text v.message))])) := by
   rcases v with ⟨_|i,e,m⟩ <;> simp [ErrorMessage.Insts.CodecEncode.serialize, label]
 
+theorem emptyBody :
+    codec.Empty.Insts.CodecEncode.serialize () () = ok (.Ok (.record (toStr "Empty") 0#usize [])) := by
+  simp [codec.Empty.Insts.CodecEncode.serialize]
+
+theorem startedBody (v : Started) :
+    Started.Insts.CodecEncode.serialize v () = ok (.Ok (.record (toStr "Started") 2#usize
+      [(toStr "session", some (.text v.session)), (toStr "log", some (.text v.log))])) := by
+  simp [Started.Insts.CodecEncode.serialize]
+
+private theorem four : 3#usize + 1#usize = ok 4#usize := add _ _ _ (by simp)
+private theorem stillFour : 4#usize + 0#usize = ok 4#usize := add _ _ _ (by simp)
+private theorem five : 4#usize + 1#usize = ok 5#usize := add _ _ _ (by simp)
+
+theorem tailBody (v : Tail) :
+    Tail.Insts.CodecEncode.serialize v () = ok (.Ok (.record (toStr "Tail")
+      (if v.truncated then 5#usize else 4#usize)
+      [(toStr "text", some (.text v.text)), (toStr "start_offset", some (.unsigned v.start_offset)),
+       (toStr "next_offset", some (.unsigned v.next_offset)), (toStr "complete", some (.flag v.complete)),
+       (toStr "truncated", if v.truncated then some (.flag true) else none)])) := by
+  rcases v with ⟨_,_,_,_,_|_⟩ <;>
+    simp [Tail.Insts.CodecEncode.serialize, U64.Insts.CodecEncode.serialize, four, stillFour, five,
+      Shared0Bool.Insts.CoreOpsBitNotBool.not]
+
 end Producer

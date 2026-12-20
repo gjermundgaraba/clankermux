@@ -43,13 +43,17 @@
     --cfg 'feature="raw_value"' --cfg 'feature="preserve_order"' --cfg 'feature="std"' serde_json-src/lib.rs
   unset OUT_DIR
   extract Codec --start-from crate::cancel::read --start-from crate::describe::read \
+    --start-from=crate::{session,list,signal,label,subscribe,detach,follow}::read \
     --start-from crate::tail::read --start-from crate::record::read --start-from crate::pair \
     --start-from '{impl crate::Encode for crate::CancelParams}::serialize' \
     --start-from '{impl crate::Encode for crate::DescribeParams}::serialize' \
     --start-from '{impl crate::Encode for crate::ErrorMessage}::serialize' \
+    --start-from '{impl crate::Encode for crate::Empty}::serialize' \
+    --start-from '{impl crate::Encode for crate::Started}::serialize' \
+    --start-from '{impl crate::Encode for crate::Tail}::serialize' \
     --opaque crate::sink --opaque crate::Writer --opaque crate::Encoded --opaque crate::Target \
     --opaque crate::Iter --opaque crate::step --include core::option::_::take --include core::option::_::default \
-    --include core::convert::num --include core::num::error --include core::result::_::map_err --include core::result::_::map -- \
+    --include core::ops::bit::_::not --include core::convert::num --include core::num::error --include core::result::_::map_err --include core::result::_::map -- \
     --crate-type lib --crate-name codec --edition 2024 -A dead_code -A non_camel_case_types -Dwarnings selected.rs
   extract Named --start-from crate::describe --start-from crate::predicate --include core::option::_::branch \
     -- --crate-type lib --crate-name named --edition 2024 -Dwarnings named.rs

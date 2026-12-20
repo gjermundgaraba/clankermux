@@ -8,6 +8,7 @@ namespace Producer
 
 mutual
 inductive Renders : Encoded → V2.Json → Prop where
+  | unsigned (n : Std.U64) : Renders (.unsigned n) (.int n.val)
   | signed (i : Std.I64) : Renders (.signed i) (.int i.val)
   | text (s : String) : Renders (.text s) (.str s)
   | bool (b : Bool) : Renders (.flag b) (.bool b)

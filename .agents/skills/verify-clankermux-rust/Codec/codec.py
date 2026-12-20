@@ -52,6 +52,8 @@ if sha256(derives.encode()).hexdigest() != "35c27ad30795f01e50d902d7e86b864bf73e
 
 
 def data_type(name):
+    if name == "Empty":
+        return one(r"^    pub struct Empty \{\}$", derives)[0].strip()
     item = block(derives, r"pub (?:enum|struct) " + name + r"\b")
     item = re.sub(r"^ +(?:///|#\[serde|#\[schemars).*\n", "", item, flags=re.M)
     return item.replace("Reply<T = Value>", "Reply<T>")
@@ -157,7 +159,10 @@ mod {name.removesuffix("Params").lower()} {{
     return module.replace("_serde::__private230::", "").replace("__Field", "Field").replace("__field", "field")
 
 
-readers = ("CancelParams", "DescribeParams", "TailParams", "RecordParams")
+readers = (
+    "CancelParams", "DescribeParams", "TailParams", "RecordParams",
+    "SessionParams", "ListParams", "SignalParams", "LabelParams", "SubscribeParams", "DetachParams", "FollowParams",
+)
 parts = [primitive(), reader, *map(data_type, readers), *map(visitor, readers)]
 
 
@@ -203,6 +208,7 @@ mod sink {
     }
     scalar!(bool);
     scalar!(i64);
+    scalar!(u64);
     scalar!(String);
     impl<T: Encode> Encode for Option<T> {
         fn serialize(&self, _: Target) -> Result<Encoded, Failure> { unreachable!() }
@@ -214,7 +220,7 @@ fn pair(reply: &Reply<Cancelled>, target: Target) -> Result<Encoded, Failure> {
 }
 """
 
-writers = ("CancelParams", "DescribeParams", "Reply", "Cancelled", "ErrorMessage", "ErrorCode")
+writers = ("CancelParams", "DescribeParams", "Reply", "Cancelled", "ErrorMessage", "ErrorCode", "Empty", "Started", "Tail")
 parts.extend(map(data_type, writers[2:]))
 parts.append(emitter)
 parts.extend(map(writer, writers))

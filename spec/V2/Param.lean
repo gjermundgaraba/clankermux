@@ -11,10 +11,14 @@ def single {α : Type} (key : String) (empty : Option α) (get : Json → Option
 
 def cancel := single "id" none Json.i64?
 
-def method : Json → Option (Option String)
+def optional {α} (j : Json) (value : Option α) : Option (Option α) :=
+  match j with
   | .null => some none
-  | .str s => some (some s)
-  | _ => none
+  | _ => value.map some
+
+def maybe {α : Type} (read : Json → Option α) (j : Json) := optional j (read j)
+
+def method := maybe Json.string?
 
 def describe := single "method" (some none) method
 
@@ -32,20 +36,15 @@ theorem describeAll (xs : Fields) :
     describe xs = some none ↔ xs = [] ∨ xs = [("method", .null)] := by
   match xs with
   | [] | _::_::_ => simp [describe, single]
-  | [(k, j)] => cases j <;> simp [describe, single, method]
+  | [(k, j)] => cases j <;> simp [describe, single, method, maybe, optional, Json.string?]
 
 theorem describeOne (xs : Fields) (s : String) :
     describe xs = some (some s) ↔ xs = [("method", .str s)] := by
   match xs with
   | [] | _::_::_ => simp [describe, single]
-  | [(k, j)] => cases j <;> simp [describe, single, method]
+  | [(k, j)] => cases j <;> simp [describe, single, method, maybe, optional, Json.string?]
 
 abbrev Window := String × Nat × Option Nat
-
-def optional {α} (j : Json) (value : Option α) : Option (Option α) :=
-  match j with
-  | .null => some none
-  | _ => value.map some
 
 private def values {α} (key : String) (read : Json → Option α) (xs : Fields) :=
   xs.filterMap fun (k,v) => if k = key then some (read v) else none
