@@ -18,6 +18,10 @@ reviewed = {
     "History": [
         ("entry::history::Commands::current", "rfind", deque, "TraitDefault"),
     ],
+    "Packet": [
+        ("proto::frame::owned_parts", "map", slice_iter, "TraitDefault"),
+        ("proto::frame::owned_parts", "sum", "core::iter::adapters::map::Map", "TraitDefault"),
+    ],
     "OptimizedWire": [
         ("proto::frame::FrameType::from_u8", "find", "core::iter::adapters::copied::Copied", "TraitDefault"),
     ],
@@ -83,7 +87,7 @@ def dispatches(crate, methods):
             if name(callee) != trait(method) + "::" + method or item["default"]["id"] != target:
                 raise SystemExit(f"Review default for {name(callee)}")
             ty = receiver(regular["generics"]["types"][0])
-            if method == "filter_map":
+            if method == "filter_map" or (model == "Packet" and method == "map"):
                 return ty
             ref = regular["generics"]["trait_refs"][0]["skip_binder"]["Value"][1]
             if ref["trait_decl_ref"]["id"] != trait_id:
@@ -119,6 +123,38 @@ def dispatches(crate, methods):
             yield owner, method, dispatch(regular, callee, method, kind), kind
 
 
+def check_writer(twin, expected):
+    source = "proto::frame::encode_parts"
+    owned = "proto::frame::owned_parts"
+    original = json.loads(Path("Borrowed.llbc").read_text())
+    if Path("Borrowed.charon").read_text() or original["has_errors"]:
+        raise SystemExit("Review borrowed encoder extraction")
+    borrowed = original["translated"]
+    calls = sorted(dispatches(borrowed, {"map", "sum"}))
+    if calls != sorted((source, *row[1:]) for row in expected):
+        raise SystemExit(f"Review borrowed encoder iterator dispatch: {calls}")
+
+    def targets(crate, caller):
+        functions = crate["fun_decls"]
+        body, = [f["body"] for f in functions if f and name(f) == caller]
+        return [name(functions[call["call"]["func"]["Regular"]["kind"]["Fun"]])
+                for call in fields(body, "Call")]
+
+    wrapper = json.loads(Path("Wrapper.llbc").read_text())["translated"]
+    slice_call = "core::array::_::as_slice"
+    if (targets(wrapper, "proto::frame::encode_frame") != [slice_call, source] or
+            targets(wrapper, "proto::frame::encode_output_frame") != [
+                "core::num::_::to_le_bytes", slice_call, slice_call, source]):
+        raise SystemExit("Review encode_parts caller dispatch")
+    raw = targets(borrowed, source)
+    copy = targets(twin, owned)
+    if raw[-1] != "alloc::vec::_::extend_from_slice" or copy != raw[:-1] + ["alloc::vec::_::deref", raw[-1]]:
+        raise SystemExit(f"Review borrowed and owned writer calls: {raw} vs {copy}")
+    if (targets(borrowed, source + "::_::call_mut") != ["core::slice::_::len"] or
+            targets(twin, owned + "::_::call_mut") != ["alloc::vec::_::len"]):
+        raise SystemExit("Review part length dispatch")
+
+
 model, = sys.argv[1:]
 charon = Path(model + ".charon").read_text()
 if charon:
@@ -140,6 +176,8 @@ if expected:
         actual = sorted(dispatches(llbc["translated"], methods | warnings))
     except (KeyError, TypeError, IndexError, ValueError) as error:
         raise SystemExit(f"Review {model}.llbc: unexpected dispatch structure ({error})") from error
+    if model == "Packet":
+        check_writer(llbc["translated"], expected)
     if actual != sorted(expected):
         raise SystemExit(f"Review {model}.llbc: expected {expected}, got {actual}")
     if model == "B64" and Path("B64/Funs.lean").read_text().count(
