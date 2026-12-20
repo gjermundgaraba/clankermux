@@ -72,9 +72,11 @@ structure Event where
   connection : Nat
   channel : Nat
 
-def firstBad (batches : List (List Event)) : Option Nat := Id.run do
-  let mut phases : (Nat × Nat) → Phase := fun _ => initial
-  for event in batches.flatten, i in (0 : Nat)...* do
+abbrev FirstBad.Key := Nat × Nat
+
+def FirstBad.check (prior : FirstBad.Key → Phase) (start : Nat) (events : List Event) : Option Nat := Id.run do
+  let mut phases := prior
+  for event in events, i in start...* do
     let key := (event.connection, event.channel)
     let next ← match event.observation with
       | .opened _ => pure initial
@@ -84,5 +86,8 @@ def firstBad (batches : List (List Event)) : Option Nat := Id.run do
         pure q
     phases := fun k => if k = key then next else phases k
   return none
+
+def firstBad (batches : List (List Event)) : Option Nat :=
+  FirstBad.check (fun _ => initial) 0 batches.flatten
 
 end V2

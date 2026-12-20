@@ -126,6 +126,12 @@ keys start in the initial phase so the adapter can check fragments. Passing
 doesn't establish that an attachment exists, that a snapshot is correct or
 that the server eventually sends anything.
 
+[FirstBad.lean](V2/FirstBad.lean) proves the index for arbitrary batch
+boundaries. Every slot accepts the prefix before that event, but at least
+one rejects the prefix including it. For a single supplied server epoch and
+32-bit channels this agrees with [the instance scan](V2/Instances.lean),
+regardless of how successful opens are numbered.
+
 - `examples` start with a successful open and a completed snapshot at
   cursor (0, 0). Mode `bootstrap` stops at `SNAPSHOT_READY` instead;
   `snapshot` carries the remaining bytes. Use contiguous offsets and marker

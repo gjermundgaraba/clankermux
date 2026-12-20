@@ -1,4 +1,5 @@
 import Continuation
+import TraceCheck
 import OpeningExample
 
 open Aeneas Aeneas.Std Result
@@ -60,7 +61,8 @@ theorem liveTrace :
       markerTags 7#u32 fs = [some .resized, some .exited] ∧
       replaySafe i task.max_frame packet 2#usize 2#usize s bytes [size] ∧
       Interleave i fs seen ∧
-      scan i (0, V2.initial) (V2.Instances.install i :: seen) = some (0, .exited) := by
+      scan i (0, V2.initial) (V2.Instances.install i :: seen) = some (0, .exited) ∧
+      Included fs := by
   obtain ⟨s, fs, _, history, replay, _, consumed, _, tags, _, order, done, _⟩ := existsTrace
   have legal := valid history
   obtain ⟨c, hello, empty, access, bounds⟩ := OpenProof.Example.start
@@ -122,7 +124,7 @@ theorem liveTrace :
   refine ⟨site, s, task, _, fs, conn, first, inserted, q, u, _, hello, rfl, rfl, history, rfl, started.ticket,
     allocated, collect, started.allowed, started.offered, added, make, sender, id.trans started.viewer.symm,
     finish, write, slot, started.begin, description, atPoint, sameChannel, ⟨info, sent⟩,
-    ?_, consumed, tags, safe, order, done⟩
+    ?_, consumed, tags, safe, order, done, included history replay consumed⟩
   rw [atPoint, sameChannel, full]
   exact replay
 
