@@ -195,10 +195,10 @@ theorem localSend (c : Connection) (r : proto.message.Request Value)
   simp [authority, V2.Access.sameConnection, observed, handle]
 
 theorem onChannel (c : Connection) (ch : Std.U32) :
-    c.handle ch = ok (((c.channels.entries.find? fun e => e.1.val == ch.val).map Prod.snd).filter
+    c.handle ch = ok (((c.channels.entries.find? fun e => e.1 == ch).map Prod.snd).filter
       fun h => !h.task && !h.ended) := by
   simp only [Connection.handle, std.collections.hash.map.HashMap.get, bind_ok]
-  cases (c.channels.entries.find? fun e => e.1.val == ch.val) with
+  cases (c.channels.entries.find? fun e => e.1 == ch) with
   | none => rfl
   | some e =>
     rcases e with ⟨_, i, r, w, e, t⟩
@@ -213,10 +213,10 @@ def writeTarget : Writable → V2.Access.Write
 
 theorem write (c : Connection) (ch : Std.U32) :
     ∃ target, c.writable ch = ok target ∧ writeTarget target =
-      V2.Access.channelWrite ((c.channels.entries.find? fun e => e.1.val == ch.val).map
+      V2.Access.channelWrite ((c.channels.entries.find? fun e => e.1 == ch).map
         fun e => (e.2.id.val, handle e.2)) := by
   rw [Connection.writable, onChannel, bind_ok]
-  cases c.channels.entries.find? (fun e => e.1.val == ch.val) with
+  cases c.channels.entries.find? (fun e => e.1 == ch) with
   | none => exact ⟨.Missing, rfl, rfl⟩
   | some pair =>
     rcases pair with ⟨_, i, r, w, e, t⟩

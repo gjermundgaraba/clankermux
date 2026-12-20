@@ -24,6 +24,7 @@ On each change run:
 [The check](check.sh) prints its working directory and source hashes. It copies the selected Rust sources and builds the locked regex, tokio and proto crates, with proto’s Rust intermediate representation (MIR) available to Charon. The proto source hash enters the build key so an old modification time cannot hide a change. Charon and Aeneas translate the selected Rust. Lean checks:
 
 - [Connection admission, handshake and request envelopes](Conn.lean).
+- [Request cancellation, reuse and PTY acknowledgements](Pending.lean).
 - [Connection permissions and attachment errors](Access.lean).
 - [Stream retention and reads](Proof.lean), [one replay turn](Frames.lean), [batches](Batch.lean), [native cursors](Native.lean) and [reconnect after writes](Reconnect.lean).
 - [Wait positions](Wait.lean), [filtering](Filter.lean), [plain text and its raw positions](Push.lean), [trimming and gaps](Trim.lean), [literal matches](Literal.lean) and [wait search](Search.lean).
@@ -100,6 +101,19 @@ When the parser returns a frame, does the server use the right channel, body and
 [gate.py](gate.py) extracts the synchronous decisions. Inspect the scratch gate.rs and Gate/Funs.lean. It returns writer arguments or dispatch actions in place of effects, takes decode results as inputs and preserves the HELLO assignment. Recheck the guarded call sites including [the WebSocket adapter](../../../crates/server/src/ws.rs), fatal breaks, close call and subscription flag when the digest changes. Direct extraction of `serve_with_access` and `receive` stops with an Aeneas type error at their signatures. Translating `Value::as_u64` stops in serde_json's value module. Inspect the [observations](Gate/FunsExternal.lean) instead of filling in generated templates.
 
 In a disposable copy, change the control-body comparison from strict to inclusive, drop the forwarded INPUT payload or put WELCOME on channel one. The caller guard should fail first. After reviewing and refreshing just that guard in the copy, rerun. Expect `receive` or `outcome` to fail. Restore the originals and check the named audits again.
+
+### Request lifetime
+
+Check [the rules](../../../spec/V2/Pending.lean), [the Rust dispatch and completion paths](../../../crates/server/src/control.rs) and [the translated transitions](Pending.lean). A request ID alone is not a cancellation token. Registration assigns a new generation. Under the map lock, cancellation removes the entry and calls reject before the cancel reply. A completion can claim a reply only if its generation still matches. Disconnect clears the map. The statements concern calls, not writer acceptance, adjacent frames or delivery. A plain send waits for a PTY acknowledgement without registering. Its cancel can still find a different operation if the caller reuses an outstanding ID. `Ticket.sendReuse` starts with accepted wait criteria, assumes a successful enqueue and follows the returned claim through cancellation and a fresh wait under the same ID. A late successful write and its wait result cannot claim the new reply.
+
+In gate.rs, compare [the extracted critical sections](pending.py) with register, finish and cancel. Shared mutex mutation alone loses the updated map in translation. The adapter takes the locked map by mutable reference and returns the writer arguments. The model assumes successful locks, map operations on unique signed keys and room for the next u64 serial. It gives a one-shot sender and receiver the same opaque identity. The proof checks that registration stores the sender and returns the receiver. At u64 exhaustion Aeneas reports arithmetic overflow. Do not infer release-build wraparound behavior. The proof does not cover lock scheduling, biased selection or stop notification.
+
+The translated send chain takes the previous task from the session and assigns the next one. The new task waits for that predecessor before handling the PTY acknowledgement. Waiting for the predecessor does not wait for a separately spawned wait result. `Ticket.blocked` checks one possible order of observed calls: a later inspect and a failed cancel leave a plain send outstanding before a PTY refusal. It assumes no conflicting ticket. It does not require or prove that schedule.
+
+For send, check that fallible waiter setup precedes enqueue and that successful enqueue precedes registration. The adapter takes the observed waiter, queue status and write acknowledgement. It passes the registration ID out of the option callback, then `Ticket.initiate` runs the translated register. `Ticket.acknowledgedAfterCancel` checks both late refusal and late success: even if completion runs, neither can answer a cancelled claim. Cancellation doesn't recall queued bytes. The previous send task is awaited before the acknowledgement branch. That caller order is guarded, not a proof that the tasks progress or that other replies wait.
+
+To test the boundary, change the generation comparison to always accept, or reply directly instead of finishing a claimed write failure. Check the source guard first, then review the changed projection and rerun the affected claims. A successful build without `Ticket.reuse` and `Ticket.acknowledgedAfterCancel` is not evidence for those cases.
+
 
 ### Connection permissions
 
