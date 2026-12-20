@@ -715,7 +715,8 @@ extract Gate \
   --start-from crate::message_ceiling --opaque core::result::_::map_or --start-from crate::normalized \
   --start-from crate::proxy_ready --start-from crate::browser_ready --start-from crate::callback \
   --start-from crate::finish_upgrade --start-from crate::stream_access --start-from crate::socket_access \
-  --start-from crate::tcp_target --start-from crate::tcp_access --start-from crate::inbound --start-from crate::outbound \
+  --start-from crate::proxy_target --start-from crate::tcp_target --start-from crate::tcp_access \
+  --start-from crate::inbound --start-from crate::outbound \
   --start-from crate::other --start-from crate::socket_path --start-from crate::parent_mode \
   --start-from crate::socket_mode --start-from crate::tls_files --start-from crate::tls_listener \
   --start-from crate::relayed --start-from crate::relay_result --start-from crate::unix \
@@ -776,7 +777,7 @@ audit Carrier V2.Carrier.{ports,empty,repeated,noScopedControl,requiresUUID,loca
   Carrier.{unixPeer,localBind,scheme,modes,allowList,one,pair,more,noValue,scopedWelcome} \
   Carrier.{decoded,number,bindRule,needs,choose,messageLimit,upgrade,normalization}
 audit Listener V2.Carrier.{explicit,needsAddress,override,noCommand} \
-  Carrier.{socket,modesRequested,tcpTarget,certFiles,listener,relay,relayResult}
+  Carrier.{socket,modesRequested,proxyTarget,tcpTarget,certFiles,listener,relay,relayResult}
 audit Upgrade Carrier.{tcp,denied,upgraded,started}
 audit CarExample Carrier.Example.{shape,watch}
 audit Origin V2.Carrier.{absent,noOrigin} Carrier.{authorize,browserResponse}

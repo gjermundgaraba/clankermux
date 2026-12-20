@@ -18,6 +18,9 @@ inductive Address where
   | node (ip port : Nat)
   | localHost (ip : Nat)
 
+def proxyTarget (port : Option Nat) : Option (List Nat × Nat) :=
+  port.map fun p => ([127, 0, 0, 1], p)
+
 def tcpTarget (tcp node : Option Nat) : Except Unit (Option Address) :=
   match tcp with
   | none => .ok none

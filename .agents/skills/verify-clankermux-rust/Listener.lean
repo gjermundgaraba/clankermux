@@ -48,6 +48,12 @@ def supplied : core.result.Result Std.U64 Unit → Option Nat
   | .Ok x => some x.val
   | .Err _ => none
 
+theorem proxyTarget (port : Option Std.U16) :
+    ∃ out, gate.proxy_target port = ok out ∧
+      out.map (fun (ip, p) => (ip.val.map (·.val), p.val)) =
+        V2.Carrier.proxyTarget (port.map (·.val)) := by
+  cases port <;> exact ⟨_, rfl, rfl⟩
+
 theorem tcpTarget (tcp : Option Std.U16) (node : core.result.Result Std.U64 Unit) :
     ∃ out, gate.tcp_target tcp node = ok out ∧
       (match out with

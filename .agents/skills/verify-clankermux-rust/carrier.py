@@ -112,7 +112,11 @@ body = one(ws, r"^pub fn origin\(.*?\n(.*?)^}")
 prefix = body[:body.index("    let bad = ")]
 prefix = prefix.replace("Ok(text.into())", "Ok(Origin::Null)")
 guard = one(ws, r"^    (if scheme\.is_empty\(\).*?^    \})")
-guard = re.sub(r"!scheme\n.*?contains\(&b\)\)", "!legal_scheme", guard, flags=re.S)
+legal = """!scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))"""
+assert guard.count(legal) == 1
+guard = guard.replace(legal, "!legal_scheme")
 guard = guard.replace("rest.contains(['/', '?', '#', '@'])", "bad_rest")
 guard = guard.replace("scheme.is_empty()", "empty_scheme").replace("rest.is_empty()", "empty_rest")
 guard = guard.replace("Err(bad())", "Err(())")
@@ -226,6 +230,9 @@ create = re.sub(r"std::fs::DirBuilder.*?\.mode\(([^)]+)\).*?\.create\(dir\)\?;",
 mode = one(lib, r"^    std::fs::set_permissions\(socket, PermissionsExt::from_mode\(([^)]+)\)\)\?;")
 files = one(cli, r"^    let tls_files = (match \(tls_cert, tls_key\).*?^    \});")
 files = files.replace("server::tls::Source::Files { cert, key }", "(cert, key)")
+proxy_bind = one(cli, r"^    (if let Some\(port\) = proxy_port \{.*?^        let listener = tokio::net::TcpListener::bind\(.*?\)\.await\?;)")
+proxy_bind = re.sub(r"let listener = tokio::net::TcpListener::bind\(\((.*?), (.*?)\)\)\.await\?;",
+                    r"return Some((const { \1.octets() }, \2));", proxy_bind)
 constructor = one(cli, r"^    (Ok\(SocketAddr::new\(.*?\)\))$")
 constructor = constructor.replace("SocketAddr::new", "ListenerTarget::Tailnet").replace("*ip", "ip")
 tcp_listener = one(cli, r"^    (let mut tcp_listener = None;.*?^    \})")
@@ -251,6 +258,12 @@ fn socket_mode() -> u32 {{ {mode} }}
 
 enum ListenerTarget {{ Tailnet(u64,u16), Loopback((u64,bool)) }}
 enum Cert {{ Files((u64,u64)), Tailnet(u64) }}
+
+fn proxy_target(proxy_port:Option<u16>) -> Option<([u8;4],u16)> {{
+    {proxy_bind}
+    }}
+    None
+}}
 
 fn tailnet_addr(tailnet:Result<u64,()>, port:u16) -> Result<ListenerTarget,()> {{
     let ip = tailnet?;
