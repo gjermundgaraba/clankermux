@@ -1,12 +1,31 @@
 use proto::catalog::Catalog;
 use serde_json::{Value, json};
 
-pub fn check(catalog: &Catalog) -> Result<(), String> {
+fn fields<const N: usize>(row: &str) -> Option<[&str; N]> {
+    crate::cells(row)?.collect::<Vec<_>>().try_into().ok()
+}
+
+fn printed_frame(line: &str) -> Option<Value> {
+    let [tag, direction, channel, payload, name] = fields(line)?;
+    let tag = tag.strip_prefix("`0x")?.strip_suffix('`')?;
+    let frame_type = u8::from_str_radix(tag, 16).ok()?;
+    let name = name.strip_prefix('`')?.strip_suffix('`')?;
+    let payload = if payload == "JSON" { "json" } else { payload };
+    Some(json!({
+        "name": name, "type": frame_type, "direction": direction, "channel": channel, "payload": payload,
+    }))
+}
+
+pub fn check(catalog: &Catalog, doc: &str) -> Result<(), String> {
     let expected: Vec<Value> = serde_json::from_str(include_str!("../../spec/V2/frames.json"))
         .map_err(|err| format!("invalid v2 frame export: {err}"))?;
     if expected.len() != catalog.frames.len() {
         return Err("frame count differs from spec/V2/frames.json".into());
     }
+    let mut printed = crate::table_rows(
+        crate::region(doc, "frames")?,
+        &["Type", "Direction", "Channel", "Payload", "Name"],
+    )?;
     for (row, frame) in expected.iter().zip(&catalog.frames) {
         let actual = json!({
             "name": frame.name,
@@ -20,6 +39,17 @@ pub fn check(catalog: &Catalog) -> Result<(), String> {
                 "frame differs from spec/V2/frames.json: expected {row}, got {actual}"
             ));
         }
+        let line = printed
+            .next()
+            .ok_or_else(|| format!("missing frame row for {}", frame.name))?;
+        if printed_frame(line).as_ref() != Some(row) {
+            return Err(format!(
+                "printed frame differs from spec/V2/frames.json: expected {row}, got {line}"
+            ));
+        }
+    }
+    if let Some(line) = printed.next() {
+        return Err(format!("unexpected frame row: {line}"));
     }
     Ok(())
 }
@@ -29,23 +59,17 @@ mod tests {
     use proto::{FrameType, HEADER_LEN, encode_frame};
     use std::collections::BTreeMap;
 
-    fn rows<const N: usize>(rule: &str) -> impl Iterator<Item = [&'static str; N]> {
+    fn rows<const N: usize>(
+        rule: &str,
+        headings: [&str; N],
+    ) -> (&'static str, impl Iterator<Item = [&'static str; N]>) {
         let doc = include_str!("../../PROTOCOL.md");
-        let start = format!("<!-- generated: rule {rule} -->");
-        let (_, section) = doc.split_once(&start).unwrap();
-        let (section, _) = section.split_once("<!-- end generated -->").unwrap();
-        section
-            .lines()
-            .filter(|s| s.starts_with('|'))
-            .skip(2)
-            .map(|row| {
-                row.trim_matches('|')
-                    .split('|')
-                    .map(str::trim)
-                    .collect::<Vec<_>>()
-                    .try_into()
-                    .unwrap()
-            })
+        let section = crate::region(doc, &format!("rule {rule}")).unwrap();
+        let (summary, table) = section.split_once("\n\n").unwrap();
+        let rows = crate::table_rows(table, &headings)
+            .unwrap()
+            .map(|row| super::fields(row).unwrap());
+        (summary, rows)
     }
 
     #[test]
@@ -53,8 +77,15 @@ mod tests {
         let channel = 0x1122_3344;
         let body = [0x55; 0x102];
         let frame = encode_frame(FrameType::Input, channel, &body);
+        let (summary, rows) = rows("header", ["Offset", "Size", "Field", "Meaning"]);
+        assert!(
+            summary.starts_with(&format!(
+                "Every frame is a {HEADER_LEN}-byte header followed by `length` payload bytes."
+            )),
+            "{summary}"
+        );
         let mut offset = 0;
-        for [start, width, field, meaning] in rows("header") {
+        for [start, width, field, meaning] in rows {
             assert_eq!(start, offset.to_string(), "{field}");
             let end = offset + width.parse::<usize>().unwrap();
             let bytes = &frame[offset..end];
@@ -81,7 +112,8 @@ mod tests {
     fn printed_limits_match_units_and_vector() {
         let mut expected: BTreeMap<String, u64> =
             serde_json::from_str(include_str!("../../crates/proto/vectors/limits.json")).unwrap();
-        for [field, display, _] in rows("default-limits") {
+        let (_, rows) = rows("default-limits", ["Field", "Default", "Meaning"]);
+        for [field, display, _] in rows {
             let (number, unit) = display.split_once(' ').unwrap_or((display, ""));
             let name = field.trim_matches('`');
             let scale = match name {

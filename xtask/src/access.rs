@@ -41,7 +41,7 @@ fn compare(spec: &Value, field: &str, actual: &[Value]) -> Result<(), String> {
         }
     }
     if actual.len() != expected.len() {
-        return Err(format!("access.json: unexpected Rust {field} entries"));
+        return Err(format!("access.json: unexpected {field} entries"));
     }
     Ok(())
 }
@@ -59,4 +59,22 @@ fn access_requires_the_same_entries_in_any_order() {
 
     catalog.errors[0] = catalog.errors[1].clone();
     assert!(check(&catalog).is_err());
+}
+
+#[test]
+fn printed_attachment_exceptions_match_access_export() {
+    let spec: Value = serde_json::from_str(ACCESS).unwrap();
+    let section = crate::region(include_str!("../../PROTOCOL.md"), "errors").unwrap();
+    let line = section.lines().next().unwrap_or_default();
+    let prefix = "On an attachment channel, `ERROR` ends the attachment except for ";
+    let suffix = ". These codes refuse the frame and keep the attachment open.";
+    let exceptions = line
+        .strip_prefix(prefix)
+        .and_then(|s| s.strip_suffix(suffix))
+        .unwrap_or_else(|| panic!("expected {prefix}<codes>{suffix}, got {line:?}"));
+    let codes: Vec<_> = exceptions
+        .split(", ")
+        .map(|code| json!(code.strip_prefix('`').unwrap().strip_suffix('`').unwrap()))
+        .collect();
+    compare(&spec, "keepsAttachment", &codes).unwrap();
 }
