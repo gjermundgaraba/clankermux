@@ -31,7 +31,7 @@ rules=(
   Log SessionState Lifecycle MarkerFile Drain OutputLog StreamSource
   WaitGrowth WaitGrowthExample
   Printable AttachmentEnd
-  Size Colors Launch Shutdown
+  Size Colors Queries Palette Hex Launch Shutdown
   Base64 Send SendKeys Paste Json Payload
   Read Recent HistoryRows ReadText Utf8Code Utf8Tag Last Tail Buffered Recorded TailRules
   Connection ControlJson Channel
@@ -62,7 +62,7 @@ done
 lean -DwarningAsError=true --run Export.lean "$work"
 lean -DwarningAsError=true --run PayloadExport.lean > "$work/payload.json"
 lean -DwarningAsError=true --run DiscoveryExport.lean > "$work/discovery.json"
-exports=(finality header default-limits frames access payload discovery carriers)
+exports=(finality header default-limits frames access payload discovery carriers size queries)
 for export in "${exports[@]}"; do
   if [[ ${1-} == --write ]]; then
     cp "$work/$export.json" "V2/$export.json"

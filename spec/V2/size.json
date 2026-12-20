@@ -1,0 +1,10 @@
+{"source": "spec/V2/Size.lean",
+ "rows":
+ [["`latest`",
+   "The most recent report wins. `size.owner` is the `channel` of the attachment that made it, absent after a `resize` or once that attachment closes"],
+  ["`smallest`",
+   "The smallest `cols` and, separately, the smallest `rows` among the attachments' recorded viewports, recomputed at each report and when an attachment closes; unchanged while none has reported"],
+  ["`fixed`", "Reports are recorded and not applied"]],
+ "protocol": 2,
+ "id": "size",
+ "columns": ["Policy", "Size"]}

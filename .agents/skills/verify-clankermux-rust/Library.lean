@@ -23,6 +23,12 @@ def core.ops.range.RangeInclusive.contains {I U : Type} (_ : core.cmp.PartialOrd
     let lower ← lo.le r.start v
     if lower then hi.le v r.end else ok false
 
+def core.option.Option.or_else {T F : Type} (k : core.ops.function.FnOnce F Unit (Option T))
+    (x : Option T) (f : F) : Result (Option T) :=
+  match x with
+  | some _ => ok x
+  | none => k.call_once f ()
+
 def core.option.Option.ok_or_else {T E F : Type} (f : core.ops.function.FnOnce F Unit E)
     (x : Option T) (err : F) : Result (core.result.Result T E) := do
   match x with

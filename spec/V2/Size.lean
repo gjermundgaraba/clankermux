@@ -14,6 +14,11 @@ inductive Policy where
   | latest | smallest | fixed
   deriving DecidableEq, Repr
 
+def policies : List Policy := [.latest, .smallest, .fixed]
+
+theorem complete (p : Policy) : p ∈ policies ∧ policies.Nodup := by
+  cases p <;> decide
+
 inductive Source where
   | viewer (id : Nat)
   | resize
@@ -181,6 +186,8 @@ def merge (older : Option Pending) (next : Pending) : Pending :=
 theorem coalesce (a : Option Pending) (b c : Pending) :
     merge (some (merge a b)) c = merge a (merge (some b) c) := by
   cases a <;> simp [merge, Option.or_assoc, Bool.or_assoc]
+
+def coalesceMillis : Nat := 25
 
 structure Window where
   state : State

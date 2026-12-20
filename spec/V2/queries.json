@@ -1,0 +1,16 @@
+{"source": "spec/V2/Queries.lean",
+ "rows":
+ [["DA1, DA2, DA3, DSR, CPR, DECRQM", "From the server's terminal"],
+  ["Kitty keyboard, kitty graphics", "From the server's terminal"],
+  ["XTVERSION", "`clankermux <version>`"],
+  ["XTGETTCAP", "Ghostty's terminfo for `xterm-ghostty`"],
+  ["OSC 10, 11, 12",
+   "Effective foreground, background and cursor colours; fallbacks `#ffffff`, `#282c34` and `#ffffff`"],
+  ["CSI ? 996 n colour scheme",
+   "`profile.scheme`; else from `profile.bg` when set, dark below relative luminance 0.5; else no answer"],
+  ["XTWINOPS size reports", "Session size; the session's cell size, else 0"],
+  ["OSC 7501 `?`", "Supported; the effect is installed"],
+  ["OSC 52 read", "Not answered"]],
+ "protocol": 2,
+ "id": "queries",
+ "columns": ["Query", "Answer"]}

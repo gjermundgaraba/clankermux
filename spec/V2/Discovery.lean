@@ -63,7 +63,7 @@ def resume := client "Resume" (req "incarnation" .text :: cursorFields)
 def openParams := client "Open" [sessionField, strict "read_only" .boolean,
   strict "viewport" (client "Size" sizeFields), strict "profile" profile, strict "resume" resume]
 
-def sizePolicy := choice "SizePolicy" ([.latest, .smallest, .fixed].map policyName)
+def sizePolicy := choice "SizePolicy" (Size.policies.map policyName)
 def onExit := choice "OnExit" ([.remove, .keep].map onExitName)
 def status := choice "Status" ([.running, .exited, .restored].map statusName)
 def programState := choice "ProgramState" (ProgramState.all.map programName)

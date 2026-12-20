@@ -950,11 +950,15 @@ A session has one size. Writable attachments report their viewport in
 `viewport` (see AttachmentInfo), and a read-only one makes none. The session's
 size policy, `Session.size.policy`, decides what the reports do:
 
-| Policy     | Size                                                                 |
-| ---------- | -------------------------------------------------------------------- |
+<!-- generated: rule size -->
+[Parameters](spec/V2/Size.lean)
+
+| Policy     | Size |
+| ---------- | ---- |
 | `latest`   | The most recent report wins. `size.owner` is the `channel` of the attachment that made it, absent after a `resize` or once that attachment closes |
 | `smallest` | The smallest `cols` and, separately, the smallest `rows` among the attachments' recorded viewports, recomputed at each report and when an attachment closes; unchanged while none has reported |
-| `fixed`    | Reports are recorded and not applied                                 |
+| `fixed`    | Reports are recorded and not applied |
+<!-- end generated -->
 
 A new session's policy is `latest` unless `create` sets `size_policy`.
 `resize` applies its size under every policy; under `smallest` that size
@@ -996,17 +1000,21 @@ does on the session's.
 
 The server's terminal answers every query from the PTY.
 
-| Query                              | Answer                                             |
-| ---------------------------------- | -------------------------------------------------- |
-| DA1, DA2, DA3, DSR, CPR, DECRQM    | From the server's terminal                         |
-| Kitty keyboard, kitty graphics     | From the server's terminal                         |
-| XTVERSION                          | `clankermux <version>`                             |
-| XTGETTCAP                          | Ghostty's terminfo for `xterm-ghostty`             |
-| OSC 10, 11, 12                     | Effective foreground, background and cursor colours; fallbacks `#ffffff`, `#282c34` and `#ffffff` |
-| CSI ? 996 n colour scheme          | `profile.scheme`; else from `profile.bg` when set, dark below relative luminance 0.5; else no answer |
-| XTWINOPS size reports              | Session size; the session's cell size, else 0      |
-| OSC 7501 `?`                       | Supported; the effect is installed                 |
-| OSC 52 read                        | Not answered                                       |
+<!-- generated: rule queries -->
+[Parameters](spec/V2/Queries.lean)
+
+| Query                           | Answer |
+| ------------------------------- | ------ |
+| DA1, DA2, DA3, DSR, CPR, DECRQM | From the server's terminal |
+| Kitty keyboard, kitty graphics  | From the server's terminal |
+| XTVERSION                       | `clankermux <version>` |
+| XTGETTCAP                       | Ghostty's terminfo for `xterm-ghostty` |
+| OSC 10, 11, 12                  | Effective foreground, background and cursor colours; fallbacks `#ffffff`, `#282c34` and `#ffffff` |
+| CSI ? 996 n colour scheme       | `profile.scheme`; else from `profile.bg` when set, dark below relative luminance 0.5; else no answer |
+| XTWINOPS size reports           | Session size; the session's cell size, else 0 |
+| OSC 7501 `?`                    | Supported; the effect is installed |
+| OSC 52 read                     | Not answered |
+<!-- end generated -->
 
 The session profile supplies the defaults for OSC 10, 11 and 12 from
 `fg`, `bg` and `cursor`, respectively. Missing values use the fallbacks
