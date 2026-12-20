@@ -365,6 +365,41 @@ theorem replayWitness :
     (.append (by simp [Running]) writeB (.mark (by simp [Running]) size
     (.mark (by simp [Running, resize]) finish (stepB _ (again _ .stop)))))), a, b⟩
 
+theorem resumeWitness :
+    let output := [65#u8, 66#u8]
+    let size : Recorded := ⟨1, 1, resize⟩
+    let endAt : Recorded := ⟨2, 2, exit⟩
+    ∃ s before after,
+      Reachable 2#usize 2#usize output [size] s ∧
+      Replay 2#usize 2#usize s output [size] (task 1#u64 0#u64) [before] ∧
+      Replay 2#usize 2#usize s output [size] (task 1#u64 1#u64) [after] ∧
+      Consumes 7#u32 1048576 1 [66#u8] [size, endAt] before ∧
+      Consumes 7#u32 1048576 1 [66#u8] [endAt] after := by
+  intro output size endAt
+  obtain ⟨s, init⟩ := constructSuccess (2#usize) (2#usize)
+  obtain ⟨u, writeA⟩ := appendSuccess (.start init)
+    (Slice.from [65#u8] (by scalar_tac)) (by simp [UScalar.inBounds]) (by scalar_tac)
+  have one := Reachable.append (.start init) writeA
+  obtain ⟨v, resized⟩ := markerSuccess one resize
+    (by simp [UScalar.inBounds]) (by simp [UScalar.inBounds]) (by scalar_tac)
+  obtain ⟨w, writeB⟩ := appendSuccess (one.add resized)
+    (Slice.from [66#u8] (by scalar_tac)) (by simp [UScalar.inBounds])
+    (by change UScalar.inBounds .Usize 2; scalar_tac)
+  have ready : Reachable 2#usize 2#usize output [size] w := (one.add resized).append writeB
+  obtain ⟨z, finish⟩ := markerSuccess ready exit
+    (by simp [UScalar.inBounds, output]) (by simp [UScalar.inBounds])
+    (by simp [expired, earlier, size, output]; scalar_tac)
+  have full : Reachable 2#usize 2#usize output [size, endAt] z := ready.add finish
+  obtain ⟨before, earlierBytes, first⟩ := pullAll full 1#u64 0#u64 2#u64 2#u64
+    (by refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_⟩ <;> simp [expired, earlier, size, endAt, output])
+    (by simp [output]) rfl rfl
+  obtain ⟨after, laterBytes, second⟩ := pullAll full 1#u64 1#u64 2#u64 2#u64
+    (by refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_⟩ <;> simp [expired, earlier, size, endAt, output])
+    (by simp [output]) rfl rfl
+  have running : Running [size] := by simp [Running, size, resize]
+  exact ⟨_, _, _, ready, .mark running finish (first _ .stop),
+    .mark running finish (second _ .stop), earlierBytes, laterBytes⟩
+
 theorem afterGap :
     let all := [65#u8, 66#u8, 67#u8]
     let start := task (0#u64) (0#u64)

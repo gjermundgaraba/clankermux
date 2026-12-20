@@ -707,6 +707,16 @@ Check one successful OPEN on one connection and channel. `Replay` chains success
 
 Recheck the writers under the session lock. [Create](../../../crates/server/src/registry.rs) and [interactive run](../../../crates/server/src/registry/runner.rs) call `ended` only after `Output::wait` joins the reader and child wait, including termination and the supervised drain cutoff. The reader alone calls [Session::output](../../../crates/server/src/session.rs). `Session::end` adds the exit. Check `running()` on [open](../../../crates/server/src/attach.rs), [policy and resize](../../../crates/server/src/control.rs) and attachment removal, and the exit check in `apply_report` for delayed reports. Storage alone does not enforce the seal.
 
+### Resuming one attachment
+
+An OPEN request alone cannot reset finality. [The instance model](../../../spec/V2/Instances.lean) starts a segment at a successful installation. Supply the server and connection epoch. The channel and reservation number come from the accepted OPEN. An error, a GAP, another ATTACHED or traffic on a different slot cannot reopen an exited stream. A new installation can, even if the public ID has wrapped.
+
+[Slots.install](ChannelInstall.lean) keeps the effective request, resume candidate and activation task from the same call that produced the handle. [The later check](Continuation.lean) needs a valid view of the same live session and the intervening writes. If bootstrap chooses a snapshot, the resume attempt leaves the task alone. Otherwise the packet advertises the selected byte and marker and no snapshot length. The returned cursor and channel, with the negotiated frame cap, start replay.
+
+Use the [batch bounds and source premise](#exit-across-batches). [The comparison](InstanceProof.lean) places every new descriptor in order. It also permits a supplied interleaving with observations ignored by this slot, and checks every prefix, including part of a batch. It does not establish epoch identity, scheduling, delivery or equivalence to the exported first-error index.
+
+[The example](LiveTrace.lean) uses a supplied typed OPEN on a default control connection and a synthetic stream with room for two bytes and two markers. Write A, resize to 90 by 24 at byte 1, write B, then resume on channel 7 at (1,0). ATTACHED advertises that cursor and the current 90 by 24 screen. A subsequent exit with code 7 leaves the replay with the resize, B and exit. Starting the same replay at (1,1) skips only the resize. Change the expected cursor, the retained resize or the slot in a scratch copy and require a mismatch.
+
 ### From a terminal read to the last marker
 
 Check the [source history](../../../spec/V2/StreamSource.lean) against [stream construction and writes](StreamSourceProof.lean). The [projection](StreamSource.py) checks the enclosing Rust methods before taking the live initializer and append. It leaves terminal effects and allocation failure outside the model.
@@ -1034,7 +1044,11 @@ In disposable copies, change the retry comparison to include equality, use milli
 
 For the [first turn](Together.lean), the close mailbox must report empty, the cut must still be retained and the matching writer must be at or below high water. Supply the [scan and transfer bounds](#snapshot-transfer), a frame cap above eight bytes and room for the batch vector. Both the later byte count and the cut offset plus 65,536 must fit in u64. The fresh pull starts at the installed cut. The chunk and Release results describe what the call does if reached. A disconnected writer can stop the task first.
 
-[The exited example](CapturedExample.lean) starts earlier. It uses [the same HELLO and OPEN](OpeningExample.lean) as the parked example, with the decoded request supplied. The registry now contains an exited live terminal. The checked permission, capacity, registration, event, handle insertion request and initial task use that same target. Viewer 1 sees a cut at offset 0, marker 1. ATTACHED advertises 21 bytes. READY ends at 20. An empty pull marks completion without publishing it. The idle branch attempts byte 42 and END, and the final chunk requests a Release store. The bytes are synthetic, not an engine fixture. This does not prove table insertion, decoding, lock identity, visibility or delivery.
+[The exited example](CapturedExample.lean) starts earlier. It uses [the same HELLO and OPEN](OpeningExample.lean) as the parked example, with the decoded request supplied. The registry now contains an exited live terminal. The checked permission, capacity, registration, event and initial task use that same target.
+
+For any supplied epoch, start the registry at ticket 0. [The installation](CapturedExample.lean) for channel 7 and viewer 1 uses the registered session. The new handle and the returned registration both show sender token 29. The table stores the [projected handle](Offer.lean), which drops that token. The close check sees only live ID 1. It does not identify an endpoint. The epoch labels this execution. The public ID alone cannot establish the ticket after wraparound.
+
+Viewer 1 sees a cut at offset 0, marker 1. ATTACHED advertises 21 bytes. READY ends at 20. An empty pull marks completion without publishing it. The idle branch attempts byte 42 and END, and the final chunk requests a Release store. The bytes are synthetic, not an engine fixture. The store and frame attempts are separate observations. This does not prove their relative order, decoding, lock identity, visibility or delivery.
 
 Change the expected installed marker to zero, READY to 19 or the final payload byte to 43 in separate copies of the example. These failures check the witness. For the Rust comparison, use a disposable generated `transfer.rs`: omit END or change the READY tag to SNAPSHOT. Require changed frame attempts and a proof failure after fresh translation.
 

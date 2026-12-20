@@ -1,8 +1,60 @@
+import ChannelInstall
 import Captured
 import OpeningExample
 import Threshold
 
 open Aeneas Aeneas.Std Result
+
+namespace OpenProof.Example
+
+open V2.Opening V2.Channels
+
+structure Installed (e : Epoch) (site : Site) (registered : entry.pages.Session) : Prop where
+  initial : gate.registry_ids.initial = ok site.id
+  claimed : RegistryIds.After 0 site.id
+  ticket : (Slots.pre site false (.Ok decoded)).ticket 0 = some 0
+  placed :
+    let i : Instance := ⟨e, site.ch.bv, 0⟩
+    ∃ attempt first h next,
+      Slots.before site (.Ok ()) true first attempt ∧
+      (Slots.erase site.conn site.ch).collect = ok first ∧
+      RegistryIds.After 1 (site.id.wrapping_add 1#u64) ∧
+      gate.opened.create ⟨registered.id⟩ site.id (gated decoded) 29#u64 false false = ok h ∧
+      h.close = 29#u64 ∧ h.id = site.id ∧
+      gate.opened.finish site.ch (.Ok h) = ok (.Insert site.ch h) ∧
+      first.store_handle site.ch (channelHandle h) = ok next ∧
+      Slots.view next = finishStep (Slots.view first) site.ch.bv
+        (some (i.publicId, admitted.handle)) ∧
+      Rendezvous.slot next site.ch = some (i.publicId, admitted.handle) ∧
+      next.drop_close site.ch = ok (some site.id)
+
+private theorem First.install {t site registered task} (first : First t site registered task)
+    (e : Epoch) : Installed e site registered := by
+  have initial : gate.registry_ids.initial = ok site.id := by
+    rw [first.viewer]
+    exact RegistryIds.initialized
+  have claimed := RegistryIds.After.start initial
+  have ticket := Attempt.reserved (x := Slots.pre site false (.Ok decoded)) first.passed 0
+  obtain ⟨attempt, prior, trace, ready⟩ := Slots.reserved site (.Ok ()) true false (.Ok decoded) claimed
+  have commit := ready (fun _ => rfl)
+  rw [ticket] at commit
+  obtain ⟨collected, _, _, _, advanced⟩ := commit
+  obtain ⟨h, made, finish, same, close, observed⟩ := first.handle
+  rw [← first.channel] at finish
+  rw [← first.viewer] at same made
+  obtain ⟨next, _, store, rows, slot, _⟩ := Slots.issued claimed prior e site.ch h same
+  rw [observed] at rows slot
+  refine ⟨initial, claimed, ticket, _, _, _, _, trace, collected, advanced, made, close, same,
+    finish, store, rows, slot, ?_⟩
+  obtain ⟨id, call, read⟩ := Rendezvous.close next site.ch
+  rw [slot, Instance.publicId, ← RegistryIds.index claimed] at read
+  change id.map (·.val) = some site.id.val at read
+  cases id with
+  | none => contradiction
+  | some k => rw [call, UScalar.eq_of_val_eq (i := k) (j := site.id) (Option.some.inj read)]
+
+end OpenProof.Example
+
 open V2.SnapshotTransfer SnapshotTransferProof
 open Beginning
 
@@ -32,6 +84,7 @@ theorem exitCaptured :
       let u := ActivationProof.carry charged b
       Reachable 4194304#usize 1024#usize [] [⟨1, 0, .Exited (.Code 7#i32)⟩] s ∧
       OpenProof.Example.First ⟨capturePage s, valid⟩ site registered a ∧
+      (∀ e, OpenProof.Example.Installed e site registered) ∧
       (readers registered).val = [1#u64] ∧
       (task (seed a)).start registered none = ok (false, task (seed a)) ∧
       entry.snapshot_capture.take (source registered) bytes = ok x ∧ x.1 = bytes ∧
@@ -74,25 +127,13 @@ theorem exitCaptured :
       exact Nat.zero_le _
   obtain ⟨site, registered, taskAt, opened⟩ :=
     OpenProof.Example.firstOpen ⟨capturePage s, valid⟩ rfl rfl rfl
-  have added := opened.registered
-  have facts : registered.body = (capturePage s).body ∧ registered.exited_at = some "end" ∧
-      registered.id = (capturePage s).id := by
-    unfold entry.opening.register at added
-    repeat obtain ⟨_, _, added⟩ := success.mp added
-    cases ok_injective added
-    exact ⟨rfl, rfl, rfl⟩
+  obtain ⟨body, stamp, session, validRow⟩ := OpenProof.registered valid opened.registered
+  change registered.exited_at = some "end" at stamp
   obtain ⟨row, rows, project⟩ := List.map_eq_singleton_iff.mp opened.attached
   have owner : row.id = 1#u64 :=
     UScalar.eq_of_val_eq (congrArg V2.AttachmentInfo.channel project)
   have active : (readers registered).val = [1#u64] := by
     simp [readers, rows, owner]
-  have body := facts.1
-  have validRow : Pages.Valid registered := by
-    constructor
-    · rw [body]; exact valid.titleLen
-    · rw [body]; exact valid.pathLen
-    · rw [body]; exact valid.ring
-    · rw [body]; exact valid.offset
   have image : sample 4 ⟨(Pages.full registered).cols, (Pages.full registered).rows⟩
       (SnapshotCapture.raw bytes) := by
     simp only [Pages.full, body]; exact ⟨rfl,rfl,rfl⟩
@@ -105,20 +146,17 @@ theorem exitCaptured :
         have here : i ∈ List.range 12 := List.mem_range.mpr (by omega)
         exact (show ∀ j ∈ List.range 12, recordEnd bytes.slice.val j < 2^31 by decide) i here
       clear * - small; scalar_tac
-  have ready : readyEnd (octets bytes.val) ≠ none := by
-    rw [readyEnd, scanReady]
-    change some 20 ≠ none
-    simp
+  have ready : readyEnd (octets bytes.val) = some 20 := by decide +kernel
   obtain ⟨_, start, _, _, x, r, n, packet, t, take, same, key, _, coherent, scanned, endPos,
     attachedCall, advertised, size, call,
     channel, frame, done, _, cursor, readyFrames, _, cont⟩ :=
     captured opened.begin valid OpenProof.Example.decoded site.inc rfl opened.offer (old := l) rfl reach (accepted := registered)
-      (test := l) body validRow facts.2.2 .refl (lost := _) rfl (s := source registered) (l := l)
+      (test := l) body validRow session .refl (lost := _) rfl (s := source registered) (l := l)
       body validRow rfl (row := row) (by simp [source, rows]) owner .refl
-      image room ready (by rw [opened.frame]; decide)
+      image room (by simp [ready]) (by rw [opened.frame]; decide)
       (by rw [opened.frame]; change 21 + 65536 ≤ Std.Usize.max; clear * -; scalar_tac)
   have readyAt : r.val = 20 := by
-    rw [same, readyEnd, scanReady] at endPos
+    rw [same, ready] at endPos
     exact Option.some.inj endPos.symm
   have count : n = 21#u64 := by
     apply UScalar.eq_of_val_eq
@@ -135,10 +173,10 @@ theorem exitCaptured :
     rw [cutAt]
     decide
   obtain ⟨y, events, b, charged, k, writer, log, poll, fresh, served, stage, sends, pay, _, final, _, step, offset, chunk, commit, released⟩ :=
-    cont (later := registered) (live := l) body (facts.2.2.trans key.symm) .refl fits kept
+    cont (later := registered) (live := l) body (session.trans key.symm) .refl fits kept
       (by simp [UScalar.inBounds]) (by simp; clear * -; scalar_tac) 0 1 exitedInput writerAt (frame.trans opened.frame).symm
       (by rw [WriterProof.pause]; rfl) false false
-  rw [facts.2.1] at stage
+  rw [stamp] at stage
   rw [cursor, cutAt] at served
   obtain ⟨atEnd, empty⟩ := atExit served
   subst events
@@ -155,9 +193,10 @@ theorem exitCaptured :
   have frames : writer.val = t.writer.val ++ emitted 7#u32 tail true := attempts
   have terminal : V2.Activation.done (ActivationProof.status (some "end")) 1 (StreamProof.cursor y.task.cursor) := by
     rw [atEnd]; rfl
-  simp [AfterPull, sent, waiting, same, facts.2.1, terminal, StreamProof.history, alloc.vec.Vec.len]
+  simp [AfterPull, sent, waiting, same, stamp, terminal, StreamProof.history, alloc.vec.Vec.len]
     at step final commit released
   exact ⟨s, valid, site, registered, taskAt, x, r, packet, t, y, b, charged, _, log, reach, opened,
+    opened.install,
     active, start, take, same, cutAt, attachedCall, advertised, scanned, readyAt, call,
     channel, done, cursor.trans cutAt, readyFrames, poll, fresh, stage, pay, by simpa using sends, final, step,
     rfl, ⟨tail, last, frames⟩, commit, released⟩

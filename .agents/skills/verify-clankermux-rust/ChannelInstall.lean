@@ -52,6 +52,20 @@ private theorem joinedPrior {site : Site} {p : entry.proto.message.Open} {a}
     simp [found, slot, _root_.Admission.handle] at flag
     exact ⟨rfl, by cases b : h.task with | false => exact .inl (flag b) | true => exact .inr rfl⟩
 
+structure Started (site : Site) (n : Nat) (p : entry.proto.message.Open)
+    (a : V2.Opening.Admission) (t : Target) (effective : entry.proto.message.Open)
+    (proposal : Option entry.proto.message.StreamCursor) (task : entry.activation.Task) : Prop where
+  claimed : RegistryIds.After n site.id
+  ticket : (pre site false (.Ok p)).ticket n = some n
+  key : t.actual.id = p.session
+  allowed : site.conn.open_access site.ch (gated p) = ok (.Ok (gated effective))
+  offered : entry.opening.offer ⟨site.inc⟩ effective t.actual = ok (.Ok proposal)
+  begin : entry.activation.begin site.registry site.id site.ch proposal = ok (task, proposal)
+  resume : a.resume = proposal.map cursor
+  viewer : task.id = site.id
+  channel : task.channel = site.ch
+  frame : task.max_frame.val = V2.cap site.conn.registry.config.limits.max_frame.val Std.Usize.max
+
 theorem install (e : V2.Channels.Epoch) {site : Site} {r : entry.pages.Registry} (keys : Keyed r)
     {p : entry.proto.message.Open} (same : SameTarget site r p.session) {a}
     (passed : process site.ctx (state site) false (some (input p)) (site.found.map Target.view) = .ok a)
@@ -62,12 +76,12 @@ theorem install (e : V2.Channels.Epoch) {site : Site} {r : entry.pages.Registry}
     (sent : core.result.Result Unit Unit) (ended completed : Bool) :
     let i : V2.Channels.Instance := ⟨e, site.ch.bv, n⟩
     let signal := {a.handle with finished := completed, ending := ended}
-    ∃ attempt first t effective u h next,
+    ∃ attempt first t effective u h next proposal task,
       before site sent true first attempt ∧
       (erase site.conn site.ch).collect = ok first ∧
       registry_ids.allocate site.id = ok site.id ∧
       RegistryIds.After (n+1) (site.id.wrapping_add 1#u64) ∧
-      site.found = some t ∧
+      site.found = some t ∧ Started site n p a t effective proposal task ∧
       entry.opening.register t.actual site.id effective site.peer clock sender false =
         ok ((site.id, sender, false), u) ∧
       opened.create ⟨u.id⟩ site.id (gated effective) sender ended completed = ok h ∧
@@ -82,14 +96,21 @@ theorem install (e : V2.Channels.Epoch) {site : Site} {r : entry.pages.Registry}
   intro i signal
   obtain ⟨attempt, first, trace, committed⟩ := reserved site sent true false (.Ok p) claimed
   have done := committed (fun _ => rfl)
-  rw [Attempt.reserved (x := pre site false (.Ok p)) passed] at done
+  have ticket := Attempt.reserved (x := pre site false (.Ok p)) passed n
+  rw [ticket] at done
   obtain ⟨collect, _, issuedId, _, later⟩ := done
-  obtain ⟨_, t, effective, _, u, _, _, found, _, _, _, _, _, reg, _, _, _, _, _, _, _, all⟩ :=
+  obtain ⟨_, t, effective, proposal, u, _, _, found, key, allowed, _, offered, _, reg, _, _,
+    task, scheduled, channel, frame, resume, all⟩ :=
     joined keys same passed claimed clock sender space text version
   obtain ⟨h, made, finish, id, close, observed⟩ := all ended completed
   obtain ⟨next, _, write, rows, here, _⟩ := issued claimed first e site.ch h id
   rw [observed] at rows here
-  exact ⟨_, _, _, _, _, _, _, trace, collect, issuedId, later, found, reg, made, finish, close, id,
+  obtain ⟨_, called, _⟩ := ActivationProof.initial site.registry site.id site.ch proposal
+  have viewer : task.id = site.id :=
+    congrArg (fun x => x.1.id) (ok_injective (scheduled.symm.trans called))
+  exact ⟨_, _, _, _, _, _, _, _, _, trace, collect, issuedId, later, found,
+    ⟨claimed, ticket, key, allowed, offered, scheduled, resume, viewer, channel, frame⟩, reg,
+    made, finish, close, id,
     fun old found => ⟨(joinedPrior passed trace found).1, (joinedPrior passed trace found).2,
       fun _ oldId lt near => by rw [id]; exact RegistryIds.noReuse oldId claimed lt near⟩,
     write, rows, here⟩

@@ -43,6 +43,7 @@ rules=(
   ErrorJson Discovery Writing
   PayloadFields SessionShape
   ReadReply ReadDriver ReadFailure ReadJson ReadShape TailJson TailShape
+  Instances
 )
 diff -u <(find V2 -name '*.lean' | LC_ALL=C sort) <(printf 'V2/%s.lean\n' "${rules[@]}" | LC_ALL=C sort)
 for rule in "${rules[@]}"; do

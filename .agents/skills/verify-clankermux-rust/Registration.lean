@@ -38,4 +38,13 @@ theorem inserted (s : pages.Session) (p : Open) (peer : ClientPeer)
   · rw [← index]; rfl
   · simp [Pages.full, row, eq, register, Pages.peer, index]
 
+theorem registered {s : pages.Session} (valid : Pages.Valid s) {id p peer clock sender u}
+    (call : opening.register s id p peer clock sender false = ok ((id,sender,false), u)) :
+    u.body = s.body ∧ u.exited_at = s.exited_at ∧ u.id = s.id ∧ Pages.Valid u := by
+  unfold opening.register at call
+  repeat
+    obtain ⟨_, _, call⟩ := success.mp call
+  cases ok_injective call
+  exact ⟨rfl, rfl, rfl, valid.titleLen, valid.pathLen, valid.ring, valid.offset⟩
+
 end OpenProof

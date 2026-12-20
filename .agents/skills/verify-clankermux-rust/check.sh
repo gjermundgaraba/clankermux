@@ -247,6 +247,8 @@ audit() {
           $claim == V2.Pending.winner || $claim == V2.Pending.inactive || $claim == V2.Pending.completed ||
           $claim == V2.Pending.persists || $claim == V2.Pending.noLateReply ||
           $claim == V2.Pending.sameSession || $claim == V2.Pending.plain || $claim == V2.Pending.armed ||
+          $claim == V2.Instances.packets || $claim == V2.Instances.ignore ||
+          $claim == InstanceProof.place || $claim == InstanceProof.present || $claim == InstanceProof.marked ||
           $claim == V2.Channel.absent || $claim == V2.Channel.failedBeforePermission ||
           $claim == V2.Channel.lostBeforeWrite || $claim == V2.Channel.reportsOnlyWhenLive ||
           $claim == V2.Channel.refused || $claim == Receive.converted || $claim == Receive.livePath ||
@@ -318,6 +320,8 @@ audit() {
           $claim == V2.Writer.Traffic.accounted || $claim == V2.Writer.Traffic.noReopen ||
           $claim == WriterProof.closed || $claim == WriterProof.last ||
           $claim == WriterProof.interleaveLast ||
+          $claim == V2.Instances.append || $claim == V2.Instances.segment || $claim == V2.Instances.sealed ||
+          $claim == V2.Instances.reuse || $claim == V2.Instances.typed || $claim == V2.Instances.interrupted ||
           $claim == V2.History.Genuine.mark || $claim == V2.History.Delivers.write ||
           $claim == V2.History.Delivers.mark || $claim == V2.History.Delivers.agree ||
           $claim == V2.AttachmentEnd.selected || $claim == V2.AttachmentEnd.immediate ||
@@ -520,7 +524,7 @@ audit Reconnect Reconnect.liveCursor Reconnect.openGate Reconnect.openWitness Re
 audit Finality V2.run_append V2.exitIsFinal V2.validStream_of_exitIsFinal \
   retainedTurn Finality.turnFinality Finality.stoppedAtExit Finality.batchFinality \
   Finality.admitted Finality.noGap Finality.replayFinality Finality.exitIsFinal \
-  Finality.Example.replayWitness Finality.Example.afterGap Finality.Example.overdue
+  Finality.Example.replayWitness Finality.Example.resumeWitness Finality.Example.afterGap Finality.Example.overdue
 
 audit StreamProof V2.History.Genuine.write V2.History.Genuine.mark V2.track_append \
   V2.History.Delivers.append V2.History.Delivers.complete V2.History.Delivers.agree \
@@ -1017,7 +1021,7 @@ audit RegistryIds V2.Opening.Registry.{distinct,unique,live,wrap} RegistryIds.{i
 audit OpenProof V2.Opening.{stopping,reused,expired,future,noReport,Attempt.reserved,Attempt.rejected} \
   OpenProof.{fields,channel,decoding,capacity,profileCopy,initial,engine,validate,attached,permit}
 audit Offer OpenProof.{proposal,handle,restored,later}
-audit Registration V2.Opening.{textBound,replacement,exampleText} OpenProof.{clientText,inserted}
+audit Registration V2.Opening.{textBound,replacement,exampleText} OpenProof.{clientText,inserted,registered}
 audit Process OpenProof.{checked,verified,authorized,entered,opening,reservation,routed}
 audit Accepted OpenProof.{accepted,grow,resumeLater}
 audit Inbound OpenProof.{lookupId,selected,allowed,success,event,joined}
@@ -1032,6 +1036,11 @@ audit ChannelFinish Slots.{issued,refused}
 audit ChannelRoute Slots.{beforeCall,route,ready}
 audit ChannelInstall Slots.{reserved,install}
 audit ChannelReuse Slots.{usable,occupied,joined}
+cp "$skill"/{InstanceProof,Continuation,LiveTrace}.lean .
+audit InstanceProof V2.Instances.{append,packets,segment,sealed,reuse,ignore,typed,interrupted} \
+  InstanceProof.{place,segment,present,marked} InstanceProof.Example.existsTrace
+audit Continuation InstanceProof.continueLive
+audit LiveTrace InstanceProof.Example.liveTrace
 audit CleanBridge OpenProof.printable
 audit Publish ActivationProof.publish ActivationProof.deferred
 audit Beginning Beginning.parked Beginning.handoff
@@ -1314,6 +1323,7 @@ import ChannelExample
 import ChannelSend
 import ChannelInstall
 import ChannelReuse
+import LiveTrace
 import Replacement
 import DetachProof
 import MarkerFile
