@@ -35,6 +35,7 @@ rules=(
   Base64 Json Payload
   Read Recent ReadText Last Tail Recorded
   Connection ControlJson Channel
+  Carrier Listener Origin WebSocket Verdict
   Detach
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
