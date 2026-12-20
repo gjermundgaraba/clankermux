@@ -1,4 +1,4 @@
-import V2.Read
+import V2.HistoryRows
 import V2.Json
 import V2.Lossy
 
@@ -13,8 +13,11 @@ structure Terminal where
   alternate : Bool
   screenTop : Option Nat
   height : Nat
-  historyStart : Nat → Option Nat
+  rowContinues : Nat → Option Bool
   render : Format → Nat → Option (List UInt8)
+
+def Terminal.historyStart (t : Terminal) : Nat → Option Nat :=
+  V2.Read.historyStart t.screenTop t.rowContinues
 
 def observe {α} : Option α → Except ErrorCode α
   | some a => .ok a

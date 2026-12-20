@@ -12,7 +12,8 @@ def rowResult : Option Std.U32 → Result (core.result.Result ScrollbackRow ghos
   | some row => ok (.Ok row)
   | none => ok (.Err .LimitExceeded)
 
-def Term.history_start (t : Term) (n : Std.Usize) := rowResult (t.start n.val)
+def Term.row_continues (t : Term) (row : ScrollbackRow) : Result (core.result.Result Bool ghostty_vt.Error) :=
+  ok (match t.wrap row.val with | some b => .Ok b | none => .Err .LimitExceeded)
 def Term.screen_top (t : Term) := rowResult t.top
 def Term.alternate_screen (t : Term) := ok t.alternate
 

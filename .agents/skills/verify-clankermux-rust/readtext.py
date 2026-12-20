@@ -2,35 +2,67 @@ from hashlib import sha256
 from pathlib import Path
 
 
-def lines(path):
-    return Path(path).read_bytes().splitlines(keepends=True)
+def cut(data, start, stop=b"}\n"):
+    marker = b"\n" + start
+    if data.count(marker) != 1:
+        raise SystemExit(f"Review unique start {start!r}")
+    first = data.index(marker) + 1
+    last = data.index(b"\n" + stop, first) + 1 + len(stop)
+    return data[first:last]
 
 
-source = lines("server-read.rs")
-formatter = lines("formatter.rs")
-terminal = lines("terminal.rs")
-registry = lines("registry.rs")
+source = Path("server-read.rs").read_bytes()
+formatter = Path("formatter.rs").read_bytes()
+terminal = Path("terminal.rs").read_bytes()
+registry = Path("registry.rs").read_bytes()
+fail = cut(registry, b"pub type Fail =", b"\n")[:-1]
+internal = cut(registry, b"pub fn internal(")
+position = cut(terminal, b"#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]\npub struct ScrollbackRow", b"\n")[:-1]
+formats = cut(formatter, b"#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]\npub enum Format",
+              b"        rows: u16,\n    },\n}\n")
 
+charge = cut(source, b"fn json_len(") + b"\n" + cut(source, b"fn fits_json(")
+line = cut(source, b"        let len = json_len(line);", b"        if kept + len > budget {\n")
+scalar = cut(source, b"                    let len = proto::json_char_len(ch);",
+             b"                }\n").removesuffix(b"                }\n")
+advance = cut(source, b"            break;\n        }\n        kept += len;",
+              b"    }\n").removesuffix(b"    }\n")
+unavailable = cut(source, b"fn unavailable(")
+rows = cut(source, b"#[derive(Clone, Copy, PartialEq, Eq)]\nenum Rows {")
+newest = cut(source, b"fn newest_lines(")
+select = cut(source, b"    let from = match rows {", b"    };\n")
+options = cut(source, b"            Options {", b"            },\n")
+probe = cut(source, b"        let span = high - low;", b"        let mid = low + skip;\n")
 
-def span(first, last):
-    return b"".join(source[first - 1:last])
+context = source
+for copied in (charge, line, scalar, advance, unavailable, rows, newest, select, options, probe):
+    if context.count(copied) != 1:
+        raise SystemExit("Review read.rs extraction boundaries")
+    context = context.replace(copied, b"")
+history_start = cut(terminal, b"    pub fn history_start(", b"    }\n")
+boundary = b"        let mut counted = 0;\n"
+if history_start.count(boundary) != 1:
+    raise SystemExit("Review history_start loop boundary")
+selected = history_start.replace(boundary, b"""        self.earlier(row, lines)
+    }
+    fn earlier(&self, mut row: u32, lines: usize) -> Result<ScrollbackRow> {
+""" + boundary)
+context += formatter + terminal.replace(history_start, b"") + fail + internal
+if sha256(context).hexdigest() != "881cc9376f2f2eb666ebfd7746bb22caa76421559ae0ff500f73bb93518c7b83":
+    raise SystemExit("Review read.rs loops, terminal observations and formatter types")
 
-
-covered = [(14, 30), (39, 40), (43, 48), (51, 54), (60, 62), (69, 75), (94, 100),
-           (103, 111), (115, 127), (168, 181)]
-context = b"".join(line for i, line in enumerate(source, 1)
-                   if not any(lo <= i <= hi for lo, hi in covered))
-context += b"".join(formatter + terminal + registry[34:35] + registry[1023:1026])
-if sha256(context).hexdigest() != "821a8c5efad37e08a7769bda01ee6b7cc80186da9fc7d1e5ebb4d6544df68399":
-    raise SystemExit("Review read.rs ranges, omitted loops, terminal observations and formatter types")
+Path("row-check.rs").write_bytes(
+    position + b"impl Term {\n" + history_start
+    + selected.replace(b"pub fn history_start(", b"pub fn projected(", 1) + b"}\n"
+)
 
 Path("readtext.rs").write_bytes(
-    span(14, 59) + span(94, 101)
+    charge + b"\n" + cut(source, b"fn fit_json(") + b"\n" + newest + b"\n"
     + b"""fn fragment(text: &str, line: &str, at: usize, ch: char,
     mut kept: usize, mut start: usize, budget: usize) -> (bool, usize, usize) {
     loop {
 """
-    + span(43, 48)
+    + scalar
     + b"""        return (true, kept, start);
     }
     (false, kept, start)
@@ -39,7 +71,7 @@ Path("readtext.rs").write_bytes(
 fn whole(line: &str, mut kept: usize, mut start: usize, budget: usize) -> Option<(usize, usize)> {
     loop {
 """
-    + span(39, 40) + span(51, 54)
+    + line + advance
     + b"""        return Some((kept, start));
     }
     None
@@ -49,31 +81,33 @@ fn whole(line: &str, mut kept: usize, mut start: usize, budget: usize) -> Option
 
 Path("regions.rs").write_bytes(
     b"use proto::{ReadFormat, ErrorCode};\n"
-    + registry[34]
-    + b"".join(terminal[39:41])
-    + b"""struct Term;
+    + fail
+    + position
+    + b"""type Result<T, E = Error> = std::result::Result<T, E>;
+struct Term;
 mod ghostty_vt { pub enum Error { LimitExceeded } }
 use ghostty_vt::Error;
 impl Term {
     fn screen_top(&self) -> Result<ScrollbackRow, Error> { unreachable!() }
-    fn history_start(&self, _: usize) -> Result<ScrollbackRow, Error> { unreachable!() }
+    fn row_continues(&self, _: ScrollbackRow) -> Result<bool, Error> { unreachable!() }
     fn alternate_screen(&self) -> bool { unreachable!() }
+""" + selected + b"""
 }
 fn internal(_: Error) -> Fail { unreachable!() }
 """
-    + b"mod formatter {\n    use super::ScrollbackRow;\n" + b"".join(formatter[8:48])
+    + b"mod formatter {\n    use super::ScrollbackRow;\n" + formats
     + b"}\nuse formatter::{Format, Options, Region, VtExtras};\n"
-    + span(60, 63) + span(69, 76)
+    + unavailable + b"\n" + rows + b"\n"
     + b"""fn select(term: &Term, rows: Rows) -> Result<ScrollbackRow, Fail> {
 """
-    + span(103, 111)
+    + select
     + b"""    Ok(from)
 }
 
 fn options(format: ReadFormat, row: ScrollbackRow) -> Options {
     let (opts,) = (
 """
-    + span(115, 127)
+    + options
     + b"""    );
     opts
 }
@@ -81,7 +115,7 @@ fn options(format: ReadFormat, row: ScrollbackRow) -> Options {
 fn probe(low: u32, high: u32, probe: i32, oversized: usize, fitting: usize, budget: usize) -> Option<u32> {
     loop {
 """
-    + span(168, 181)
+    + probe
     + b"""        return Some(mid);
     }
     None

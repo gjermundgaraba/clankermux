@@ -44,7 +44,48 @@ fn turns(s: &str, budget: usize) {
     }
 }
 
+mod rows {
+    include!("row-check.rs");
+
+    type Result<T> = std::result::Result<T, ()>;
+
+    struct Term {
+        top: Option<u32>,
+        wraps: u32,
+        missing: Option<u32>,
+    }
+
+    impl Term {
+        fn screen_top(&self) -> Result<ScrollbackRow> {
+            self.top.map(ScrollbackRow).ok_or(())
+        }
+
+        fn row_continues(&self, ScrollbackRow(i): ScrollbackRow) -> Result<bool> {
+            (Some(i) != self.missing).then_some(self.wraps & (1 << i) != 0).ok_or(())
+        }
+    }
+
+    pub fn check() {
+        let mut comparisons = 0;
+        for top in (0..=8).map(Some).chain([None]) {
+            let last = top.unwrap_or(0);
+            for wraps in 0..1 << (last + 1) {
+                for missing in (0..=last).map(Some).chain([None]) {
+                    let t = Term { top, wraps, missing };
+                    for n in (0..=last as usize + 1).chain([usize::MAX]) {
+                        assert_eq!(t.history_start(n), t.projected(n),
+                            "top={top:?}, wraps={wraps}, missing={missing:?}, lines={n}");
+                        comparisons += 1;
+                    }
+                }
+            }
+        }
+        println!("Screen origin: {comparisons} paired queries");
+    }
+}
+
 fn main() {
+    rows::check();
     let data = std::fs::read("readtext.bin").unwrap();
     let mut bytes = data.as_slice();
     let mut strings = 0;

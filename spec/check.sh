@@ -33,7 +33,7 @@ rules=(
   Printable AttachmentEnd
   Size Launch Shutdown
   Base64 Json Payload
-  Read Recent ReadText Last Tail Recorded
+  Read Recent HistoryRows ReadText Last Tail Recorded TailRules
   Connection ControlJson Channel
   Carrier Listener Origin WebSocket Verdict
   Detach
