@@ -1,15 +1,11 @@
 module
 public import Ref.Types
+public import Wire.Funs
 public import Gate.FunsExternal
 public import Library
 @[expose] public section
 open Aeneas Aeneas.Std Result
 noncomputable section
-
-def core.option.Option.Insts.CoreOpsTry_traitTry.branch {T : Type} :
-    Option T → Result (core.ops.control_flow.ControlFlow (Option Never) T)
-  | none => ok (.Break none)
-  | some x => ok (.Continue x)
 
 def SharedBStr.Insts.CoreStrPatternPattern.strip_prefix_of (pre s : Str) : Result (Option Str) :=
   if s.val.take pre.val.length = pre.val then

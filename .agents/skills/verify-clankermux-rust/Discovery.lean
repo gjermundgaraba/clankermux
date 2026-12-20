@@ -64,14 +64,14 @@ theorem lookup (v : Value) (j : V2.Json)
     proto.Shared0T.Insts.Serde_jsonValueIndexIndex.index_into,
     Str.Insts.Serde_jsonValueIndexIndex.index_into]
   cases v with
-  | text | integer | other => simp [textAt, core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+  | text | integer | other => simp [textAt, proto.core.option.Option.Insts.CoreOpsTry_traitTry.branch,
       core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual]
   | object fields =>
     cases h : fields (toStr "$ref") with
-    | none => simp [textAt, h, core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+    | none => simp [textAt, h, proto.core.option.Option.Insts.CoreOpsTry_traitTry.branch,
         core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual]
     | some x =>
-      cases x <;> simp [textAt, h, core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+      cases x <;> simp [textAt, h, proto.core.option.Option.Insts.CoreOpsTry_traitTry.branch,
         core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual, Value.as_str] at *
       simp [alloc.string.String.as_str, fits]
       rename_i s

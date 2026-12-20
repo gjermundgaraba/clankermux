@@ -345,12 +345,15 @@ fn catalog_frames() {
             test(kind, input.clone(), accepted);
         }
     }
-    for v in [
-        json!({"code":0,"signal":"TERM"}),
-        json!({"code":null,"signal":"TERM"}),
+    for (v, expected) in [
+        (json!({"code":0,"signal":"TERM"}), json!({"code":0})),
+        (
+            json!({"code":null,"signal":"TERM"}),
+            json!({"signal":"TERM"}),
+        ),
     ] {
         let exit: proto::Exit = serde_json::from_value(v.clone()).unwrap();
-        assert_ne!(json!(exit), v);
+        assert_eq!(json!(exit), expected);
         test("exit", v, true);
     }
 }
