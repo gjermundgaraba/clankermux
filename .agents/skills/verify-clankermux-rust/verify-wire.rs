@@ -206,10 +206,208 @@ fn subscription_frames(output: &mut std::fs::File) {
     writeln!(output, "{bytes}").unwrap();
 }
 
+fn session_replies(vectors: &Value, output: &mut std::fs::File) {
+    use proto::{
+        AttachmentInfo, Attention, Cells, Command, Exit, OnExit, Peer, ProgramState, Session,
+        SizeInfo, SizePolicy, Status, StatusRecord,
+    };
+
+    let running = Session {
+        id: "0f1e2d3c-0000-4000-8000-000000000001".into(),
+        label: "build".into(),
+        status: Status::Running,
+        argv: vec!["/bin/zsh".into(), "-l".into()],
+        cwd: "/Users/me".into(),
+        pid: Some(4242),
+        cols: 120,
+        rows: 40,
+        title: "zsh".into(),
+        pwd: "/Users/me/src".into(),
+        on_exit: OnExit::Remove,
+        created_at: "2026-10-18T12:00:00Z".into(),
+        exited_at: None,
+        exit: None,
+        offset: 1024,
+        marker: 2,
+        attachments: vec![AttachmentInfo {
+            channel: 7,
+            client: Peer {
+                name: "clankerspace".into(),
+                version: "0.3.0".into(),
+            },
+            read_only: false,
+            viewport: Some(Cells {
+                cols: 120,
+                rows: 40,
+            }),
+            since: "2026-10-18T12:00:01Z".into(),
+            last_input: Some("2026-10-18T12:01:00Z".into()),
+        }],
+        command: None,
+        program_status: None,
+        attention: None,
+        size: SizeInfo {
+            policy: SizePolicy::Latest,
+            owner: Some(7),
+        },
+    };
+    let exited = Session {
+        status: Status::Exited,
+        exited_at: Some("2026-10-18T12:05:00Z".into()),
+        exit: Some(Exit::Code { code: 0 }),
+        pid: None,
+        attachments: vec![],
+        size: SizeInfo::default(),
+        ..running.clone()
+    };
+    let created = Session {
+        title: String::new(),
+        pwd: String::new(),
+        on_exit: OnExit::Keep,
+        offset: 0,
+        marker: 0,
+        attachments: vec![],
+        size: SizeInfo {
+            policy: SizePolicy::Fixed,
+            owner: None,
+        },
+        ..running.clone()
+    };
+    let working = StatusRecord {
+        id: "sync".into(),
+        state: ProgramState::Working,
+        kind: None,
+        app: None,
+        title: None,
+        msg: None,
+        progress: None,
+        updated_at: "2026-10-18T12:02:00Z".into(),
+        seen: None,
+    };
+    let done = StatusRecord {
+        id: "sync/2".into(),
+        state: ProgramState::Done,
+        updated_at: "2026-10-18T12:03:00Z".into(),
+        seen: Some(false),
+        ..working.clone()
+    };
+    let inspect = Session {
+        program_status: Some(vec![
+            StatusRecord {
+                id: String::new(),
+                state: ProgramState::Blocked,
+                kind: Some("permission".into()),
+                app: Some("terraform".into()),
+                title: Some("Plan".into()),
+                msg: Some("Apply?".into()),
+                progress: Some(42),
+                updated_at: "2026-10-18T12:01:00Z".into(),
+                seen: None,
+            },
+            working,
+            done,
+        ]),
+        attention: Some(Attention {
+            state: ProgramState::Blocked,
+            kind: Some("permission".into()),
+            app: Some("terraform".into()),
+            msg: Some("Apply?".into()),
+            record: String::new(),
+        }),
+        ..running.clone()
+    };
+    let signalled = Session {
+        exit: Some(Exit::Signal {
+            signal: "KILL".into(),
+        }),
+        ..exited.clone()
+    };
+    let command = Session {
+        command: Some(Command {
+            start: 900,
+            output: Some(960),
+            end: Some(1000),
+            exit: Some(2),
+        }),
+        ..running.clone()
+    };
+
+    let mut replies = Vec::new();
+    let mut emit = |result| {
+        let sent = Reply {
+            id: i64::MIN,
+            result,
+        };
+        let frame = encode_json_frame(FrameType::Reply, 0, &sent);
+        replies.push(body(FrameType::Reply, &frame).to_owned());
+    };
+    for (name, session) in [
+        ("running", running),
+        ("exited", exited.clone()),
+        ("created", created),
+        ("inspect", inspect.clone()),
+        ("signal-exit", signalled),
+        ("command", command),
+    ] {
+        assert_eq!(json!(session), vectors[format!("session/{name}")]);
+        emit(session);
+    }
+    let mut restored = exited;
+    restored.status = Status::Restored;
+    restored.size.policy = SizePolicy::Smallest;
+    restored.exit = Some(Exit::Code { code: i32::MIN });
+    restored.command = Some(Command {
+        start: 9,
+        output: None,
+        end: Some(33),
+        exit: Some(-4),
+    });
+    restored.title = "β\n\"\\⛵".into();
+    emit(restored);
+
+    let mut active = inspect;
+    active.pid = Some(u32::MAX);
+    active.offset = u64::MAX;
+    active.marker = u64::MAX - 1;
+    let mut owner = active.attachments[0].clone();
+    owner.channel = u64::MAX - 1;
+    owner.since = "2026-10-18T12:00:02Z".into();
+    owner.client.name = "mux".into();
+    active.size.owner = Some(owner.channel);
+    active.attachments.push(owner);
+    let a = &mut active.attachments[0];
+    a.channel = u64::MAX - 2;
+    a.read_only = true;
+    a.viewport = None;
+    a.last_input = None;
+    active.command = Some(Command {
+        start: 900,
+        output: Some(960),
+        end: None,
+        exit: None,
+    });
+    let records = active.program_status.as_mut().unwrap();
+    records[0].state = ProgramState::Idle;
+    records[0].app = None;
+    records[1].state = ProgramState::Error;
+    records[1].seen = Some(true);
+    let attention = active.attention.as_mut().unwrap();
+    attention.state = ProgramState::Done;
+    attention.record = "sync/2".into();
+    attention.kind = None;
+    attention.app = None;
+    attention.msg = None;
+    emit(active);
+    writeln!(output, "{}", json!(replies)).unwrap();
+}
+
 fn catalog_frames() {
     let catalog = proto::catalog::catalog(Some("0"));
     let mut output = std::fs::File::create("catalog.jsonl").unwrap();
     subscription_frames(&mut output);
+    let vectors: Value =
+        serde_json::from_slice(&std::fs::read("vectors/messages.json").unwrap()).unwrap();
+    session_replies(&vectors, &mut output);
     handshake(&mut output);
     let mut call = |method: &str, params: Value, result: Value| {
         let sent = Request {
@@ -301,8 +499,6 @@ fn catalog_frames() {
             call(&method.name, example.params.clone(), example.result.clone());
         }
     }
-    let vectors: Value =
-        serde_json::from_slice(&std::fs::read("vectors/messages.json").unwrap()).unwrap();
     for sample in ["params/send-keys", "params/send-paste"] {
         call(
             "send",
