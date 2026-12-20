@@ -79,23 +79,31 @@ private theorem lengthBound {bytes after stop limit w}
           · contradiction
     · contradiction
 
-theorem countBound (marker file after maxBytes budget) :
-    consumed budget (Log.record marker file after maxBytes) ≤ tailMaxBytes := by
-  simp only [Log.record, Bind.bind, Except.bind, Pure.pure, Except.pure]
-  split
-  · exact Nat.zero_le _
+theorem selectedLength {marker file after maxBytes e w}
+    (selected : Log.record marker file after maxBytes = .ok (e,w)) : w.bytes.length ≤ tailMaxBytes := by
+  simp only [Log.record, Bind.bind, Except.bind, Pure.pure, Except.pure] at selected
+  split at selected
+  · contradiction
   · rename_i h
     have valid := Decidable.of_not_not h
-    split
-    · exact Nat.zero_le _
-    · split
-      · split
-        · exact Nat.zero_le _
-        · rename_i window selected
-          have limit := lengthBound selected
-          have size := (Tail.bounds window.previous false window.bytes window.bytes.length budget true).2.1
-          exact Nat.le_trans size (Nat.le_trans limit valid.2)
-      · exact Nat.zero_le _
+    split at selected
+    · contradiction
+    · split at selected
+      · split at selected
+        · contradiction
+        · rename_i window accepted
+          simp at selected
+          obtain ⟨_,rfl⟩ := selected
+          exact Nat.le_trans (lengthBound accepted) valid.2
+      · contradiction
+
+theorem countBound (marker file after maxBytes budget) :
+    consumed budget (Log.record marker file after maxBytes) ≤ tailMaxBytes := by
+  cases h : Log.record marker file after maxBytes with
+  | error _ => exact Nat.zero_le _
+  | ok selected =>
+    obtain ⟨e,w⟩ := selected
+    exact Nat.le_trans (Tail.bounds w.previous false w.bytes w.bytes.length budget true).2.1 (selectedLength h)
 
 end Recorded
 end V2

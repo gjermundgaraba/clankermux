@@ -1278,9 +1278,11 @@ rustc --edition 2024 -Dwarnings --extern "proto=$proto" --extern "proto=${proto%
 
 mkdir TextFilter
 cp "$skill"/TextFilter/{TypesExternal,FunsExternal}.lean TextFilter/
-cp "$skill"/{TextFilter.lean,TailStream.lean,TextFilterOracle.lean,TextFilterOracle.rs} .
+cp "$skill"/{TextFilter.lean,Ground.lean,TailStream.lean,TailEnd.lean,TailByte.lean,TailLoop.lean,TextFilterOracle.lean,TextFilterOracle.rs} .
 python3 "$skill/TextFilter.py"
 extract TextFilter \
+  --opaque crate::vt::_::feed --opaque crate::is_ground --start-from crate::_::slow --start-from crate::_::settle \
+  --start-from crate::_::ground --opaque crate::ascii --opaque crate::decode \
   --start-from crate::limit --start-from crate::live --start-from crate::parked --start-from crate::_::interrupt \
   --opaque crate::vt::Vt --include proto::message::TAIL_MAX_BYTES --include proto::limits::cap -- \
   --crate-name text_filter --crate-type lib --edition 2024 -A dead_code -Dwarnings \
@@ -1291,14 +1293,20 @@ audit TextFilter V2.Tail.split V2.Tail.stepFits V2.Tail.foldFits V2.Tail.settled
   V2.Tail.partialLine V2.Tail.cutResume V2.Tail.literalReadings V2.Tail.lostPredecessor V2.Tail.changedOnResume \
   TailCaller.requested TailCaller.parkedPage TailCaller.livePage \
   TailCaller.cost TailCaller.emit TailCaller.interrupt
-audit TailStream Tail.chunks Tail.filtered Tail.scanByte Tail.plainRun Tail.plainPage
+audit Ground V2.Tail.Text.buffered TailCaller.input
+audit TailStream Tail.chunks Tail.filtered Tail.scanByte Tail.plainRun Tail.plainPage Tail.burst
+audit TailEnd TailCaller.restore TailCaller.groundReady TailCaller.settle
+audit TailByte TailCaller.slow
+audit TailLoop TailCaller.unchanged TailCaller.fold TailCaller.run
 lean -DwarningAsError=true --run TextFilterOracle.lean >tail-cases
 rustc --edition 2024 --crate-name tail_oracle -Dwarnings \
   --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" "${args[@]}" TextFilterOracle.rs -o tail-oracle
 ./tail-oracle <tail-cases
-cp "$skill"/{RecordText,PlainExample}.lean .
+cp "$skill"/{RecordText,FilteredPages,FilterExample,PlainExample}.lean .
 audit RecordText V2.Recorded.complete V2.Recorded.short V2.Recorded.context V2.Recorded.countBound \
   Record.selectedText Record.composed Record.recordText Record.filterCount Record.selectedPlain Record.recordPlain
+audit FilteredPages V2.Recorded.selectedLength Tail.liveRun Record.recordRun
+audit FilterExample FilterExample.pending FilterExample.windows
 audit PlainExample V2.Tail.{incompletePage,invalidCounterexample,controlCounterexample} PlainExample.tail PlainExample.record
 
 mkdir Inspect
@@ -1417,6 +1425,7 @@ import Search
 import TextFilter
 import TailStream
 import PlainExample
+import FilterExample
 import Subscription
 import TrafficExample
 import JournalJoin
