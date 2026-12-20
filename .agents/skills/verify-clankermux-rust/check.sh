@@ -81,6 +81,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/Activation.py"
   python3 "$skill/registry_ids.py"
   python3 "$skill/opening.py"
+  python3 "$skill/dispatch.py"
   python3 "$skill/carrier.py"
   python3 "$skill/publication.py"
   python3 "$skill/read.py"
@@ -238,6 +239,7 @@ audit() {
           $claim == V2.Carrier.localTLS || $claim == V2.Carrier.tcpNeedsTailnet ||
           $claim == V2.Carrier.timeout || $claim == V2.Carrier.explicit || $claim == V2.Carrier.needsAddress ||
           $claim == V2.Channel.endRace ||
+          $claim == V2.Dispatch.subscription || $claim == V2.Dispatch.rejected ||
           $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Withdrawal.removed || $claim == Sizing.eqID ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
@@ -254,7 +256,8 @@ audit() {
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
-    elif [[ $claim == WriterServeProof.distinctHandles || $claim == Slots.retained ||
+    elif [[ $claim == V2.Dispatch.scheduling || $claim == Operation.selected ||
+          $claim == WriterServeProof.distinctHandles || $claim == Slots.retained ||
           $claim == V2.Carrier.override || $claim == V2.Carrier.noCommand ||
           $claim == ActivationProof.actions || $claim == OpenProof.grow || $claim == V2.Activation.deferred ||
           $claim == V2.Opening.expired || $claim == V2.Opening.noReport ||
@@ -349,7 +352,8 @@ audit() {
     elif [[ $claim == Carrier.unixPeer || $claim == Carrier.localBind || $claim == Carrier.upgrade ||
           $claim == Carrier.certFiles || $claim == Carrier.outbound || $claim == Carrier.transport ||
           $claim == V2.Serve.urgent || $claim == WriterServeProof.bootstrap || $claim == OpenProof.attached || $claim == V2.Activation.fabricated || $claim == V2.Opening.future ||
-          $claim == V2.Channels.reopen ||
+          $claim == V2.Dispatch.listedSource || $claim == V2.Dispatch.unlistedFailure ||
+          $claim == V2.Channels.reopen || $claim == Operation.rejected ||
           $claim == V2.Opening.Registry.distinct || $claim == V2.Opening.Registry.live || $claim == V2.Opening.Registry.unique ||
           $claim == V2.Read.logicalLinesSelected || $claim == ReadDispatch.format || $claim == ReadIndex.injective ||
           $claim == V2.Command.Observed.missedRetained ||
@@ -789,6 +793,8 @@ extract Gate \
   --start-from crate::relayed --start-from crate::relay_result --start-from crate::unix \
   --start-from crate::proxy --start-from crate::listen --start-from crate::origin \
   --start-from crate::default_port --start-from crate::upgrade_timeout --include core::option::_::ok_or \
+  --start-from crate::denied_message \
+  --start-from crate::parse_operation --start-from crate::invoke --start-from crate::interpret --start-from crate::reject_request \
   --start-from crate::opened::finish \
   --opaque crate::retain_table --start-from crate::_::withdraw --start-from crate::_::restore \
   --start-from crate::_::store_handle --start-from crate::_::collect \
@@ -803,7 +809,7 @@ extract Gate \
   --start-from crate::first --start-from crate::disconnect --start-from crate::schedule \
   --start-from crate::inspected --include core::option::_::take \
   --start-from crate::fresh --start-from crate::_::clear --start-from crate::register \
-  --start-from crate::finish --start-from crate::cancelling --start-from crate::arm_send \
+  --start-from crate::finished --start-from crate::finish --start-from crate::cancelling --start-from crate::arm_send \
   --start-from crate::follow_ticket --start-from crate::wait_ticket --start-from crate::sent \
   --start-from crate::after_queue --start-from crate::after_write --include core::option::_::as_ref \
   --start-from crate::_::deadline --start-from crate::_::read \
@@ -857,7 +863,7 @@ audit Settings V2.Settings.establish Settings.multiplier Settings.checked Settin
   Settings.defaults Settings.configure Settings.library Settings.serve Settings.asymmetric
 audit Pending V2.Pending.winner V2.Pending.inactive V2.Pending.completed V2.Pending.persists \
   V2.Pending.noLateReply V2.Pending.reuse V2.Pending.plain V2.Pending.armed Ticket.initial Ticket.clear \
-  Ticket.register Ticket.finish Ticket.cancel Ticket.canceledCannotWin Ticket.cancelling Ticket.reuse \
+  Ticket.register Ticket.finish Ticket.resolve Ticket.cancel Ticket.canceledCannotWin Ticket.cancelling Ticket.reuse \
   Ticket.queue Ticket.acknowledged Ticket.launch Ticket.arm Ticket.waited Ticket.stopped \
   Ticket.acknowledgedAfterCancel Ticket.sendReuse V2.Pending.sameSession V2.Pending.plainOutstanding \
   Ticket.schedule Ticket.chain Ticket.exhausted Ticket.isolated Ticket.blocked
@@ -1502,6 +1508,7 @@ extract Signals \
   --start-from crate::signal_by_name --start-from crate::exit_of --start-from crate::SIGNALS \
   --start-from crate::signal --start-from crate::signal_command \
   --opaque crate::os --include libc --include core::option::_::branch \
+  --include core::option::_::and_then \
   --start-from crate::dispatch --start-from crate::supervise --start-from crate::resolve \
   --start-from crate::linux_pids --start-from crate::linux_holders \
   --start-from crate::darwin_pids --start-from crate::darwin_holders -- \
@@ -1534,8 +1541,30 @@ lean -DwarningAsError=true --run ChildVectors.lean "$(./verify-child sample)" | 
 cp "$skill/SignalTurn.lean" .
 audit SignalTurn SignalProof.hangup SignalProof.completed
 
+cp "$skill"/{Operation,Dispatch*,CallErrors}.lean .
+audit Operation Operation.{selected,parse}
+audit Dispatch V2.Dispatch.{subscription,rejected,scheduling,permitted} Operation.branches
+audit DispatchParse Operation.{interpreted,rejected}
+audit DispatchEntry Operation.path
+audit CallErrors V2.Dispatch.{listedSource,unlistedFailure,failureAdvertised,offerAdvertised,scopedDescribe} \
+  Operation.{calls,issued,describe,replyCoverage}
+audit DispatchTerminal Operation.select
+audit DispatchPacket Operation.offered
+audit DispatchReach Operation.{now,visible,complete}
+audit DispatchDeferred Operation.{completion,later}
+audit DispatchEnvelope Operation.envelope
+audit DispatchRegistration Operation.subscribe
+audit DispatchReadClass Operation.{listed,inspected}
+audit DispatchClaims Operation.{cancel,cancelTarget,readers,registeredCompletion}
+audit DispatchSignal Operation.{signal,hangup}
+
 lean -DwarningAsError=true --stdin <<'LEAN'
 import ReadSender
+import DispatchSignal
+import CallErrors
+import DispatchRegistration
+import DispatchReadClass
+import DispatchClaims
 import ReadCache
 import ReadEffects
 import TailSender

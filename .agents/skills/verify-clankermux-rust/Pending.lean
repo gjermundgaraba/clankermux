@@ -89,23 +89,40 @@ private theorem noTerminal {T : Type} {r : Option (Std.I64 × Answer T)} (h : te
   · rfl
   · cases answer <;> contradiction
 
+theorem resolve {T E : Type} (p : PendingMap) (c : Claim) (out : core.result.Result T E) :
+    if (state p).active c.id.val = some c.serial.val then
+      ∃ next, gate.finish_detail p c out = ok (some (c.id, out), next) ∧
+        state next = V2.Pending.remove (state p) c.id.val
+    else gate.finish_detail p c out = ok (none, p) := by
+  simp only [gate.finish_detail, HashMap.get, bind_ok, HashMap.remove, state, lookup]
+  cases found : p.by_id.entries.find? (fun e => e.1 == c.id) with
+  | none => simp [core.option.Option.is_some_and]
+  | some pair =>
+    rcases pair with ⟨_, serial, _⟩
+    simp only [core.option.Option.is_some_and, Option.map_some,
+      gate.finish_detail.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU64SenderTupleBool.call_once,
+      Option.some.injEq]
+    by_cases eq : serial = c.serial
+    · subst serial
+      cases out <;> simp [V2.Pending.remove, filtered, funext_iff]
+    · have neq : serial.val ≠ c.serial.val := fun h => eq (UScalar.eq_of_val_eq h)
+      simp [eq, neq]
+
 theorem finish (p : PendingMap) (c : Claim) {T : Type} (out : Answer T) :
     ∃ result next, gate.finish p c out = ok (result, next) ∧
       (terminal result, state next) = V2.Pending.finish (state p) (claim c) (outcome out) ∧
       (∀ id answer, result = some (id, answer) → id = c.id ∧ answer = out) ∧ (result = none → next = p) := by
-  simp only [gate.finish, HashMap.get, bind_ok, HashMap.remove, V2.Pending.finish, state, claim, lookup]
-  cases found : p.by_id.entries.find? (fun e => e.1 == c.id) with
-  | none => exact ⟨none, p, by simp [core.option.Option.is_some_and], rfl, by simp, fun _ => rfl⟩
-  | some pair =>
-    rcases pair with ⟨_, serial, _⟩
-    simp only [core.option.Option.is_some_and, Option.map_some,
-      gate.finish.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU64SenderTupleBool.call_once,
-      Option.some.injEq]
-    by_cases eq : serial = c.serial
-    · subst serial
-      cases out <;> simp [V2.Pending.remove, terminal, outcome, filtered, funext_iff]
-    · have neq : serial.val ≠ c.serial.val := fun h => eq (UScalar.eq_of_val_eq h)
-      simp [eq, neq, terminal]
+  have exactResult := resolve p c out
+  unfold gate.finish
+  split at exactResult
+  · next live =>
+    obtain ⟨next, ran, same⟩ := exactResult
+    refine ⟨_, next, ran, ?_, ?_, ?_⟩
+    · cases out <;> simp [terminal, outcome, V2.Pending.finish, claim, live, same]
+    · simp
+    · simp
+  · next late =>
+    exact ⟨_, p, exactResult, by simp [terminal, V2.Pending.finish, claim, late], by simp, fun _ => rfl⟩
 
 def cancelResult (caller : Int) (reply : Option (Std.I64 × gate.proto.message.ErrorCode))
     (result : gate.proto.message.Cancelled) : List V2.Pending.Terminal :=

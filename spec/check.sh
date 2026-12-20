@@ -47,7 +47,8 @@ rules=(
   EventKind Publication PublicationEffects PublicationOffsets StatusEvents
   Recovery Restore Restart
   Withdrawal CloseSave
-  ErrorJson Discovery Writing
+  ErrorJson Discovery Writing Dispatch
+  CallErrors
   PayloadFields SessionShape
   ReadReply ReadDriver ReadFailure ReadJson ReadShape TailJson TailShape
   Instances FirstBad

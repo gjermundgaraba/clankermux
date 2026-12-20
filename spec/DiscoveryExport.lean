@@ -1,4 +1,4 @@
-import V2.Discovery
+import V2.CallErrors
 import Lean.Data.Json
 
 open V2.Payload Lean
@@ -87,6 +87,43 @@ private def methodRow (m : V2.Method) := Json.mkObj [
   ("errors", toJson ((advertisedErrors m).map V2.ErrorCode.name)),
   ("definitions", toJson ((describe m.name).map List.mergeSort))]
 
+private def emptyServer (m : V2.Method) :
+    V2.Json × Except (V2.Dispatch.Origin × V2.ErrorCode) V2.Json :=
+  let session := fun (fields : List (String × V2.Json)) =>
+    V2.Json.obj (("session", .str "missing") :: fields)
+  let page : V2.Pages.Page := ⟨[], none⟩
+  match m with
+  | .run => (.obj [("argv", .arr [.str "/bin/true"])], .error (.handler, .invalidRequest))
+  | .follow => (session [("after", .int 0)], .error (.completion, .noSuchSession))
+  | .create => (.obj [("argv", .arr [])], .error (.handler, .invalidRequest))
+  | .stop | .inspect | .end | .remove | .ack | .read =>
+    (session [], .error (.handler, .noSuchSession))
+  | .list => (.obj [], .ok (pageObject sessionObject page))
+  | .signal => (session [("signal", .str "unknown")], .error (.lookup, .invalidRequest))
+  | .label => (session [("label", .str "a")], .error (.handler, .noSuchSession))
+  | .resize => (session [("cols", .int 4)], .error (.handler, .noSuchSession))
+  | .tail | .record => (session [("after", .int 0)], .error (.handler, .noSuchSession))
+  | .send => (session [("text", .str "x")], .error (.handler, .noSuchSession))
+  | .wait => (session [("until", .obj [("exited", .bool true)])], .error (.handler, .noSuchSession))
+  | .cancel => (.obj [("id", .int (-1))], .ok (.obj [("cancelled", .bool false)]))
+  | .detach => (session [("channel", .int 1)], .error (.handler, .noSuchSession))
+  | .subscribe => (.obj [], .ok (subscribedObject sessionObject ⟨1, 0⟩ (.inl page)))
+  | .describe => (.obj [("method", .str "unknown")], .error (.lookup, .invalidRequest))
+
+private def invocation (m : V2.Method) : IO (String × Json) := do
+  let (input, outcome) := emptyServer m
+  unless params .send m input && params .receive m input && !params .receive m .null do
+    throw <| IO.userError s!"{m.name}: wrong probe input"
+  let expected ← match outcome with
+    | .ok body => do
+      unless result .send m body do throw <| IO.userError s!"{m.name}: wrong probe result"
+      pure ("result", ← IO.ofExcept (Json.parse body.compact))
+    | .error (source, code) => do
+      unless V2.Dispatch.failureAt m source code && (advertisedErrors m).contains code do
+        throw <| IO.userError s!"{m.name}: unexpected {code.name}"
+      pure ("error", Json.str code.name)
+  return (m.name, Json.mkObj [("params", ← IO.ofExcept (Json.parse input.compact)), expected])
+
 def main : IO Unit := do
   let mut defs := Json.mkObj []
   for (name, body) in allDefs do
@@ -95,6 +132,7 @@ def main : IO Unit := do
       unless prior == value do throw <| IO.userError s!"conflicting definitions of {name}"
     defs := defs.setObjVal! name value
   let out := Json.mkObj [
+    ("invocations", .mkObj (← V2.Method.all.mapM invocation)),
     ("methods", .mkObj (V2.Method.all.map fun m => (m.name, methodRow m))),
     ("frames", .mkObj (V2.FrameKind.all.map fun k => (k.name, toJson ((frameShape k).map schema)))),
     ("events", .mkObj (V2.EventKind.all.map fun k => (k.name, schema (eventBody k)))),

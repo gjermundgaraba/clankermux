@@ -1641,6 +1641,15 @@ async fn serve_configures_ring_and_scrollback() {
     }
 }
 
+async fn follow_chunk(conn: &Connection, session: &str, after: u64, max: u64) -> Progress {
+    conn.call(
+        "follow",
+        json!({"session":session,"after":after,"max_bytes":max}),
+    )
+    .await
+    .unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn commands_share_follow_but_only_interactive_runs_have_a_screen() {
     let dir = tempfile::tempdir().unwrap();
@@ -1677,6 +1686,11 @@ async fn commands_share_follow_but_only_interactive_runs_have_a_screen() {
     assert_eq!(std::fs::read(&plain.log).unwrap(), b"ready!?");
     assert_eq!(result.next_offset, 7);
     assert!(!result.incomplete);
+    let suffix = follow_chunk(&conn, &plain.session, 5, 3).await;
+    assert_eq!(
+        (suffix.start_offset, suffix.next_offset, suffix.data),
+        (5, 7, "IT8=".into())
+    );
     let page: Page = conn.call("list", json!({})).await.unwrap();
     assert_eq!(page.sessions.len(), 1);
     assert_eq!(page.sessions[0].id, wizard.session);
@@ -1723,13 +1737,7 @@ async fn commands_share_follow_but_only_interactive_runs_have_a_screen() {
     assert_eq!(page.sessions, []);
     let recovered: Progress = conn.call("follow", &reply).await.unwrap();
     assert_eq!(recovered, chosen);
-    let last: Progress = conn
-        .call(
-            "follow",
-            json!({"session":plain.session,"after":0,"max_bytes":1}),
-        )
-        .await
-        .unwrap();
+    let last = follow_chunk(&conn, &plain.session, 0, 1).await;
     assert_eq!(
         (last.start_offset, last.next_offset, last.data),
         (6, 7, "Pw==".into())
