@@ -36,11 +36,11 @@ rules=(
   Read Recent HistoryRows ReadText Utf8Code Utf8Tag Last Tail Buffered Recorded TailRules
   Connection ControlJson Channel
   Carrier Listener Origin WebSocket Verdict
-  Detach Inbox ClientReply
+  Detach Inbox ClientReply Receive Replay Screen
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
   SnapshotCapture
-  Opening RegistryIds Registration Activation Channels
+  Opening Welcome RegistryIds Registration Activation Channels
   Parking Persist SaveCut SaveFile SaveTurn SaveCapture
   ShutdownGate
   Signals ChildClock

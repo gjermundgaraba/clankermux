@@ -384,9 +384,10 @@ theorem accumulate {width : Std.Usize} (layout : core.mem.size_of Frame = ok wid
     (emit : Record) :
     ∃ t final cost, Defers h d emit s frames t ∧
       t.session = s.session ∧ t.state = .Bootstrapping decoder final cost ∧ final.val = held.val ++ frames ∧
-      cost.val = V2.Client.charge width.val (lengths final) := by
+      cost.val = V2.Client.charge width.val (lengths final) ∧
+      t = {s with state := .Bootstrapping decoder final cost} := by
   induction frames generalizing s held charge with
-  | nil => exact ⟨s, held, charge, .empty _, rfl, boot, by simp, recorded⟩
+  | nil => exact ⟨s, held, charge, .empty _, rfl, boot, by simp, recorded, by rw [← boot]⟩
   | cons f fs ih =>
     obtain ⟨kind, code⟩ := tag f (by simp)
     have hold : kind ≠ .output ∨ held.val ≠ [] := by
@@ -406,10 +407,10 @@ theorem accumulate {width : Std.Usize} (layout : core.mem.size_of Frame = ok wid
     · simp [V2.Client.receive, growing] at fail
       split at fail <;> simp_all
     have first : QueueStart next.val fs := by cases fs <;> simp [QueueStart, list]
-    obtain ⟨t, final, cost, more, valid, state, content, val⟩ :=
+    obtain ⟨t, final, cost, more, valid, state, content, val, unchanged⟩ :=
       ih {s with state := .Bootstrapping decoder next n} next n rfl amount (fun a mem => tag a (by simp [mem])) first
         (by simpa only [list, List.append_assoc, List.cons_append, List.nil_append] using fits)
-    exact ⟨t, final, cost, .add step more, valid, state, by simp [content, list], val⟩
+    exact ⟨t, final, cost, .add step more, valid, state, by simp [content, list], val, unchanged⟩
 
 theorem replayQueue {width : Std.Usize} (layout : core.mem.size_of Frame = ok width)
     (positive : 0 < width.val) (s : Attachment H) (decoder : Decoder H)

@@ -260,6 +260,9 @@ audit() {
           $claim == V2.Withdrawal.removed || $claim == Sizing.eqID ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
+          $claim == V2.Client.Handshake.zero ||
+          $claim == V2.Client.Handshake.resume ||
+          $claim == Screen.fields ||
           $claim == ReportProof.projection || $claim == Observed.reasonProjection ||
           $claim == Shell.projection || $claim == V2.Command.Observed.stale || $claim == V2.MarkerFile.persisted ||
           $claim == V2.SnapshotCapture.coherent ||
@@ -347,6 +350,10 @@ audit() {
           $claim == V2.AttachmentEnd.oneWinner || $claim == V2.AttachmentEnd.automaticGrace ||
           $claim == V2.AttachmentEnd.grace || $claim == V2.AttachmentEnd.alreadyRemoved ||
           $claim == V2.AttachmentEnd.rejoin ||
+          $claim == V2.Client.Handshake.restart || $claim == V2.Client.Handshake.eligible ||
+          $claim == Handshake.projection || $claim == Handshake.updated || $claim == Handshake.wire ||
+          $claim == Screen.requested ||
+          $claim == V2.Client.stopped || $claim == V2.Client.terminalTail ||
           $claim == V2.Queries.complete || $claim == V2.Queries.separate ||
           $claim == V2.Size.complete || $claim == V2.Size.noResize || $claim == V2.Size.coalesce ||
           $claim == V2.SnapshotCapture.waitsOnly || $claim == V2.SnapshotCapture.lastObservation ||
@@ -367,6 +374,8 @@ audit() {
           $claim == V2.Refresh.listCut || $claim == Refresh.eventFields ||
           $claim == V2.StreamExample.skipped || $claim == V2.Journal.restart ||
           $claim == V2.Journal.once || $claim == V2.Journal.boundaries || $claim == V2.Input.total ||
+          $claim == NativeReceive.writeback || $claim == NativeReceive.raw ||
+          $claim == V2.Client.playable ||
           $claim == ClientReply.fields || $claim == V2.Client.stable ||
           $claim == V2.Client.retained || $claim == InboxProof.replyFields || $claim == InputProof.overflow || $claim == InputProof.notRunning ||
           $claim == InputProof.stateFields || $claim == InputProof.unitFields || $claim == InputProof.distinctCallbacks ]]; then
@@ -376,6 +385,8 @@ audit() {
           $claim == Carrier.unixPeer || $claim == Carrier.localBind || $claim == Carrier.upgrade ||
           $claim == Carrier.certFiles || $claim == Carrier.outbound || $claim == Carrier.transport ||
           $claim == V2.Refresh.reset || $claim == V2.Refresh.caughtUp || $claim == V2.Refresh.rescan ||
+          $claim == V2.Client.Screen.early || $claim == V2.Client.Screen.split ||
+          $claim == V2.Client.Screen.signal ||
           $claim == V2.Refresh.interrupted || $claim == V2.Refresh.appliedPrefix || $claim == V2.Refresh.afterDelay ||
           $claim == SendProof.bytesExact || $claim == SendProof.parse_length ||
           $claim == SendProof.requestedFields || $claim == SendProof.resultFields ||
@@ -1041,7 +1052,7 @@ compile Held FunsExternal Funs
 audit Bootstrap V2.Client.charged V2.Client.dispatch V2.Client.fits V2.Client.attemptedPrefix V2.Client.finish_iff \
   Bootstrap.limits Bootstrap.ending Bootstrap.firstOutput Bootstrap.buffered Bootstrap.finish Bootstrap.replay \
   Bootstrap.rejectedEnd Bootstrap.unexpectedEnd \
-  Bootstrap.drain Bootstrap.inactive Bootstrap.completedExit Bootstrap.replayQueue Bootstrap.Example.replay
+  Bootstrap.accumulate Bootstrap.drain Bootstrap.inactive Bootstrap.completedExit Bootstrap.replayQueue Bootstrap.Example.replay
 
 audit Life \
   V2.Lifecycle.{active,closed,plain,created,hidden,stopPending,stopKnown,survives,retires,once} \
@@ -1706,6 +1717,28 @@ translate ClientStep TypesExternal Types FunsExternal Funs
 audit ClientReply V2.Client.{retained,retry,stable,discarded} ClientReply.{codes,reasons,deliver,ended,writes,closed,gap,refusal} \
   ClientReply.{fields,stop,opening,applied,malformed,observed,discarded}
 audit ClientLoss ClientReply.{recovered,lostEarlier,Example.responses}
+cp "$skill"/{Receive,ClientTurn}.lean .
+audit Receive NativeReceive.{marker,exit,malformed,desync,terminal,writeback,size,idle,short,offset,absent,output}
+audit ClientTurn V2.Client.{follows,failedResize} NativeReceive.{raw,resizeTurn,exitTurn,outputTurn}
+
+cp "$skill"/{DrainHeld,HeldRun,HeldBridge}.lean .
+audit DrainHeld V2.Client.{stopped,terminalTail,spent,tracks,playable,progress} NativeReceive.{pass,inactive,decoded,reflects,one}
+audit HeldRun NativeReceive.{bodies,sequence,transfer,replay,aligned,accepted}
+audit HeldBridge NativeReceive.{copied,delivered}
+
+cp "$skill"/Screen.lean .
+audit Screen V2.Client.Screen.{early,signal,split} Screen.{found,fields,hidden,history,signal,outside,requested,early}
+
+cp "$skill"/{Handshake,Reopen}.lean .
+audit Handshake V2.Client.Handshake.{restart,eligible,resume,zero} \
+  Handshake.{projection,initial,offered,welcome,updated,resume,failed,snapshot}
+audit Reopen Handshake.{gate,retention,afterHeld,discarded,terminal,keep,submitted,wire,linked,recovery}
+
+cp "$skill/Interleave.lean" .
+audit Interleave NativeReceive.{immediate,interleaved,Example.early,Example.resumed,Example.rejected}
+cp "$skill/Echo.lean" .
+audit Echo Handshake.echo
+
 cp -R "$skill/Query" .
 cp "$skill"/{QueryProof.lean,QueryVectors.lean,verify-colors.rs} .
 python3 "$skill/query.py"
@@ -1833,6 +1866,12 @@ import Replacement
 import DetachProof
 import InboxProof
 import ClientLoss
+import Reopen
+import Screen
+import HeldBridge
+import Interleave
+import Echo
+import ClientTurn
 import RGBProof
 import ProfileTurn
 import ProfileReport
