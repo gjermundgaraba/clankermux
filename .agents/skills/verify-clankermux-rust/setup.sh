@@ -24,7 +24,7 @@ aeneas -version
 charon version
 lean --version
 sed -n 's/^channel = "\(.*\)"/\1/p' dist/rust-toolchain > nightly
-rustup toolchain install "$(cat nightly)" --profile minimal --component rustc-dev --no-self-update
+rustup toolchain install "$(cat nightly)" --profile minimal --component rustc-dev --component rust-src --no-self-update
 lib=$base/dist/backends/lean
 mkdir pkgs
 while read -r name url rev; do

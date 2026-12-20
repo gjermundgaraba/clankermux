@@ -33,7 +33,7 @@ rules=(
   Printable AttachmentEnd
   Size Colors Launch Shutdown
   Base64 Send SendKeys Paste Json Payload
-  Read Recent HistoryRows ReadText Last Tail Buffered Recorded TailRules
+  Read Recent HistoryRows ReadText Utf8Code Utf8Tag Last Tail Buffered Recorded TailRules
   Connection ControlJson Channel
   Carrier Listener Origin WebSocket Verdict
   Detach Inbox ClientReply

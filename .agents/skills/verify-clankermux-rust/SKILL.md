@@ -15,6 +15,13 @@ Use Linux x86-64 with Bash, rustup, Cargo, a C toolchain, curl, GNU tar, zstd, j
 .agents/skills/verify-clankermux-rust/setup.sh
 ```
 
+If you ran setup before it installed `rust-src`, add it once to the isolated nightly:
+
+```bash
+tools=.evidence/verify-clankermux-rust
+RUSTUP_HOME="$PWD/$tools/rustup" rustup component add --toolchain "$(cat "$tools/nightly")" rust-src
+```
+
 On each change run:
 
 ```bash
@@ -306,6 +313,20 @@ For a screen read, supply the screen top and each [wrap continuation](../../../c
 The pinned Aeneas rejects the two consecutive loops in `history_start` with “Breaks to outer loops are not supported yet”. To reproduce, substitute `history_start` for `selected` when writing regions.rs. The projection moves the second loop to a helper at `let mut counted = 0;`. Compare [the translated loops](ReadRegions.lean) against the model and [the split against the original](verify-readtext.rs) on 94,216 queries, including missing rows and usize::MAX. This is a bounded check of the split, not a proof of the transformation or the engine. In a copy of terminal.rs, change `row > 0` to `row > 1` in the first loop or `counted < lines` to `counted <= lines` in the second. Re-extract Regions. Each change must break its own loop proof.
 
 [Lossy decoding](../../../spec/V2/Lossy.lean) preserves valid UTF-8 (`V2.validText`). `V2.damagedText` illustrates replacement of malformed subsequences. This does not verify the Rust conversion or Ghostty.
+
+[Utf8Width.complete](Utf8Run.lean) checks every byte list against [V2.lossy](../../../spec/V2/Lossy.lean). A Lean loop runs a projection of one turn of the extraction nightly’s `Utf8Chunks::next`. It appends the original bytes on success or U+FFFD on failure, then advances by the translated count. [Utf8Width.converted](Utf8Damaged.lean) relates each turn to the model. [The decoding law](../../../spec/V2/Utf8Tag.lean) covers truncated input.
+
+From the repository root after setup, find the two guarded source files in the isolated nightly:
+
+```bash
+tools="$PWD/.evidence/verify-clankermux-rust"
+sysroot=$(RUSTUP_HOME="$tools/rustup" rustup run "$(cat "$tools/nightly")" rustc --print sysroot)
+sha256sum "$sysroot"/lib/rustlib/src/rust/library/core/src/str/{lossy,validations}.rs
+```
+
+Compare [chunk.py](chunk.py) and the generated utf8step.rs with those files. The projection starts the count at zero, turns each `break` into a count and failure flag and extracts two lead/second-byte matches as predicates. [The step proof](Utf8Advance.lean) checks every byte tuple. Lean supplies the width from the extracted table and zero for missing lookahead. In a scratch copy, lower the E0 second-byte floor from A0 to 80. Refresh only the file guard and check that Utf8Width.second fails. Change the loop to append one replacement per rejected byte and check that Utf8Width.suffix fails.
+
+To retry the library calls, extract wrappers with `--include core::str::lossy::_::next` or `--include alloc::string::_::from_utf8_lossy`. The pinned tools leave both calls external. With `--include alloc::string::_::from_utf8`, Aeneas fails in `alloc/src/raw_vec/mod.rs:627`. The proof excludes Rust iteration, unsafe slicing, allocation, strict decoding and source identity with the release compiler.
 
 Check Charges.llbc and ChargeValues.llbc against the same source. Aeneas fails on the byte-to-char cast in the table initializer and rejects a constant array when Charon evaluates it. [charges.py](charges.py) takes the 256 values from the second, evaluated extraction. The first keeps that table opaque but translates the actual closure and calls to map and sum. Check both default dispatches in Charges.llbc: map on str::Bytes and sum on Map. [The byte iterator](Charges/FunsExternal.lean) supplies every byte in order. [The shared model](Library.lean) runs the closure and sums with checked addition. Nonnegative totals fit regardless of summation order. The scalar helper model sums the extracted byte costs on UTF-8. Keep the exhaustive comparison of proto::json_char_len and compact Serde with V2.Json. That is a check, not a proof of Rust's char match.
 
