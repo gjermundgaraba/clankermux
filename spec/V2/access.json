@@ -39,4 +39,5 @@
   "too_slow",
   "cancelled",
   "scope_unavailable",
-  "internal"]}
+  "internal"],
+ "ackable": ["done", "error"]}

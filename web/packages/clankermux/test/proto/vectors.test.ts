@@ -2,22 +2,49 @@ import { expect, expectTypeOf, test } from "vitest";
 
 import vectors from "../../../../../crates/proto/vectors/frames.json";
 import limits from "../../../../../crates/proto/vectors/limits.json";
+import access from "../../../../../spec/V2/access.json";
+import frameRules from "../../../../../spec/V2/frames.json";
+import header from "../../../../../spec/V2/header.json";
 import {
+  ACKABLE_ATTENTION_STATES,
   FrameError,
   FrameType,
   HEADER_LEN,
+  KEEPS_ATTACHMENT,
   StreamFramer,
+  VERSION,
   encodeFrame,
   parseFrame,
   parseOutput,
 } from "../../src/proto/index.ts";
-import type { CursorParams, Resume, Session } from "../../src/proto/index.ts";
+import type {
+  CursorParams,
+  Method,
+  Methods,
+  Resume,
+  Session,
+} from "../../src/proto/index.ts";
 import { vectors as messages } from "./messages.ts";
 
 type WaitCursor = (typeof messages)["params/wait"]["after"];
 expectTypeOf<CursorParams>().toExtend<WaitCursor>();
 expectTypeOf<Pick<Session, keyof WaitCursor>>().toExtend<WaitCursor>();
 expectTypeOf<Resume>().toExtend<(typeof messages)["open/full"]["resume"]>();
+
+expectTypeOf<Method>().toEqualTypeOf<keyof Methods>();
+expectTypeOf<FrameType>().toEqualTypeOf<
+  (typeof FrameType)[keyof typeof FrameType]
+>();
+expectTypeOf<number>().not.toExtend<FrameType>();
+
+test("protocol constants match the Lean exports", () => {
+  expect(VERSION).toBe(header.protocol);
+  expect(HEADER_LEN).toBe(header.length);
+  expect(KEEPS_ATTACHMENT.toSorted()).toEqual(
+    access.keepsAttachment.toSorted()
+  );
+  expect(ACKABLE_ATTENTION_STATES).toEqual(new Set(access.ackable));
+});
 
 function hex(s: string): Uint8Array {
   return Uint8Array.from(Buffer.from(s, "hex"));
@@ -35,6 +62,15 @@ test("frame types match the vector table", () => {
     Object.entries(FrameType).map(([name, value]) => [snake(name), value])
   );
   expect(table).toEqual(vectors.types);
+  const expected = frameRules.map(({ name, type }) => {
+    const key = name
+      .split("_")
+      .map((word) => word[0]! + word.slice(1).toLowerCase())
+      .join("");
+    return [key, type];
+  });
+  expect(Object.keys(FrameType)).toHaveLength(expected.length);
+  expect(FrameType).toStrictEqual(Object.fromEntries(expected));
 });
 
 test("frame vectors", () => {
