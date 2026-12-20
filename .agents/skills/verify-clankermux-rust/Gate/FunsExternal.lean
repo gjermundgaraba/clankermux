@@ -27,11 +27,34 @@ def std.hash.random.DefaultHasher.Insts.CoreHashHasher.write (_ : Unit) (_ : Sli
 def std.hash.random.RandomState.Insts.CoreHashBuildHasherDefaultHasher.build_hasher (_ : Unit) :
     Result Unit := fail .undef
 
-def std.collections.hash.map.HashMap.get {V S A H : Type}
-    (_ : core.cmp.Eq Std.U32) (_ : core.hash.Hash Std.U32) (_ : core.hash.BuildHasher S H)
-    (_ : core.borrow.Borrow Std.U32 Std.U32) (_ : core.hash.Hash Std.U32) (_ : core.cmp.Eq Std.U32)
-    (m : HashMap Std.U32 V S A) (k : Std.U32) :=
-  ok ((m.entries.find? fun e => e.1.val == k.val).map Prod.snd)
+def I64.Insts.CoreHashHash.hash {H : Type} (_ : core.hash.Hasher H) (_ : Std.I64) (_ : H) :
+    Result H := fail .undef
+
+namespace std.collections.hash.map.HashMap
+variable {K V S A H : Type}
+
+def clear (_ : HashMap K V S A) : Result (HashMap K V S A) := ok ⟨[]⟩
+
+def get [BEq K]
+    (_ : core.cmp.Eq K) (_ : core.hash.Hash K) (_ : core.hash.BuildHasher S H)
+    (_ : core.borrow.Borrow K K) (_ : core.hash.Hash K) (_ : core.cmp.Eq K)
+    (m : HashMap K V S A) (k : K) :=
+  ok ((m.entries.find? fun e => e.1 == k).map Prod.snd)
+
+def insert
+    (_ : core.cmp.Eq Std.I64) (_ : core.hash.Hash Std.I64) (_ : core.hash.BuildHasher S H)
+    (m : HashMap Std.I64 V S A) (k : Std.I64) (v : V) :
+    Result (Option V × HashMap Std.I64 V S A) :=
+  ok ((m.entries.find? fun e => e.1 == k).map Prod.snd,
+    ⟨(k, v) :: m.entries.filter fun e => e.1 != k⟩)
+
+def remove
+    (_ : core.cmp.Eq Std.I64) (_ : core.hash.Hash Std.I64) (_ : core.hash.BuildHasher S H)
+    (_ : core.borrow.Borrow Std.I64 Std.I64) (_ : core.hash.Hash Std.I64) (_ : core.cmp.Eq Std.I64)
+    (m : HashMap Std.I64 V S A) (k : Std.I64) :
+    Result (Option V × HashMap Std.I64 V S A) :=
+  ok ((m.entries.find? fun e => e.1 == k).map Prod.snd, ⟨m.entries.filter fun e => e.1 != k⟩)
+end std.collections.hash.map.HashMap
 
 def std.collections.hash.map.HashMap.values {K V S A : Type} (m : HashMap K V S A) :
     Result (Values K V) := ok ⟨m.entries.map Prod.snd⟩
@@ -109,3 +132,9 @@ def serde_json.value.Value.as_u64 (v : Value) : Result (Option Std.U64) :=
 
 def std.collections.hash.map.HashMapKVRandomStateGlobal.new (K V : Type) :
     Result (HashMap K V std.hash.random.RandomState alloc.alloc.Global) := ok ⟨[]⟩
+
+def std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+    (K V : Type) {S : Type} (_ : core.default.Default S) :
+    Result (HashMap K V S alloc.alloc.Global) := ok ⟨[]⟩
+
+def std.hash.random.RandomState.Insts.CoreDefaultDefault.default : Result std.hash.random.RandomState := ok ()

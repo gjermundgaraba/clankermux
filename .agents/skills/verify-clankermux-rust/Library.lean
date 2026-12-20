@@ -3,6 +3,9 @@ public import Aeneas
 @[expose] public section
 open Aeneas Aeneas.Std Result
 
+abbrev tokio.sync.oneshot.Sender (_ : Type) := Nat
+abbrev tokio.sync.oneshot.Receiver (_ : Type) := Nat
+
 abbrev core.time.Duration := Nat
 
 def core.time.Duration.from_millis (n : Std.U64) : Result core.time.Duration :=

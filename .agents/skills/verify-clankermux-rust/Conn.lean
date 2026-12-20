@@ -312,14 +312,14 @@ def forwarded (bytes : Slice Std.U8) : Routed → Prop
   | _ => True
 
 def slot (c : gate.Connection) (ch : Std.U32) : Channel :=
-  (c.channels.entries.find? fun e => e.1.val == ch.val).map
+  (c.channels.entries.find? fun e => e.1 == ch).map
     fun e => (e.2.id.val, Admission.handle e.2)
 
 theorem close (c : gate.Connection) (ch : Std.U32) :
     ∃ id, c.drop_close ch = ok id ∧ id.map (·.val) = live (slot c ch) := by
   rw [Connection.drop_close, Admission.onChannel, bind_ok]
   unfold slot
-  cases c.channels.entries.find? (fun e => e.1.val == ch.val) with
+  cases c.channels.entries.find? (fun e => e.1 == ch) with
   | none => exact ⟨none, rfl, rfl⟩
   | some pair =>
     rcases pair with ⟨_, i, r, w, e, t⟩
@@ -600,8 +600,9 @@ def peer : gate.proto.message.Hello :=
   ⟨2#u32, ⟨"cli", "2"⟩, none, ⟨Slice.from [] (by simp)⟩⟩
 
 def hi := V2.Payload.helloObject (hello peer)
-def list := V2.Payload.requestObject 7 "list" (.obj [])
-def request : Admission.Request := ⟨7#i64, "list", observe (.obj [])⟩
+def listParams : V2.Json := .obj []
+def request : Admission.Request := ⟨7#i64, "list", observe listParams⟩
+def list := V2.Payload.requestObject request.id.val request.method listParams
 
 def utf8 (j : V2.Json) := j.compact.toByteArray.data.toList.map UInt8.toBitVec
 
@@ -612,7 +613,7 @@ def packet (k : V2.FrameKind) (j : V2.Json) (fits : (utf8 j).length ≤ 1024) : 
     scalar_tac)
 
 private theorem lengths : (utf8 hi).length = 69 ∧ (utf8 list).length = 36 := by
-  simp [utf8, hi, list, V2.Payload.helloObject, V2.Payload.requestObject, V2.Payload.peerObject,
+  simp [utf8, hi, list, listParams, request, V2.Payload.helloObject, V2.Payload.requestObject, V2.Payload.peerObject,
     hello, peer, V2.Json.compact, V2.protocolVersion, V2.Json.quoted, V2.Json.escaped]
   decide +kernel
 
@@ -685,7 +686,7 @@ theorem helloList :
       rw [hh', control, lengths.2] at action
       have small : Admission.bounded c request := by
         refine ⟨by simp [request, U32.max_eq]; decide +kernel, scope, ?_⟩
-        simp [request, observe, Admission.sessionField, Admission.small]
+        simp [request, listParams, observe, Admission.sessionField, Admission.small]
       obtain ⟨okRoute, result, sent, exactBody, approved⟩ :=
         dispatch action (by intro q eq; cases eq; exact small)
       rw [access] at approved projected
