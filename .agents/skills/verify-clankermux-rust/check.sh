@@ -224,12 +224,12 @@ audit() {
           $claim == V2.StreamSource.exampleSignal || $claim == V2.Launch.parkable ||
           $claim == V2.Lifecycle.plain || $claim == V2.Lifecycle.created || $claim == V2.Lifecycle.hidden ||
           $claim == V2.Read.defaults || $claim == Rendezvous.sameFrame ||
-          $claim == V2.Writer.interrupted || $claim == V2.Writer.Traffic.run ||
+          $claim == V2.Serve.tie || $claim == V2.Writer.interrupted || $claim == V2.Writer.Traffic.run ||
           $claim == Admission.errorName || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
-    elif [[ $claim == ActivationProof.actions || $claim == OpenProof.grow || $claim == V2.Activation.deferred ||
+    elif [[ $claim == WriterServeProof.distinctHandles || $claim == ActivationProof.actions || $claim == OpenProof.grow || $claim == V2.Activation.deferred ||
           $claim == V2.Opening.expired || $claim == V2.Opening.noReport ||
           $claim == V2.Read.rejoinLines || $claim == ReadCharges.table ||
           $claim == Wait.SameArm.preserves || $claim == V2.Wait.exitWins || $claim == V2.Wait.floorBound ||
@@ -295,7 +295,7 @@ audit() {
           $claim == InputProof.overflow || $claim == InputProof.notRunning ||
           $claim == InputProof.stateFields || $claim == InputProof.unitFields || $claim == InputProof.distinctCallbacks ]]; then
       axioms="propext"
-    elif [[ $claim == OpenProof.attached || $claim == V2.Activation.fabricated || $claim == V2.Opening.future ||
+    elif [[ $claim == V2.Serve.urgent || $claim == WriterServeProof.bootstrap || $claim == OpenProof.attached || $claim == V2.Activation.fabricated || $claim == V2.Opening.future ||
           $claim == V2.Opening.Registry.distinct || $claim == V2.Opening.Registry.live || $claim == V2.Opening.Registry.unique ||
           $claim == V2.Command.Observed.missedRetained ||
           $claim == V2.Read.longestSuffix || $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
@@ -399,9 +399,12 @@ mkdir SnapshotTransfer
 cp "$skill"/SnapshotTransfer/{TypesExternal,FunsExternal}.lean SnapshotTransfer/
 cp "$skill/SnapshotTransferProof.lean" .
 python3 "$skill/SnapshotTransfer.py"
+python3 "$skill/WriterServe.py"
 extract SnapshotTransfer \
   --start-from crate::boundary --opaque crate::snapshot::ready_end --start-from crate::advertise --start-from crate::_::delay \
   --include core::option::_::branch --include core::bool::_::then_some \
+  --start-from crate::_::before_pull --start-from crate::_::after_pull --start-from crate::_::gap_frame \
+  --start-from crate::_::received --start-from crate::boot_result --start-from crate::before_chunk \
   --start-from crate::_::begin --start-from crate::_::send_snapshot_chunk \
   --start-from crate::_::charge --start-from crate::_::priority \
   --opaque crate::_::note_finished --include core::option::_::is_some_and -- \
@@ -1022,6 +1025,16 @@ translate Queue TypesExternal Types FunsExternal Funs
 audit InputProof V2.Input.{bounded,receiverGone,overlap} InputProof.{unitFields,distinctCallbacks,stateFields} \
   InputProof.{notRunning,overflow,offer,bridge,queue,inactive,receiverGone}
 
+cp "$skill"/{WriterServeProof,Preflight,Together,Threshold,Closed,WriterRecovery,Pause}.lean .
+audit WriterServeProof V2.Serve.{urgent,loss,tie,interrupted} \
+  WriterServeProof.{gate,branch,winner,allowed,afterOffer,recoveryGate,restart,chunkGate,bootstrap,interrupted}
+audit Preflight WriterServeProof.{preflight,timely,echo,dispatch,awake}
+audit Together WriterServeProof.{follow,turn}
+audit Threshold WriterServeProof.Example.{exited,threshold}
+audit Closed WriterServeProof.{refused,exhausted,closedDrain}
+audit WriterRecovery WriterServeProof.{missed,distinctHandles,observedPrefix,recoverLive,Example.repeated}
+audit Pause WriterServeProof.pauseBefore
+
 extract WriteTurn --start-from crate::write_input --opaque crate::_::ready --opaque crate::Key -- \
   --crate-type lib --edition 2024 -Dwarnings pty_writer.rs
 translate WriteTurn TypesExternal Types FunsExternal Funs
@@ -1229,7 +1242,10 @@ import Publish
 import CleanBridge
 import OpeningExample
 import PublicationRetirement
-import InputProof
+import Threshold
+import Closed
+import Pause
+import Preflight
 import WriteProof
 import ChannelExample
 import ChannelSend
