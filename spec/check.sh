@@ -49,7 +49,7 @@ rules=(
   Withdrawal CloseSave
   ErrorJson Discovery Writing Dispatch
   CallErrors
-  PayloadFields SessionShape
+  Param PayloadFields SessionShape
   ReadReply ReadDriver ReadFailure ReadJson ReadShape TailJson TailShape
   Instances FirstBad
 )
