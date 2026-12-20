@@ -1,11 +1,10 @@
 module
 public import History.Types
 @[expose] public section
-open Aeneas Aeneas.Std Result entry
+open Aeneas Aeneas.Std Result Saved
 noncomputable section
 
 namespace alloc.collections.vec_deque
-def VecDeque.iter {T A : Type} (q : VecDeque T A) : Result (iter.Iter T) := ok q.items
 def VecDeque.Insts.CoreConvertFromVec.from {T : Type} (A : Type)
     (v : alloc.vec.Vec T) : Result (VecDeque T A) := ok ⟨v.val, 0⟩
 def iter.Iter.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorSharedT.next_back

@@ -126,6 +126,7 @@ translate() {
   shift
   local namespace=()
   if [[ $model == OptimizedWire ]]; then namespace=(-namespace Optimized); fi
+  if [[ $model == History ]]; then namespace=(-namespace Saved); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${namespace[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
@@ -150,7 +151,7 @@ audit() {
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
-    elif [[ $claim == V2.Read.scrollbackOnly || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
+    elif [[ $claim == V2.Read.scrollbackOnly || $claim == V2.Command.latest || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
           $claim == V2.ErrorCode.keeps_iff || $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
           $claim == V2.Log.known || $claim == V2.Log.incompleteRecord || $claim == V2.Log.zeroBytes ||
           $claim == V2.Log.unsavedSignal || $claim == V2.Log.fullWindow || $claim == V2.Log.invalidFirst ||
@@ -392,8 +393,7 @@ audit Pending V2.Pending.winner V2.Pending.inactive V2.Pending.completed V2.Pend
 printf 'import Pending\nimport Conn\nimport Reconnect\nimport StreamProof\nimport Decode\nimport Output\n' | lean -DwarningAsError=true --stdin
 
 mkdir History
-cp "$skill/History/FunsExternal.lean" History/
-cp Model/TypesExternal.lean History/
+cp "$skill"/History/{TypesExternal,FunsExternal}.lean History/
 cp "$skill/Commands.lean" .
 echo 'mod history;' > commands-entry.rs
 extract History \
@@ -405,7 +405,9 @@ extract History \
   --crate-name entry --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" commands-entry.rs
 translate History TypesExternal Types FunsExternal Funs
 audit Commands History.current History.currentOutput History.currentNone History.allCommands \
-  History.loadCommands History.allAfterLoad History.restoredCurrent History.Example.selection
+  History.loadCommands History.allAfterLoad History.restoredCurrent History.Example.selection \
+  V2.Command.latest History.currentV2 History.persistV2 History.Example.projected
+printf 'import Commands\nimport StreamProof\n' | lean -DwarningAsError=true --stdin
 
 mkdir Log
 cp "$skill"/Log/{TypesExternal,FunsExternal}.lean Log/
