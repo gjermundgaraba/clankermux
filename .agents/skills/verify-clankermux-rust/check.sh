@@ -699,6 +699,7 @@ cp "$skill"/Delivery/{TypesExternal,FunsExternal}.lean Delivery/
 cp "$skill"/DetachProof.lean .
 python3 "$skill/route.py"
 extract Delivery --start-from crate::route --include proto::frame::_::eq --include proto::frame::HEADER_LEN \
+  --include core::option::_::branch --include core::bool::_::then_some \
   --opaque crate::_::json --opaque crate::serde_json --opaque crate::decode_object --opaque crate::Oracle \
   --opaque crate::Loss --opaque crate::Decode --include proto::message::KEEPS_ATTACHMENT \
   --include proto::message::_::eq --include core::option::_::replace --include core::option::_::as_ref -- \

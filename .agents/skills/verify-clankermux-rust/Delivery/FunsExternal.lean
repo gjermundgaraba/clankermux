@@ -43,14 +43,6 @@ def core.str.converts.from_utf8 (s : Slice Std.U8) :
     Result (core.result.Result Str core.str.error.Utf8Error) :=
   ok (if (String.fromUTF8? (bytes s)).isSome then .Ok s else .Err ())
 
-def core.option.Option.Insts.CoreOpsTry_traitTry.branch {T : Type} (v : Option T) :
-    Result (core.ops.control_flow.ControlFlow (Option Never) T) := match v with
-  | none => ok (.Break none)
-  | some x => ok (.Continue x)
-
-def core.bool.Bool.then_some {T : Type} (b : Bool) (v : T) : Result (Option T) :=
-  ok (if b then some v else none)
-
 def decode_object (s : Slice Std.U8) (o : Decode) : Result (core.result.Result Ending Unit) :=
   ok (match o s with | none => .Err () | some (r,m) => .Ok ⟨r,m⟩)
 
