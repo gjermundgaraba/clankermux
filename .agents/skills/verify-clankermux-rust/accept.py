@@ -35,7 +35,7 @@ for piece in pieces:
     before, rest = rest.split(piece, 1)
     context.append(before)
 digest = sha256("\0".join([*context, rest, conn]).encode()).hexdigest()
-if digest != "e107428da0a8b56b03cb198e65dd4514d663a84f7e4f1dcd7b614d3535ba56e9":
+if digest != "63af3713a3d574c1409a8da6dd33ccde13bd21108f0acbde083623acd75bc345":
     raise SystemExit("Review native cursor writers, parsed inputs and excluded operations " + digest)
 
 Path("accept.rs").write_text(

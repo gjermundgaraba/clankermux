@@ -20,7 +20,7 @@ mkdir -p "$out/V2"
 export LEAN_PATH=$out
 rules=(
   Finality Limits Wire Output Decoder
-  Wait
+  Wait Command
   Stream
   Journal
   Errors Access
@@ -30,6 +30,7 @@ rules=(
   Json Payload
   Read
   Connection ControlJson
+  Pending
 )
 for rule in "${rules[@]}"; do
   lean -DwarningAsError=true -o "$out/V2/$rule.olean" "V2/$rule.lean"

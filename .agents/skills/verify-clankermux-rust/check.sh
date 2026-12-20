@@ -51,6 +51,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/snapshot.py"
   sha256sum *.rs proto/*.rs vectors/messages.json | tee sources
   python3 "$skill/gate.py"
+  python3 "$skill/pending.py"
   python3 "$skill/accept.py"
   python3 "$skill/session.py"
   python3 "$skill/turn.py"
@@ -125,6 +126,7 @@ translate() {
   shift
   local namespace=()
   if [[ $model == OptimizedWire ]]; then namespace=(-namespace Optimized); fi
+  if [[ $model == History ]]; then namespace=(-namespace Saved); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${namespace[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
@@ -151,10 +153,13 @@ audit() {
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
-    elif [[ $claim == V2.Read.scrollbackOnly || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
+    elif [[ $claim == V2.Read.scrollbackOnly || $claim == V2.Command.latest || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
           $claim == V2.ErrorCode.keeps_iff || $claim == V2.validStream_of_exitIsFinal || $claim == V2.FrameKind.listed ||
           $claim == V2.Log.known || $claim == V2.Log.incompleteRecord || $claim == V2.Log.zeroBytes ||
           $claim == V2.Log.unsavedSignal || $claim == V2.Log.fullWindow || $claim == V2.Log.invalidFirst ||
+          $claim == V2.Pending.winner || $claim == V2.Pending.inactive || $claim == V2.Pending.completed ||
+          $claim == V2.Pending.persists || $claim == V2.Pending.noLateReply ||
+          $claim == V2.Pending.sameSession || $claim == V2.Pending.plain || $claim == V2.Pending.armed ||
           $claim == V2.Connection.scopeAdvertised || $claim == V2.Connection.closeDoesNotWrite ||
           $claim == V2.Connection.overflowStops || $claim == V2.Connection.timeoutFirst || $claim == V2.Connection.timerDisabled ||
           $claim == V2.Log.noResult || $claim == V2.MarkerFile.publication || $claim == V2.MarkerFile.recovered ||
@@ -344,9 +349,15 @@ lean -DwarningAsError=true --run Chars.lean > chars.bin
 
 mkdir Gate
 cp "$skill"/Gate/{TypesExternal,FunsExternal}.lean Gate/
-cp "$skill"/{Access,Conn}.lean .
+cp "$skill"/{Access,Conn,Pending}.lean .
 json=$(metadata serde_json)
 extract Gate \
+  --start-from crate::first --start-from crate::disconnect --start-from crate::schedule \
+  --start-from crate::inspected --include core::option::_::take \
+  --start-from crate::fresh --start-from crate::_::clear --start-from crate::register \
+  --start-from crate::finish --start-from crate::cancelling --start-from crate::arm_send \
+  --start-from crate::follow_ticket --start-from crate::wait_ticket --start-from crate::sent \
+  --start-from crate::after_queue --start-from crate::after_write --include core::option::_::as_ref \
   --start-from crate::_::deadline --start-from crate::_::read \
   --start-from crate::_::start --start-from crate::_::hello --start-from crate::_::route \
   --start-from crate::_::drop_close --start-from crate::_::envelope \
@@ -380,11 +391,16 @@ audit Conn V2.Connection.scopeAdvertised V2.Connection.versionFirst V2.Connectio
   Rendezvous.outcome Rendezvous.envelope Rendezvous.gateFields Rendezvous.close Rendezvous.receive \
   Rendezvous.sameFrame Rendezvous.parsedRoute Rendezvous.decodedRoute Rendezvous.handshakeThenRequest \
   Rendezvous.Example.helloList Rendezvous.requestHead Rendezvous.welcome Rendezvous.deadline Rendezvous.readFrame Rendezvous.startDefaults
-printf 'import Conn\nimport Reconnect\nimport StreamProof\nimport Decode\nimport Output\n' | lean -DwarningAsError=true --stdin
+audit Pending V2.Pending.winner V2.Pending.inactive V2.Pending.completed V2.Pending.persists \
+  V2.Pending.noLateReply V2.Pending.reuse V2.Pending.plain V2.Pending.armed Ticket.initial Ticket.clear \
+  Ticket.register Ticket.finish Ticket.cancel Ticket.canceledCannotWin Ticket.cancelling Ticket.reuse \
+  Ticket.queue Ticket.acknowledged Ticket.launch Ticket.arm Ticket.waited Ticket.stopped \
+  Ticket.acknowledgedAfterCancel Ticket.sendReuse V2.Pending.sameSession V2.Pending.plainOutstanding \
+  Ticket.schedule Ticket.chain Ticket.exhausted Ticket.isolated Ticket.blocked
+printf 'import Pending\nimport Conn\nimport Reconnect\nimport StreamProof\nimport Decode\nimport Output\n' | lean -DwarningAsError=true --stdin
 
 mkdir History
-cp "$skill/History/FunsExternal.lean" History/
-cp Model/TypesExternal.lean History/
+cp "$skill"/History/{TypesExternal,FunsExternal}.lean History/
 cp "$skill/Commands.lean" .
 echo 'mod history;' > commands-entry.rs
 extract History \
@@ -396,7 +412,9 @@ extract History \
   --crate-name entry --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" commands-entry.rs
 translate History TypesExternal Types FunsExternal Funs
 audit Commands History.current History.currentOutput History.currentNone History.allCommands \
-  History.loadCommands History.allAfterLoad History.restoredCurrent History.Example.selection
+  History.loadCommands History.allAfterLoad History.restoredCurrent History.Example.selection \
+  V2.Command.latest History.currentV2 History.persistV2 History.Example.projected
+printf 'import Commands\nimport StreamProof\n' | lean -DwarningAsError=true --stdin
 
 mkdir Log
 cp "$skill"/Log/{TypesExternal,FunsExternal}.lean Log/
@@ -449,7 +467,7 @@ audit SnapshotTransferProof \
   V2.SnapshotTransfer.{scanBounds,Started.frontier,During.conserves,Complete.conserves,InFlight.interrupt,Complete.interrupt} \
   SnapshotTransferProof.{wireBytes,scan,ready,priority,charge,chargedPriority,inactive,delay,boundary,advertise,start,chunk} \
   SnapshotTransferProof.{liveBatch,Served.follows,progress,complete,Example.history,Example.truncated,Example.urgent}
-printf 'import Conn\nimport StreamProof\nimport Record\nimport Payload\nimport Search\nimport Subscription\nimport Reconnect\nimport SnapshotTransferProof\n' | lean -DwarningAsError=true --stdin
+printf 'import Pending\nimport Conn\nimport StreamProof\nimport Record\nimport Payload\nimport Search\nimport Subscription\nimport Reconnect\nimport SnapshotTransferProof\n' | lean -DwarningAsError=true --stdin
 
 mkdir Life
 cp "$skill"/Life/*External.lean Life/
