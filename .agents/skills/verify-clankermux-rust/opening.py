@@ -42,10 +42,15 @@ invoke = """        match attach::open(
             &session,
         ) {"""
 finish = one(fn, r"^        match attach::open\(.*?^        }$")
+withdraw = one(block, r"if let Some\(previous\) = (self\.channels\.remove\(.*?\)) \{")
+restore = one(block, r"self\.channels\.insert\([^;]+;")
+store = one(finish, r"self\.channels\.insert\([^;]+;")
+retain = one(fn, r"self\.channels\s*\.retain\([^;]+;")
+predicate = ok(retain, "self.channels\n            .retain(", "retain_table(&mut self.channels, ")
 finish = ok(finish, invoke, "        match verdict {")
 finish = ok(finish, "self.channels.insert(channel, handle);", "Decision::Insert(channel, handle)")
 finish = ok(finish, "self.writer.error(", "Decision::Error(")
-ordered(fn, block, "self.channels\n            .retain(", stop, decode,
+ordered(fn, block, retain, stop, decode,
         "if let Some(session) = self.access.session()", "open.read_only = true;",
         viewport, lookup, "let hello = self.hello.as_ref()", engine, invoke)
 ordered(full, "let resume = open", "let id = NEXT_ID.fetch_add(", "let mut s = session.lock()",
@@ -250,4 +255,28 @@ fn finish(channel: u32, verdict: Result<Handle, (proto::ErrorCode, String)>) -> 
 """)
 
 with Path("gate.rs").open("a") as gate:
-    gate.write("\nmod opened;\nmod registry_ids;\n")
+    gate.write(f"""
+mod opened;
+mod registry_ids;
+fn retain_table(table: &mut HashMap<u32, Handle>, keep: impl Fn(&u32, &Handle) -> bool) {{
+    table.retain(|k, h| keep(k, h))
+}}
+
+impl Connection {{
+    fn withdraw(&mut self, channel: u32) -> Option<Handle> {{
+        {withdraw}
+    }}
+
+    fn restore(&mut self, channel: u32, previous: Handle) {{
+        {restore}
+    }}
+
+    fn collect(&mut self) {{
+        {predicate}
+    }}
+
+    fn store_handle(&mut self, channel: u32, handle: Handle) {{
+        {store}
+    }}
+}}
+""")
