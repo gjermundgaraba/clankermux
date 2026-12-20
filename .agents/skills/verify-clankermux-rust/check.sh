@@ -132,6 +132,7 @@ extract Model \
   --start-from crate::opening::_::decode --start-from crate::opening::_::validate --start-from crate::opening::_::reserve \
   --start-from crate::opening::capacity --start-from crate::opening::report --start-from crate::opening::_::send_attached \
   --start-from crate::opening::register --start-from crate::opening::offer --start-from crate::opening::_::start \
+  --start-from crate::activation::_::withdraw --start-from crate::activation::fields --start-from crate::activation::summary \
   --start-from crate::activation::begin --start-from crate::activation::_::commit_chunk --start-from crate::activation::_::after --start-from crate::activation::last \
   --start-from crate::snapshot_capture::cache_hit --start-from crate::snapshot_capture::after_insert \
   --start-from crate::snapshot_capture::normalized \
@@ -232,6 +233,7 @@ audit() {
           $claim == V2.Carrier.timeout || $claim == V2.Carrier.explicit || $claim == V2.Carrier.needsAddress ||
           $claim == V2.Channel.endRace ||
           $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
+          $claim == V2.Withdrawal.removed || $claim == Sizing.eqID ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
           $claim == ReportProof.projection || $claim == Observed.reasonProjection ||
@@ -307,6 +309,8 @@ audit() {
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
           $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
           $claim == V2.StreamSource.resizeBatch ||
+          $claim == V2.Withdrawal.after || $claim == V2.Withdrawal.hidden || $claim == V2.Withdrawal.other ||
+          $claim == V2.Withdrawal.rejectedCapture || $claim == Sizing.dropOwner ||
           $claim == V2.AttachmentEnd.oneWinner || $claim == V2.AttachmentEnd.automaticGrace ||
           $claim == V2.AttachmentEnd.grace || $claim == V2.AttachmentEnd.alreadyRemoved ||
           $claim == V2.AttachmentEnd.rejoin ||
@@ -380,6 +384,7 @@ audit() {
           $claim == V2.Payload.describeSubset || $claim == V2.StreamExample.reconnect || $claim == V2.Client.charged ||
           $claim == V2.StreamExample.due || $claim == StreamProof.bytes_preserved ||
           $claim == StreamProof.genuine || $claim == StreamProof.observe ||
+          $claim == V2.Withdrawal.pendingWrite || $claim == V2.Withdrawal.suppress || $claim == Withdrawal.winner || $claim == Sizing.ownerEq ||
           $claim == V2.Size.noReports || $claim == Sizing.consume ||
           $claim == V2.Wait.grows || $claim == Wait.Active.shifted ||
           $claim == Wait.lifting || $claim == Wait.liftingMax || $claim == Wait.liftingMin ||
@@ -614,6 +619,7 @@ audit Tail Tail.fresh Tail.plainPredicate Tail.plain Tail.window Tail.Example.be
 audit Viewport Viewport.smallest Viewport.chooseSize Viewport.Example.reports
 audit Size V2.Size.smallest_iff V2.Size.noReports V2.Size.ownerAfterReport V2.Size.ownerAfterClose \
   V2.Size.noResize V2.Size.coalesce V2.Size.reuseTimer V2.Size.oneWake V2.Size.afterClose V2.Size.twoMarkers \
+  Sizing.eqID Sizing.ownerEq Sizing.dropOwner \
   Sizing.checkSize Sizing.checkResize Sizing.explicitSize Sizing.recordViewport Sizing.coalesced \
   Sizing.consume Sizing.submitted Sizing.delayed Sizing.selection Sizing.setPolicy Sizing.close Sizing.applyReport Sizing.parked Sizing.exited
 audit Resize Resize.cellValue Resize.resizeTo Resize.noProcess Resize.marker Resize.reportMarker Resize.closeWake Resize.Example.afterClose
@@ -1400,6 +1406,15 @@ audit SaveCaptureProof V2.SaveCut.sameCut V2.SaveCut.attempted V2.SaveCut.before
   SaveCapture.returned SaveCapture.ready SaveCapture.requested SaveCapture.noLive SaveCapture.abort \
   SaveCapture.rejected SaveCapture.Example.removed
 
+cp "$skill"/{Withdrawal,CloseEvents,LastViewer,Retirement,WithdrawalExample}.lean .
+audit Withdrawal V2.Withdrawal.{after,candidate,left,others,noResize,removed,suppress} \
+  Withdrawal.{start,last,rows,withdraw,announcement}
+audit CloseEvents Withdrawal.{errorTag,winner,received,settled,resized}
+audit LastViewer Withdrawal.{requested,handoff}
+audit Retirement V2.Withdrawal.{hidden,other,pendingWrite,rejectedCapture} \
+  Withdrawal.{remove,afterRetirement,removedSave,stopping,Example.erase}
+audit WithdrawalExample Withdrawal.Example.{single,smallerLeaves}
+
 mkdir Recovery
 cp "$skill"/Recovery/*.lean Recovery/
 cp "$skill/Recovery.lean" .
@@ -1536,6 +1551,8 @@ import OutputLog
 import Launch
 import Shutdown
 import SaveCaptureProof
+import Retirement
+import WithdrawalExample
 import RestartExample
 import IdentityRestore
 import PagesDispatch

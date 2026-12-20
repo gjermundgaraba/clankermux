@@ -82,7 +82,7 @@ private theorem reports (xs : List Attachment) :
     (xs.map viewer).filterMap V2.Size.Viewer.viewport = (xs.filterMap Attachment.viewport).map cells := by
   simp [List.filterMap_map, List.map_filterMap, Function.comp_def, viewer]
 
-private theorem eqID (x y : Std.U64) : x.val = y.val ↔ x = y :=
+theorem eqID (x y : Std.U64) : x.val = y.val ↔ x = y :=
   ⟨UScalar.eq_of_val_eq, fun h => congrArg UScalar.val h⟩
 
 theorem selection (s : Session) (current : proto.message.Size) (cols rows : Std.U16) (src : Source) :
@@ -195,12 +195,12 @@ def running (s : Session) : Bool :=
   | .Live _ => s.exited_at.isNone
   | .Parked _ => false
 
-private theorem ownerEq (o : Option Std.U64) (id : Std.U64) :
+theorem ownerEq (o : Option Std.U64) (id : Std.U64) :
     core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU64 o (some id) =
       ok (decide (o = some id)) := by
   cases o <;> simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq]
 
-private theorem dropOwner (o : Option Std.U64) (id : Std.U64) :
+theorem dropOwner (o : Option Std.U64) (id : Std.U64) :
     (if o = some id then none else o).map UScalar.val =
       if o.map UScalar.val = some id.val then none else o.map UScalar.val := by
   cases o <;> simp [apply_ite (Option.map _), eqID]

@@ -236,7 +236,14 @@ theorem removed (io : os.Sys) :
       p.key = ⟨"s", 88⟩ ∧ p.revision = 7 ∧ p.ordinal = 2 ∧ p.generation = 12 ∧
       p.file.session.cursor = ⟨13,4⟩ ∧ p.file.session.exit = some (.code 7) ∧
       p.file.session.label = "new" ∧ a.after.state.terminal.gone = true ∧
-      x.state.schedule.started = some 10 ∧ a.after.state.lastGeneration = 12 := by
+      x.state.schedule.started = some 10 ∧ a.after.state.lastGeneration = 12 ∧
+      a.sys = io ∧ a.root = ["sessions"] ∧
+      x.state.lastGeneration = 11 ∧ a.millis.val = 9 ∧ x.state.slot = V2.Lifecycle.standalone 88 ∧
+      ∃ current : lifecycle.Session, current.id = x.state.key.id ∧ current.removed = false ∧
+        Life.terminal current = x.state.terminal ∧ a.after.terminal = {current with removed := true} ∧
+        a.after.state = {x.state with
+          slot := V2.Lifecycle.vacant
+          terminal := {x.state.terminal with removed := true}, lastGeneration := 12} := by
   obtain ⟨stream, r⟩ := FrameExample.history
   let live : entry.pages.Live := ⟨none, ⟨100#u16, 24#u16, "caption", "/"⟩, stream⟩
   let page : entry.pages.Session :=
@@ -284,7 +291,8 @@ theorem removed (io : os.Sys) :
   have exactImage : image 15 x.shape (raw bytes) := ⟨rfl, rfl, rfl⟩
   obtain ⟨_, _, next, insert, _, _, issue⟩ :=
     act.2 q bytes 3#usize (RecentProof.empty ..) fresh exactImage
-  exact ⟨x, a, next, insert, issue, rfl, rfl, rfl, rfl, cursor, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨x, a, next, insert, issue, rfl, rfl, rfl, rfl, cursor, rfl, rfl, rfl, rfl, rfl,
+    rfl, rfl, rfl, rfl, rfl, session, rfl, rfl, rfl, rfl, rfl⟩
 
 end Example
 end SaveCapture
