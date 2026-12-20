@@ -211,7 +211,8 @@ audit() {
   for claim in "$@"; do
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
-    if [[ $claim == OpenProof.fields || $claim == V2.Opening.Registry.wrap || $claim == V2.Payload.uniqueErrors ||
+    if [[ $claim == OpenProof.fields || $claim == V2.Opening.Registry.wrap ||
+          $claim == ReadProof.format || $claim == V2.Payload.uniqueErrors ||
           $claim == Wait.recordProjection ||
           $claim == V2.Publication.attentionChanged || $claim == V2.Publication.uniqueNames ||
           $claim == V2.Channel.endRace ||
@@ -297,6 +298,7 @@ audit() {
       axioms="propext"
     elif [[ $claim == V2.Serve.urgent || $claim == WriterServeProof.bootstrap || $claim == OpenProof.attached || $claim == V2.Activation.fabricated || $claim == V2.Opening.future ||
           $claim == V2.Opening.Registry.distinct || $claim == V2.Opening.Registry.live || $claim == V2.Opening.Registry.unique ||
+          $claim == ReadDispatch.format || $claim == ReadIndex.injective ||
           $claim == V2.Command.Observed.missedRetained ||
           $claim == V2.Read.longestSuffix || $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
           $claim == V2.Launch.commandValid || $claim == V2.Shutdown.admittedLaunches ||
@@ -1202,7 +1204,43 @@ cp "$skill/RecordText.lean" .
 audit RecordText V2.Recorded.complete V2.Recorded.short V2.Recorded.context V2.Recorded.countBound \
   Record.selectedText Record.composed Record.recordText Record.filterCount Record.selectedPlain Record.recordPlain
 
+mkdir Inspect
+cp "$skill"/Inspect/{TypesExternal,FunsExternal}.lean Inspect/
+cp "$skill"/{ReadIndex,ReadDispatch,ReadProof,ReadCall,ReadFormatter,ReadHelpers,ReadSender,ReadEffects,TailSender}.lean .
+cp "$skill/read-native.rs" .
+python3 "$skill/inspect.py"
+extract Inspect --start-from crate::read --opaque crate::Recent --opaque crate::_::get --opaque crate::_::insert \
+  --opaque 'crate::snapshot::*' --opaque crate::internal --include proto::message::_::eq --include core::tuple::_::eq \
+  --include proto::message::_::default --include core::option::_::unwrap_or_default --include proto::limits::cap -- \
+  --crate-type lib --crate-name inspect --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" "${args[@]}" observe.rs
+translate Inspect TypesExternal Types FunsExternal Funs
+audit ReadIndex V2.Read.{invalidFirst,parkedCommand,rendered,metadata,cached,keyFields,reuse,publish,failure} \
+  ReadIndex.{format,rows,stamp,same,law,injective,observed,query,publish}
+audit ReadDispatch ReadDispatch.{format,selected,invalid,lookup,missing,dispatch,writeback}
+audit ReadProof ReadProof.{metadata,last,partialScreen,route}
+audit ReadCall ReadProof.{charge,miss,serveCorrect,caps,format,read,afterQuery,inserted}
+cp "$skill/ReadCache.lean" .
+audit ReadCache ReadProof.CacheTrace.{built,saved,forRead,resident}
+audit ReadFormatter ReadProof.Formatter.terminal
+audit ReadHelpers ReadProof.{selection,replay,live,restored}
+audit ReadSender V2.Payload.{readFields,readShape} ReadProof.{sender,success,rejection,handlerFailure}
+audit ReadEffects ReadProof.{noInsert,rejectedRead}
+audit TailSender V2.Payload.{tailFields,recordedFields,pageTruncation,recordedPage,tailShape,recordedShape} \
+  TailCaller.outcome Record.outcome
+python3 "$skill/read-native.py"
+sha256sum observe.rs read-pair.rs Inspect.llbc >> sources
+rustc --edition 2024 -Dwarnings --crate-name read_native \
+  --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" \
+  --extern "serde_json=$json" --extern "serde_json=${json%.rmeta}.rlib" \
+  "${args[@]}" read-native.rs -o read-native
+./read-native read-fixture >read-native.log
+test "$(wc -l <read-native.log)" = 211
+
 lean -DwarningAsError=true --stdin <<'LEAN'
+import ReadSender
+import ReadCache
+import ReadEffects
+import TailSender
 import SendExample
 import OutputTurn
 import ParkedExample
