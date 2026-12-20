@@ -42,6 +42,7 @@ cp crates/server/src/{stream,attach,control,wait,vt,registry,session,commands,lo
 cp crates/server/src/connection.rs "$out/server-connection.rs"
 cp crates/server/src/read.rs "$out/server-read.rs"
 cp crates/client/src/{attachment,connection}.rs "$out/"
+cp crates/ghostty-vt/src/terminal.rs "$out/"
 cp crates/ghostty-vt/src/snapshot.rs "$out/native.rs"
 cp -R crates/proto/src "$out/proto"
 mkdir "$out/vectors"
@@ -60,6 +61,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/log.py"
   python3 "$skill/event.py"
   python3 "$skill/pages.py"
+  python3 "$skill/publication.py"
   python3 "$skill/read.py"
 )
 proto_hash=$(cd "$out" && sha256sum proto/*.rs vectors/messages.json | sha256sum | cut -d' ' -f1)
@@ -96,13 +98,21 @@ extract() {
 
 mkdir Model
 cp "$skill"/Model/{TypesExternal,FunsExternal}.lean Model/
-cp "$skill"/Pages*.lean .
+cp "$skill"/Pages*.lean "$skill"/Publication*.lean .
+cat "$skill/Publications/TypesExternal.lean" >> Model/TypesExternal.lean
+cat "$skill/Publications/FunsExternal.lean" >> Model/FunsExternal.lean
 extract Model \
   --include core::option::_::and_then \
   --start-from crate::pages::dispatch --opaque crate::pages::Codec \
   --opaque crate::pages::_::range --opaque crate::pages::_::find_row --opaque crate::pages::_::filter_map \
   --opaque crate::pages::_::clone --opaque crate::pages::serde_json::to_writer \
   --include core::option::_::cloned \
+  --start-from crate::journal::piece::write --start-from crate::journal::publication \
+  --opaque crate::journal::publication::_::get \
+  --include core::option::_::is_some_and \
+  --opaque crate::journal::publication::Slots \
+  --opaque crate::journal::publication::retain --opaque crate::journal::publication::literal \
+  --opaque crate::journal::publication::closed_text --opaque crate::journal::publication::error_text \
   --start-from crate::roots --start-from crate::plain::_::resolve \
   --start-from crate::plain::_::unscanned --include core::option::_::as_ref --opaque memchr::memmem::find \
   --start-from crate::plain::_::scan --start-from crate::plain::_::trim \
@@ -151,7 +161,8 @@ audit() {
   for claim in "$@"; do
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
-    if [[ $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
+    if [[ $claim == V2.Publication.attentionChanged || $claim == V2.Publication.uniqueNames ||
+          $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
           $claim == V2.MarkerFile.persisted ||
@@ -184,6 +195,11 @@ audit() {
           $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
           $claim == V2.Size.noResize || $claim == V2.Size.coalesce ||
           $claim == V2.SnapshotTransfer.During.conserves || $claim == SnapshotTransferProof.wireBytes ||
+          $claim == V2.Publication.catalog || $claim == V2.Publication.kindIndex ||
+          $claim == V2.Publication.exitThenRemoval || $claim == Publication.variant || $claim == Publication.discriminator ||
+          $claim == V2.Publication.classified || $claim == V2.Publication.ordered ||
+          $claim == V2.Publication.registrationOrder || $claim == V2.Publication.lateClose ||
+          $claim == V2.Publication.pieceBounds ||
           $claim == V2.StreamExample.skipped || $claim == V2.Journal.restart ||
           $claim == V2.Journal.once || $claim == V2.Journal.boundaries ]]; then
       axioms="propext"
@@ -203,6 +219,8 @@ audit() {
           $claim == Wait.runPredicate || $claim == Wait.retainPredicate ||
           $claim == V2.Pages.longest || $claim == V2.Pages.bounds ||
           $claim == V2.Pages.progress || $claim == V2.Pages.firstException ||
+          $claim == V2.Publication.afterRemoval || $claim == V2.Publication.bells ||
+          $claim == V2.Publication.complete ||
           $claim == Journal.nextNumbers || $claim == V2.Journal.longest ||
           $claim == V2.Journal.continuous || $claim == V2.Journal.replayBeforeLive ]]; then
       axioms="propext, Quot.sound"
@@ -342,6 +360,21 @@ audit PagesExample V2.fitting_le V2.truncate_le V2.maximal \
   Pages.list Pages.subscribe Pages.get Pages.inspect Pages.label Pages.defaultList \
   V2.Payload.pageSubscription V2.Payload.cursorSubscription V2.Pages.listPayload V2.Pages.subscriptionPayload \
   Pages.defaultSubscribe Pages.Example.defaultReplies Pages.Example.pageCut Pages.Example.edit
+
+audit Publication V2.Publication.kindIndex V2.Publication.catalog V2.Publication.uniqueNames \
+  V2.Publication.exitThenRemoval Publication.variant Publication.coverage \
+  V2.Publication.classified V2.Publication.ordered V2.Publication.registrationOrder \
+  V2.Publication.afterRemoval V2.Publication.attentionChanged V2.Publication.lateClose \
+  V2.Publication.bells Publication.lookup Publication.discriminator Publication.envelope \
+  Publication.fanOut Publication.commit Publication.suppress Publication.subscribeLive \
+  Publication.Example.firstLive Publication.Example.refusedReplay
+audit PublicationSources Publication.emitAll Publication.emitSession Publication.created Publication.ended \
+  Publication.opening Publication.closing Publication.announceStart Publication.fields Publication.announcement
+audit PublicationEffects V2.Publication.notification V2.Publication.bellWindow \
+  V2.Publication.reportBeforeAnnouncement Publication.callbacks Publication.coalesce Publication.effectStep Publication.flush
+audit PublicationOffsets V2.Publication.complete V2.Publication.pieceBounds V2.Publication.splitST \
+  V2.Publication.otherByte Publication.Offsets.resumed Publication.Offsets.held
+audit PublicationPieces Publication.Offsets.cut Publication.Offsets.boundaries Publication.Offsets.write
 
 audit Constants V2.Limits.outputRoom V2.Limits.controlFits V2.Limits.frameFits32 \
   Limits.defaults Limits.version Limits.header Limits.offset Limits.tail
@@ -579,6 +612,8 @@ audit Life \
   Life.{classify,endCall,releaseHeld,close,guards,ended,receiver,visible,observe,query,get,retain} \
   Life.{registerScreen,registerCommand,cancel,withdraw,removeNow,dispatch,afterRemoval}
 
+audit PublicationRetirement Publication.retirement Publication.lateChange
+
 mkdir Marker
 cp "$skill"/Marker/{TypesExternal,FunsExternal}.lean Marker/
 cp "$skill"/MarkerFile.lean .
@@ -623,9 +658,11 @@ import SnapshotTransferProof
 import Rows
 import ResizeControl
 import Life
+import PublicationRetirement
 import MarkerFile
 import OutputLog
 import PagesDispatch
+import PublicationPieces
 LEAN
 
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
@@ -638,6 +675,7 @@ cmp server-read.rs "$repo/crates/server/src/read.rs"
 cmp log.rs "$repo/crates/server/src/log.rs"
 cmp runner.rs "$repo/crates/server/src/registry/runner.rs"
 cmp commands.rs "$repo/crates/server/src/commands.rs"
+cmp terminal.rs "$repo/crates/ghostty-vt/src/terminal.rs"
 cmp session.rs "$repo/crates/server/src/session.rs"
 cmp registry.rs "$repo/crates/server/src/registry.rs"
 cmp wait.rs "$repo/crates/server/src/wait.rs"

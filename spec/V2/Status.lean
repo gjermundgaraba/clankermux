@@ -24,4 +24,13 @@ structure Attention where
   record : String
   deriving DecidableEq, Repr
 
+inductive StatusReason where
+  | report | clear | prompt | exit | restore | evicted | ack
+  deriving DecidableEq, Repr
+
+inductive StatusChange where
+  | changed (record : StatusRecord) (reason : StatusReason)
+  | removed (ids : List String) (reason : StatusReason)
+  deriving DecidableEq, Repr
+
 end V2
