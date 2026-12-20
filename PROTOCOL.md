@@ -357,9 +357,11 @@ processed and answered.
   server checks once more. Output visible at that final check can match
   even if it arrived after the deadline. This also applies to `send.wait`.
 
-  Records do not change once the stream has ended. A wait on `status`
-  alone that does not already hold there ends only with `timeout_ms`
-  or `cancel`.
+  After the stream ends, the program can no longer report status. For the
+  remaining records, `ack` can still set `seen` on a `done` or `error` record.
+  No other field of the record changes, and the mark does not count as
+  a new report. A wait for `status` alone that finds no match after exit
+  cleanup stays pending until timeout, cancellation or session removal.
   `timeout_ms` (none: no limit) ends the wait with reason `timeout`, a
   result, not an error. Fails with `no_such_session`, also when the
   session is removed while waiting, and with `not_running` when the

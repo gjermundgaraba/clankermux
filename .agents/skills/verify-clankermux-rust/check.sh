@@ -1014,7 +1014,7 @@ audit ReportProof V2.Program.replacement V2.Program.putOrder V2.Program.preserve
   V2.Program.reportBound ReportProof.update ReportProof.session ReportProof.cleanup \
   ReportProof.allowed ReportProof.prompt ReportProof.onExit ReportProof.initial ReportProof.projection
 audit AttentionProof V2.Program.segment V2.Program.winner V2.Program.inspectOrder V2.Program.reportSorted \
-  AttentionProof.slashParent AttentionProof.app AttentionProof.resolved AttentionProof.all \
+  V2.Program.resolvedAck AttentionProof.slashParent AttentionProof.app AttentionProof.resolved AttentionProof.all \
   AttentionProof.priority AttentionProof.lex AttentionProof.scoreOf AttentionProof.attention \
   V2.Program.Clock.store V2.Program.loadClock V2.Program.Clock.filter V2.Program.Clock.report \
   V2.Program.Clock.clean V2.Program.Clock.acknowledge V2.Program.Clock.complete \
@@ -1177,6 +1177,9 @@ for name in Resolve Selection Clock Remaining Outcome Fallback Observe Epoch Epo
   cp "$skill/$name.lean" .
   lean -DwarningAsError=true -o "$name.olean" "$name.lean"
 done
+cp "$skill/WaitAckRecord.lean" .
+audit WaitAckRecord V2.Program.AfterExit.stable V2.Program.AfterExit.noReport ProgramProof.exitRows \
+  V2.Wait.ackRecord Wait.ackRecord V2.Wait.Example.afterExit
 cp "$skill/RelockExample.lean" .
 audit RelockExample Wait.parkedMatch Wait.livePoll Wait.parkedPoll Wait.Example.{relockAgreement,relockMismatch}
 
@@ -1377,6 +1380,7 @@ import ReadEffects
 import TailSender
 import SendExample
 import WaitRunExample
+import WaitAckRecord
 import ParkedExample
 import RelockExample
 import WaitTickets

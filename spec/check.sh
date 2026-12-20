@@ -22,11 +22,11 @@ rules=(
   Finality Limits Settings Wire Output Decoder Client
   Wait Command Shell
   Stream
-  Journal Status Program Removal Report Attention Clock
+  Journal Status Program Removal Report Attention Clock RetainedReports
   Writer Traffic
   Errors Access
   Input Write
-  Lossy WaitMark WaitArm Decision WaitDriver WaitTrace
+  Lossy WaitMark WaitArm Decision WaitDriver WaitTrace WaitAckRecord
   SnapshotTransfer Serve
   Log SessionState Lifecycle MarkerFile Drain OutputLog StreamSource
   WaitGrowth WaitGrowthExample
