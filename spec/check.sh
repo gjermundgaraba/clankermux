@@ -36,7 +36,7 @@ rules=(
   Read Recent HistoryRows ReadText Last Tail Buffered Recorded TailRules
   Connection ControlJson Channel
   Carrier Listener Origin WebSocket Verdict
-  Detach
+  Detach Inbox ClientReply
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
   SnapshotCapture

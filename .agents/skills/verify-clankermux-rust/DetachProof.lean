@@ -187,11 +187,11 @@ theorem selected (k len : Std.U32) (v : Bytes) (o : Decode) (writer : Oracle) :
 
 def offered (id : Std.Usize) (k len : Std.U32) (v : Bytes) (tx : delivery.Reply) (o : Decode) (writer : Oracle)
     (accepts : Bool) :=
-  delivery.route ⟨⟨k, some (.Open ⟨id, tx⟩)⟩⟩ ⟨false, accepts⟩ (closed k len v) ⟨none, none, none⟩ o encodeLoss writer
+  delivery.route ⟨⟨k, some (.Open ⟨id, tx⟩)⟩⟩ ⟨none, accepts⟩ (closed k len v) ⟨none, none, none⟩ o encodeLoss writer
 
 def observed (id : Std.Usize) (k : Std.U32) (accepts : Bool) (n : Std.Usize) (accepted tail : Option Frame) (writer : Oracle) :
     Result (core.result.Result Unit delivery.Error × Routes × Outgoing × Trace × Oracle) :=
-  ok (.Ok (), ⟨⟨k, none⟩⟩, ⟨false, accepts⟩, ⟨some (id, n), accepted, tail.map (id, ·)⟩, writer)
+  ok (.Ok (), ⟨⟨k, none⟩⟩, ⟨none, accepts⟩, ⟨some (id, n), accepted, tail.map (id, ·)⟩, writer)
 
 theorem route (id : Std.Usize) (k len : Std.U32) (v : Bytes) (o : Decode) (writer : Oracle) (accepts : Bool)
     (ch : k ≠ 0#u32) (room : V2.headerLen + v.val.length ≤ Std.Usize.max) :

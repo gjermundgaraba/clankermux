@@ -66,14 +66,17 @@ impl Sender {
         trace.tail = Some((self.identity, tail))
     }
 }
-fn encode_frame(_: FrameType, _: u32, _: &[u8]) {}
+fn encode_frame(kind: FrameType, channel: u32, payload: &[u8]) -> (FrameType, u32, usize) {
+    (kind, channel, payload.len())
+}
 pub struct Outgoing {
-    attempted: bool,
+    attempted: Option<((FrameType, u32, usize), usize)>,
     accepted: bool,
 }
 impl Outgoing {
-    fn send(&mut self, _: (), _: usize) -> Result<(), ()> {
-        self.attempted = true;
+    fn send(&mut self, frame: (FrameType, u32, usize), bytes: usize) -> Result<(), ()> {
+        assert!(matches!(self.attempted, None));
+        self.attempted = Some((frame, bytes));
         if self.accepted { Ok(()) } else { Err(()) }
     }
 }

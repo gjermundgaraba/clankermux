@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { beforeAll, expect, test } from "vitest";
 
+import access from "../../../../../spec/V2/access.json";
 import finality from "../../../../../spec/V2/finality.json";
 import type { Action } from "../../src/client/attachment.ts";
 import { Attachment } from "../../src/client/attachment.ts";
@@ -290,6 +291,21 @@ function openViewer(channel: number, bootstrap: boolean, id: string) {
     pending: [] as Action[],
   };
 }
+
+test.each(access.errors)("a streaming attachment handles ERROR %s", (code) => {
+  const { a, send } = openViewer(1, false, "s");
+  try {
+    const error = { code, message: "" };
+    expect(send(json(FrameType.Error, error))).toEqual([
+      { type: "error", error },
+    ]);
+    const keep = access.keepsAttachment.includes(code);
+    expect(a.closed()).toBe(!keep);
+    expect(a.resume() !== undefined).toBe(keep);
+  } finally {
+    a.free();
+  }
+});
 
 function receive(
   view: ReturnType<typeof openViewer>,
