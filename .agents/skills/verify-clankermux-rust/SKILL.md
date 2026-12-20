@@ -489,6 +489,23 @@ Check one successful OPEN on one connection and channel. `Replay` chains success
 
 Recheck the writers under the session lock. [Create](../../../crates/server/src/registry.rs) and [interactive run](../../../crates/server/src/registry/runner.rs) call `ended` only after `Output::wait` joins the reader and child wait, including termination and the supervised drain cutoff. The reader alone calls [Session::output](../../../crates/server/src/session.rs). `Session::end` adds the exit. Check `running()` on [open](../../../crates/server/src/attach.rs), [policy and resize](../../../crates/server/src/control.rs) and attachment removal, and the exit check in `apply_report` for delayed reports. Storage alone does not enforce the seal.
 
+### From a terminal read to the last marker
+
+Check the [source history](../../../spec/V2/StreamSource.lean) against [stream construction and writes](StreamSourceProof.lean). The [projection](StreamSource.py) checks the enclosing Rust methods before taking the live initializer and append. It leaves terminal effects and allocation failure outside the model.
+
+| Audited claim | What it checks |
+| --- | --- |
+| `StreamSourceProof.create`, `refineWrites` | Start with the configured byte and marker limits. Every accepted output extends the byte history. A successful resize with a changed grid adds a marker at the current byte. |
+| `StreamSourceProof.joined`, `driven` | For a completed [drain](OutputLog.lean) without intervening resizes, construct the writes from the observed chunks. Each targets the same handle as the final callback. The history contains exactly the drained bytes and a single exit at their end. |
+| `StreamSourceProof.drained`, `sealed` | Allow successful resizes between the ordered output calls. The projected end records the final callback's exit value and supplies a legal history for replay. `Writes` admits no later action. |
+| `StreamSourceProof.Example.failedLog` | After a failed log write, the full history records bytes 255 and 0, a resize to 90 by 30, then byte 65. The deadline excludes 66 and the TERM marker follows the third byte. Retention still depends on the limits. |
+
+Use one live handle and a finite scan. Match the log configuration, preserve the output chunks in order, and supply successful running checks and resize calls for interleaved resizes. In both cases, the number of chunks and resizes together must fit usize and u64 with room for the exit. The number of bytes must fit u64. Constructing all writes without resizes also requires the byte total to fit usize.
+
+`Writes` permits output only before exit. `Session::output` itself does not check for exit. [Life.finish](Life.lean) projects the stream with revision zero and no pending notices. For an arbitrary live session, check the revision and notice bounds in `Life.close`. The join does not establish pointer identity or prove that scheduling, locking or every caller enforces this order.
+
+In a disposable copy of `Session::output`, make the append drop single-byte chunks. Run `StreamSource.py` separately on the scratch inputs and require it to stop. To test the proof separately, make that change in the generated `source.rs` just before Model extraction. Require `StreamSourceProof.output` to fail, then restore and rerun.
+
 ### Exact replay from a genuine cursor
 
 [Stream.lean](../../../spec/V2/Stream.lean) keeps the full byte and marker history. A genuine cursor can split markers tied at its byte offset, but it cannot skip a marker ahead of it or owe one behind it. This is a property of the cursor, not a new check on OPEN. The history containing `hello` and exit 7 illustrates why: (0,0) replays both, (5,1) owes nothing, and a fabricated (0,1) can pass retention without being genuine.

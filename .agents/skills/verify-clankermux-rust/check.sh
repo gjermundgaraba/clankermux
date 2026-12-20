@@ -56,6 +56,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/pending.py"
   python3 "$skill/accept.py"
   python3 "$skill/session.py"
+  python3 "$skill/StreamSource.py"
   python3 "$skill/turn.py"
   python3 "$skill/plain.py"
   python3 "$skill/history.py"
@@ -126,6 +127,7 @@ extract Model \
   --start-from crate::size::check_size --start-from crate::size::validate --start-from crate::size::explicit \
   --start-from crate::size::queue --start-from crate::size::wake --start-from crate::size::record \
   --start-from crate::size::_::set_policy --start-from crate::size::_::remove_attachment \
+  --start-from crate::source::create --start-from crate::source::_::output \
   --start-from crate::size::_::apply_report --start-from crate::resize::_::resize_to \
   --include core::option::_::clone --include core::option::_::or \
   --include core::tuple::_::ne --include proto::message::_::eq \
@@ -168,6 +170,7 @@ audit() {
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
           $claim == V2.MarkerFile.persisted ||
+          $claim == V2.StreamSource.exampleSignal ||
           $claim == V2.Lifecycle.plain || $claim == V2.Lifecycle.created || $claim == V2.Lifecycle.hidden ||
           $claim == V2.Read.defaults || $claim == Rendezvous.sameFrame ||
           $claim == V2.Writer.interrupted || $claim == V2.Writer.Traffic.run ||
@@ -202,6 +205,7 @@ audit() {
           $claim == V2.Writer.Queue.sticky || $claim == WriterProof.wireBytes ||
           $claim == V2.History.Genuine.write || $claim == V2.History.Delivers.append ||
           $claim == V2.History.Delivers.complete || $claim == StreamProof.tag ||
+          $claim == V2.StreamSource.resizeBatch ||
           $claim == V2.Size.noResize || $claim == V2.Size.coalesce ||
           $claim == V2.SnapshotTransfer.During.conserves || $claim == SnapshotTransferProof.wireBytes ||
           $claim == V2.Publication.catalog || $claim == V2.Publication.kindIndex ||
@@ -224,6 +228,10 @@ audit() {
           $claim == WriterProof.interleaveLast ||
           $claim == V2.History.Genuine.mark || $claim == V2.History.Delivers.write ||
           $claim == V2.History.Delivers.mark || $claim == V2.History.Delivers.agree ||
+          $claim == V2.StreamSource.run_append || $claim == V2.StreamSource.sealed ||
+          $claim == V2.StreamSource.initial || $claim == V2.StreamSource.preserve ||
+          $claim == V2.StreamSource.valid || $claim == V2.StreamSource.streamBytes ||
+          $claim == V2.StreamSource.markerBound || $claim == StreamSourceProof.legal ||
           $claim == V2.SnapshotTransfer.Started.frontier || $claim == V2.SnapshotTransfer.InFlight.interrupt ||
           $claim == V2.StreamExample.reconnect || $claim == V2.Client.charged ||
           $claim == V2.StreamExample.due || $claim == StreamProof.bytes_preserved ||
@@ -696,7 +704,7 @@ audit MarkerFile V2.MarkerFile.persisted V2.MarkerFile.publication V2.MarkerFile
 
 mkdir Drain
 cp "$skill"/Drain/{TypesExternal,FunsExternal}.lean Drain/
-cp "$skill"/{Drain,OutputLog}.lean .
+cp "$skill"/{Drain,OutputLog,StreamSourceProof}.lean .
 python3 "$skill/output.py"
 extract Drain --start-from crate::managed --start-from crate::created --include proto::message::_::clone \
   --opaque crate::env --include libc --include core::io::error::_::eq --include core::option::_::eq -- \
@@ -705,12 +713,15 @@ translate Drain TypesExternal Types FunsExternal Funs
 audit Drain V2.OutputLog.{deadline,failedWrite,chunkRaw,prefixLength,outputRaw,targets} OutputLog.readOutput
 audit OutputLog V2.OutputLog.unsaved OutputLog.wait OutputLog.managed OutputLog.created OutputLog.retirement \
   OutputLog.Example.failedLog OutputLog.Example.flushFailure OutputLog.Example.race
+audit StreamSourceProof V2.StreamSource.{run_append,sealed,initial,preserve,valid,resizeBatch,exampleSignal,streamBytes,markerBound} \
+  StreamSourceProof.{create,output,collect,legal,resized,refineWrites,sealed,joined,drained,driven,Example.failedLog}
 
 lean -DwarningAsError=true --stdin <<'LEAN'
 import Pending
 import Conn
 import Reconnect
 import Bootstrap
+import StreamSourceProof
 import StreamProof
 import Decode
 import Output
