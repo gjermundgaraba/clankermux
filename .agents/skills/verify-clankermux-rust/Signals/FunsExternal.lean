@@ -13,12 +13,6 @@ def I32.Insts.CoreConvertTryFromU32TryFromIntError.try_from (n : Std.U32) :
     ok (.Ok (IScalar.ofIntCore n.val (by scalar_tac)))
   else ok (.Err ())
 
-def core.option.Option.and_then {T U F : Type} (f : core.ops.function.FnOnce F T (Option U))
-    (x : Option T) (a : F) :=
-  match x with
-  | none => ok none
-  | some v => f.call_once a v
-
 def std.process.ExitStatus.Insts.StdOsUnixProcessExitStatusExt.signal
     (s : std.process.ExitStatus) := ok s.1
 

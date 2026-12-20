@@ -30,6 +30,10 @@ def locked(name):
     return one(r"^fn " + name + r"\(.*?^    let mut pending = pending\.lock\(\)\.unwrap\(\);\n(.*?)^}\n")
 
 
+alias, = re.findall(r"^pub type Fail = .*?;$", registry, re.M)
+if alias != "pub type Fail = (ErrorCode, String);":
+    raise SystemExit("Review the pending failure payload: " + alias)
+
 types = one(r"^#\[derive\(Default\)\]\npub struct PendingMap \{.*?^struct Claim \{.*?^}\n")
 register = locked("register")
 finish = locked("finish").replace("match outcome {", "return Some(match outcome {")
@@ -118,9 +122,21 @@ fn wait_ticket(pending: &mut PendingMap, id: i64, tx: oneshot::Sender<()>, stop:
     register(pending, {wait_id}, tx, stop)
 }}
 
+{alias}
+
+fn finish_detail<T, E>(pending: &mut PendingMap, claim: &Claim, outcome: Result<T, E>)
+    -> Option<(i64, Result<T, E>)> {{
+{finish}}}
+
 fn finish<T>(pending: &mut PendingMap, claim: &Claim, outcome: Result<T, ErrorCode>)
     -> Option<(i64, Result<T, ErrorCode>)> {{
-{finish}}}
+    finish_detail(pending, claim, outcome)
+}}
+
+fn finished<T>(pending: &mut PendingMap, claim: &Claim, outcome: Result<T, Fail>)
+    -> Option<(i64, Result<T, Fail>)> {{
+    finish_detail(pending, claim, outcome)
+}}
 
 fn cancel(pending: &mut PendingMap, p: &proto::CancelParams)
     -> (Option<(i64, ErrorCode)>, proto::Cancelled) {{
