@@ -32,6 +32,7 @@ rules=(
   Connection ControlJson
   Pending
 )
+diff -u <(find V2 -name '*.lean' | LC_ALL=C sort) <(printf 'V2/%s.lean\n' "${rules[@]}" | LC_ALL=C sort)
 for rule in "${rules[@]}"; do
   lean -DwarningAsError=true -o "$out/V2/$rule.olean" "V2/$rule.lean"
 done
