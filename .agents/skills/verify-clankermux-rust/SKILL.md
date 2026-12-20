@@ -757,6 +757,12 @@ The probe frames every catalog method example and description. It checks the sel
 
 In scratch copies swap the Serde names of ResizeParams cols and rows, or SendParams text and data, preserving schema labels. The selected Call should still round trip, but the named checks should fail. Remove a required field, relax the minimum on resize, admit an unknown status state or misroute one method error. Change only the subset collected by describe. Each must fail comparison. Substitute `#/$def/` in ref_name alone and check the translation proof separately. A malformed event tag or an invalid base64 ending should fail the Lean probe. Restore and rerun.
 
+### Session senders
+
+[SessionSender](SessionSender.lean) checks the widths of each field projected from the generated Session. On successful inspect and label calls, compare the returned view with the [sender shape](../../../spec/V2/SessionShape.lean). LIST and a fresh subscription use the selected page, including the actual cut for the subscription. These claims use supplied observations and item lengths. They do not require a receiver to reject all other inputs.
+
+[The Rust probe](verify-wire.rs) builds six typed Session replies that match the [vectors](../../../crates/proto/vectors/messages.json) and two synthetic codec cases. The last two test field boundaries, not reachable states. For the running command, check that `end` and `exit` are absent, not null. The attention object must also omit `app`. Construct the Rust values directly: a Serde round trip can hide a swapped field or variant name. [The Lean check](DiscoveryExamples.lean) builds those sessions independently and compares the complete compact reply bodies, not just parsed values or lengths. The second catalog row carries the eight bodies as strings so a trailing carriage return survives. Swap label for ID in the model: the shape still fits, but the bytes must differ. Try emitting null for a missing exit or dropping size. These finite comparisons do not prove Serde correct for arbitrary inputs.
+
 ### Incremental decoding
 
 Stream reads can stop partway through a frame or contain several frames. Compare `FrameDecoder` in [frame.rs](../../../crates/proto/src/frame.rs) with the read loops in the [client](../../../crates/client/src/connection.rs) and [server](../../../crates/server/src/connection.rs). Unlike `parse_frame`, the decoder must leave trailing bytes for the next call. Inspect the generated `push`, `next_frame` and `compact` in Wire/Funs.lean.

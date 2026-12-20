@@ -1,4 +1,4 @@
-import V2.Discovery
+import V2.SessionShape
 import Lean.Data.Json
 
 open V2 V2.Payload
@@ -76,11 +76,69 @@ private def subscriptionFrames (row : Lean.Json) : Except String Unit := do
   let expected := (reply :: errors).map (fun j => Lean.Json.str j.compact)
   unless (← row.getArr?).toList == expected do throw "subscription reply or error bytes"
 
+private def running : Session :=
+  ⟨"0f1e2d3c-0000-4000-8000-000000000001", "build", .running, ["/bin/zsh", "-l"],
+    "/Users/me", some 4242, 120, 40, "zsh", "/Users/me/src", .remove, "2026-10-18T12:00:00Z",
+    none, none, ⟨1024,2⟩,
+    [⟨7, ⟨"clankerspace", "0.3.0"⟩, false, some ⟨120,40⟩, "2026-10-18T12:00:01Z",
+      some "2026-10-18T12:01:00Z"⟩], none, none, none, ⟨.latest, some 7⟩⟩
+
+private def ended : Session :=
+  {running with
+    status := .exited, exitedAt := some "2026-10-18T12:05:00Z", exit := some (.code 0),
+    pid := none, attachments := [], size := ⟨.latest, none⟩}
+
+private def created : Session :=
+  {running with
+    title := "", pwd := "", onExit := .keep, cursor := ⟨0,0⟩, attachments := [],
+    size := ⟨.fixed, none⟩}
+
+private def inspected : Session :=
+  {running with
+    programStatus := some [
+    ⟨"", .blocked, some "permission", some "terraform", some "Plan", some "Apply?", some 42,
+      "2026-10-18T12:01:00Z", none⟩,
+    {id := "sync", state := .working, updatedAt := "2026-10-18T12:02:00Z"},
+    {id := "sync/2", state := .done, updatedAt := "2026-10-18T12:03:00Z", seen := some false}],
+    attention := some ⟨.blocked, some "permission", some "terraform", some "Apply?", ""⟩}
+
+private def restored : Session :=
+  {ended with
+    status := .restored, size := ⟨.smallest, none⟩, exit := some (.code (-(2^31))),
+    command := some ⟨9, none, some 33, some (-4)⟩, title := "β\n\"\\⛵"}
+
+private def active : Session :=
+  {running with
+    pid := some (2^32 - 1), cursor := ⟨2^64 - 1, 2^64 - 2⟩,
+    size := ⟨.latest, some (2^64 - 2)⟩,
+    attachments := [
+      ⟨2^64 - 3, ⟨"clankerspace", "0.3.0"⟩, true, none, "2026-10-18T12:00:01Z", none⟩,
+      ⟨2^64 - 2, ⟨"mux", "0.3.0"⟩, false, some ⟨120,40⟩,
+        "2026-10-18T12:00:02Z", some "2026-10-18T12:01:00Z"⟩],
+    command := some ⟨900, some 960, none, none⟩,
+    programStatus := some [
+      ⟨"", .idle, some "permission", none, some "Plan", some "Apply?", some 42,
+        "2026-10-18T12:01:00Z", none⟩,
+      {id := "sync", state := .error, updatedAt := "2026-10-18T12:02:00Z", seen := some true},
+      {id := "sync/2", state := .done, updatedAt := "2026-10-18T12:03:00Z", seen := some false}],
+    attention := some ⟨.done, none, none, none, "sync/2"⟩}
+
+private def sessionReplies (batch : Lean.Json) : Except String Unit := do
+  let rows := [running, ended, created, inspected, {ended with exit := some (.signal "KILL")},
+    {running with command := some ⟨900, some 960, some 1000, some 2⟩}, restored, active]
+  let replies ← batch.getArr?
+  unless replies.size == rows.length do throw "wrong Session reply count"
+  for s in rows, raw in replies, index in [1:rows.length + 1] do
+    let sent := sessionObject s
+    unless session.accepts .send sent && (replyObject (-(2^63)) sent).compact == (← raw.getStr?) do
+      throw s!"Session reply {index} has the wrong sender shape or bytes"
+
 def main : IO Unit := do
   let lines ← IO.FS.lines "catalog.jsonl"
-  if h : 1 < lines.size then
+  if h : 2 < lines.size then
     IO.ofExcept (Lean.Json.parse lines[0] >>= subscriptionFrames)
-    for line in lines[1:] do
+    IO.ofExcept (Lean.Json.parse lines[1] >>= sessionReplies)
+    for line in lines[2:] do
       IO.ofExcept (Lean.Json.parse line >>= check)
   else
     throw <| IO.userError "incomplete catalog probe"

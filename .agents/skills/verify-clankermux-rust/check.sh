@@ -639,6 +639,15 @@ audit Discovery V2.Payload.frameAgreement V2.Payload.uniqueErrors V2.Payload.des
   V2.Payload.errorShape V2.Payload.pageShape V2.Payload.subscribedShape \
   V2.Payload.helloShape V2.Payload.helloReceived V2.Payload.requestShape V2.Payload.requestAdmission \
   V2.Payload.welcomeShape V2.Payload.established V2.Payload.resolves Discovery.lookup
+cp "$skill/SessionSender.lean" .
+audit SessionSender V2.Payload.Fields.fieldsDone V2.Payload.Fields.addField V2.Payload.Fields.one \
+  V2.Payload.Fields.object V2.Payload.Fields.obj V2.Payload.Fields.uint V2.Payload.Fields.text \
+  V2.Payload.Fields.boolean V2.Payload.Fields.array V2.Payload.Fields.variant \
+  V2.Payload.sizeShape V2.Payload.commandShape V2.Payload.attentionShape V2.Payload.recordShape \
+  V2.Payload.exitShape V2.Payload.attachmentShape \
+  V2.Payload.sessionShape V2.Payload.sessionPage V2.Payload.sessionSubscription \
+  Pages.widths Pages.sender Pages.pageWidths Pages.inspectSender Pages.labelSender \
+  Pages.listSender Pages.subscribeSender
 lean -DwarningAsError=true --run "$skill/DiscoveryExamples.lean"
 
 mkdir Recent
@@ -948,6 +957,7 @@ import DetachProof
 import MarkerFile
 import OutputLog
 import PagesDispatch
+import SessionSender
 import PublicationPieces
 import AckProof
 import AttentionProof
