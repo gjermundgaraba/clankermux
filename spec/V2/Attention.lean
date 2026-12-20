@@ -55,6 +55,31 @@ def app (rows : List Reported) (r : StatusRecord) : Option String :=
 def resolve (rows : List Reported) (r : StatusRecord) : StatusRecord :=
   {r with app := app rows r}
 
+def resolvedReports (rows : List Reported) : List Reported :=
+  rows.map fun r => {r with record := resolve rows r.record}
+
+theorem resolvedAck (ids : Option (List String)) (rows : List Reported) :
+    resolvedReports (Program.ack ids rows).2 = (resolvedReports rows).map (update ids) := by
+  have apps : lookupApp (rows.map (update ids)) = lookupApp rows := by
+    funext key
+    have same : (fun r : Reported => r.record.id == key) ∘ update ids =
+        (fun r => r.record.id == key) := by
+      funext r
+      simp only [Function.comp_apply, update]
+      split <;> rfl
+    simp only [lookupApp, List.find?_map, same]
+    cases rows.find? (·.record.id == key) with
+    | none => rfl
+    | some r =>
+      simp only [Option.map_some, Option.bind_some, update]
+      split <;> rfl
+  simp only [resolvedReports, Program.ack, List.map_map]
+  apply List.map_congr_left
+  intro r _
+  have same : target ids (resolve rows r.record) = target ids r.record := rfl
+  simp only [Function.comp_apply, update, same]
+  by_cases h : target ids r.record <;> simp [h, resolve, app, apps, mark]
+
 def resolved (rows : List Reported) : List StatusRecord :=
   (rows.filter (·.tick > 0)).map (fun x => resolve rows x.record)
 
