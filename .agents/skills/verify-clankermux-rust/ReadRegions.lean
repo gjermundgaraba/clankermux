@@ -13,7 +13,92 @@ def rows : Rows → V2.Read.Rows
 
 def Agrees (t : Term) (s : V2.Read.Terminal) : Prop :=
   s.alternate = t.alternate ∧ s.screenTop = t.top.map UScalar.val ∧
-  ∀ n, s.historyStart n = (t.start n).map UScalar.val
+  s.rowContinues = t.wrap
+
+def observed : core.result.Result ScrollbackRow ghostty_vt.Error → Option Nat
+  | .Ok row => some row.val
+  | .Err _ => none
+
+private theorem earlier (t : Term) (lines : Std.Usize) (row : Std.U32) (counted : Std.Usize) :
+    ∃ r, t.earlier_loop row lines counted = ok r ∧
+      observed r = V2.Read.earlier t.wrap row.val (lines.val-counted.val) := by
+  rw [Term.earlier_loop.eq_1]
+  by_cases pos : row > 0#u32
+  · rw [ite_eq_left pos]
+    obtain ⟨prev,sub,len⟩ := checkedDiff row 1#u32 (by scalar_tac)
+    have now : row.val = prev.val + 1 := by scalar_tac
+    by_cases more : counted < lines
+    · have lt : counted.val < lines.val := more
+      have cap := lines.hBounds
+      obtain ⟨next,add,index⟩ := checkedSum counted 1#usize (by
+        unfold UScalar.inBounds
+        change counted.val + 1 < _
+        omega) rfl
+      have remaining : lines.val-counted.val = (lines.val-next.val) + 1 := by
+        change next.val = counted.val + 1 at index
+        omega
+      rw [ite_eq_left more,sub,remaining,now,V2.Read.earlier]
+      cases h : t.wrap prev.val with
+      | none =>
+        simp [Term.row_continues,h,core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+          core.convert.FromSame.from,observed]
+      | some cont =>
+        cases cont
+        · simpa [Term.row_continues,h,core.result.Result.Insts.CoreOpsTry.branch,add] using
+            earlier t lines prev next
+        · simpa [Term.row_continues,h,core.result.Result.Insts.CoreOpsTry.branch,remaining] using
+            earlier t lines prev counted
+    · rw [ite_eq_right more]
+      have done : lines.val-counted.val = 0 := Nat.sub_eq_zero_of_le (le_of_not_gt more)
+      exact ⟨_,rfl,by simp [observed,done,now,V2.Read.earlier]⟩
+  · rw [ite_eq_right pos]
+    have zero : row.val = 0 := by scalar_tac
+    exact ⟨_,rfl,by simp [observed,zero,V2.Read.earlier]⟩
+termination_by row.val
+decreasing_by all_goals omega
+
+private theorem first (t : Term) (lines : Std.Usize) (row : Std.U32) :
+    ∃ r, t.history_start_loop lines row = ok r ∧
+      observed r = V2.Read.historyStart (some row.val) t.wrap lines.val := by
+  rw [Term.history_start_loop.eq_1]
+  by_cases pos : row > 0#u32
+  · rw [ite_eq_left pos]
+    obtain ⟨prev,sub,len⟩ := checkedDiff row 1#u32 (by scalar_tac)
+    have now : row.val = prev.val + 1 := by scalar_tac
+    cases h : t.wrap row.val with
+    | none =>
+      rw [now] at h
+      simp [Term.row_continues,now,h,V2.Read.historyStart,V2.Read.beginLine,
+        core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+        core.convert.FromSame.from,observed]
+    | some cont =>
+      rw [now] at h
+      cases cont
+      · simpa [Term.row_continues,now,h,V2.Read.historyStart,V2.Read.beginLine,Term.earlier,
+          core.result.Result.Insts.CoreOpsTry.branch] using earlier t lines row 0#usize
+      · simpa [Term.row_continues,now,h,sub,V2.Read.historyStart,V2.Read.beginLine,
+          core.result.Result.Insts.CoreOpsTry.branch] using first t lines prev
+  · rw [ite_eq_right pos]
+    have zero : row.val = 0 := by scalar_tac
+    simpa [V2.Read.historyStart,zero,V2.Read.beginLine,V2.Read.earlier,Term.earlier] using
+      earlier t lines row 0#usize
+termination_by row.val
+decreasing_by omega
+
+theorem historyStart (t : Term) (lines : Std.Usize) :
+    ∃ r, t.history_start lines = ok r ∧
+      observed r = V2.Read.historyStart (t.top.map UScalar.val) t.wrap lines.val := by
+  cases h : t.top with
+  | none =>
+    simp [Term.history_start,Term.screen_top,rowResult,h,V2.Read.historyStart,
+      core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+      core.convert.FromSame.from,observed]
+  | some row =>
+    simpa [Term.history_start,Term.screen_top,rowResult,h,core.result.Result.Insts.CoreOpsTry.branch]
+      using first t lines row
 
 def startResult : core.result.Result ScrollbackRow (proto.message.ErrorCode × String) →
     Option (Except V2.ErrorCode Nat)
@@ -31,9 +116,10 @@ theorem select (t : Term) (s : V2.Read.Terminal) (agrees : Agrees t s)
   | LastCommand => contradiction
   | History => exact ⟨_, rfl, by simp [startResult, V2.Read.firstRow, rows]⟩
   | Screen n =>
-    simp only [readtext.select, Term.history_start, rows, V2.Read.firstRow, c]
-    cases t.start n.val <;>
-      simp [rowResult, core.result.Result.map_err, core.result.Result.Insts.CoreOpsTry.branch,
+    obtain ⟨r,call,start⟩ := historyStart t n
+    simp only [readtext.select,call,rows,V2.Read.firstRow,V2.Read.Terminal.historyStart,b,c,← start]
+    cases r <;>
+      simp [observed, core.result.Result.map_err, core.result.Result.Insts.CoreOpsTry.branch,
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
         P.Insts.CoreOpsFunctionFnOnceTupleErrorPairErrorCodeString.call_once,
         internal, startResult, V2.Read.observe, core.convert.FromSame.from]

@@ -190,7 +190,7 @@ translate() {
   if [[ $model == Packet ]]; then options=(-namespace Packed); fi
   if [[ $model == OptimizedWire ]]; then options=(-namespace Optimized); fi
   if [[ $model == History ]]; then options=(-namespace Saved); fi
-  if [[ $model == Held || $model == WriteTurn ]]; then options=(-loops-to-rec); fi
+  if [[ $model == Held || $model == WriteTurn || $model == Regions ]]; then options=(-loops-to-rec); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${options[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
@@ -320,7 +320,7 @@ audit() {
           $claim == V2.Serve.urgent || $claim == WriterServeProof.bootstrap || $claim == OpenProof.attached || $claim == V2.Activation.fabricated || $claim == V2.Opening.future ||
           $claim == V2.Channels.reopen ||
           $claim == V2.Opening.Registry.distinct || $claim == V2.Opening.Registry.live || $claim == V2.Opening.Registry.unique ||
-          $claim == ReadDispatch.format || $claim == ReadIndex.injective ||
+          $claim == V2.Read.logicalLinesSelected || $claim == ReadDispatch.format || $claim == ReadIndex.injective ||
           $claim == V2.Command.Observed.missedRetained ||
           $claim == V2.Read.longestSuffix || $claim == Read.formatOf || $claim == V2.exitIsFinal || $claim == V2.run_append ||
           $claim == V2.Parking.everyFiveMinutes || $claim == V2.Parking.writesOnlyReady ||
@@ -1251,12 +1251,13 @@ audit ReadCharges \
   ReadCharges.fragment ReadCharges.exampleBudget
 
 extract Regions --start-from crate::select --start-from crate::options --start-from crate::probe \
-  --opaque crate::Term --opaque crate::_::screen_top --opaque crate::_::history_start \
+  --opaque crate::Term --opaque crate::_::screen_top --opaque crate::_::row_continues \
   --opaque crate::_::alternate_screen --opaque crate::internal --include core::result::_::map_err -- \
   "${readtext_args[@]}" --crate-name readtext regions.rs
 translate Regions TypesExternal Types FunsExternal Funs
-audit ReadRegions ReadRegions.select ReadRegions.options ReadRegions.probe ReadRegions.exampleProbe
-sha256sum readtext.rs regions.rs ChargeValues.llbc Charges.llbc Regions.llbc Charges/Values.lean >> sources
+audit ReadRegions V2.Read.logicalLinesSelected V2.Read.wraps ReadRegions.historyStart \
+  ReadRegions.select ReadRegions.options ReadRegions.probe ReadRegions.exampleProbe
+sha256sum readtext.rs regions.rs row-check.rs ChargeValues.llbc Charges.llbc Regions.llbc Charges/Values.lean >> sources
 lean -DwarningAsError=true --run ReadTextCases.lean > readtext.bin
 rustc --edition 2024 -Dwarnings --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" \
   --extern "serde_json=$json" --extern "serde_json=${json%.rmeta}.rlib" \
@@ -1283,9 +1284,10 @@ lean -DwarningAsError=true --run TextFilterOracle.lean >tail-cases
 rustc --edition 2024 --crate-name tail_oracle -Dwarnings \
   --extern "proto=$proto" --extern "proto=${proto%.rmeta}.rlib" "${args[@]}" TextFilterOracle.rs -o tail-oracle
 ./tail-oracle <tail-cases
-cp "$skill/RecordText.lean" .
+cp "$skill"/{RecordText,PlainExample}.lean .
 audit RecordText V2.Recorded.complete V2.Recorded.short V2.Recorded.context V2.Recorded.countBound \
   Record.selectedText Record.composed Record.recordText Record.filterCount Record.selectedPlain Record.recordPlain
+audit PlainExample V2.Tail.{incompletePage,invalidCounterexample,controlCounterexample} PlainExample.tail PlainExample.record
 
 mkdir Inspect
 cp "$skill"/Inspect/{TypesExternal,FunsExternal}.lean Inspect/
@@ -1401,7 +1403,7 @@ import Discovery
 import Search
 import TextFilter
 import TailStream
-import RecordText
+import PlainExample
 import Subscription
 import TrafficExample
 import JournalJoin
