@@ -46,12 +46,54 @@ def admitted : V2.Opening.Admission := ⟨"a", false, none, .none⟩
 
 def registeredInfo := register 1 ⟨"cli", "2"⟩ false "now"
 
-structure First (t : Target) (site : Site) (u : pages.Session) (task : activation.Task) : Prop where
-  handshake : ∃ l c w,
+def Handshake (conn : gate.Connection) : Prop := ∃ l c w,
     _root_.proto.limits.Limits.Insts.CoreDefaultDefault.default = ok l ∧
     gate.Connection.start .Control ⟨⟨"2", Rendezvous.fromWire l⟩, "a"⟩ = ok c ∧
     gate.Connection.impl.hello c (Rendezvous.rawInput (some (V2.Payload.helloObject (Rendezvous.hello peer))))
-      (.Ok peer) (toStr "vt") = ok (.Ok (.Welcome, 0#u32, w), site.conn)
+      (.Ok peer) (toStr "vt") = ok (.Ok (.Welcome, 0#u32, w), conn)
+
+private theorem limits (c : gate.Connection) (access : c.access = .Control) :
+    _root_.Admission.small (_root_.Admission.authority c.access).scope ∧
+      "vt".toByteArray.size ≤ Std.U32.max := by
+  exact ⟨by simp [access, _root_.Admission.authority, V2.Authority.scope, _root_.Admission.small],
+    by change 2 ≤ Std.U32.max; scalar_tac⟩
+
+theorem start :
+    ∃ c : gate.Connection, Handshake {c with hello := some peer} ∧
+      c.channels.entries = [] ∧ c.access = .Control ∧
+      Rendezvous.limits c.registry.config.limits = V2.Limits.defaults := by
+  obtain ⟨l, c, defaults, start, _, _, empty, access, bounds, _⟩ :=
+    Rendezvous.startDefaults .Control "2" "a"
+  obtain ⟨scope, vt⟩ := limits c access
+  obtain ⟨w, welcome, _⟩ := (Rendezvous.welcome c peer rfl "vt" vt scope).2
+  exact ⟨c, ⟨l, c, w, defaults, start, welcome⟩, empty, access, bounds⟩
+
+def location (target : Target) (c : gate.Connection) (access : c.access = .Control) : Site :=
+  let ⟨scope, vt⟩ := limits c access
+  ⟨{ c with hello := some peer }, scope, peer, rfl, "vt", vt,
+    by intro e h; cases Option.some.inj h; exact vt, 1#u64, 7#u32, some target⟩
+
+theorem keyed (site : Site) {s : pages.Session} (key : s.id = "a") :
+    Keyed (registry site s) := by
+  intro pair h s live
+  simp [registry, Pages.Example.standard] at h
+  subst pair
+  cases Option.some.inj live
+  exact key
+
+theorem negotiated (c : gate.Connection)
+    (bounds : Rendezvous.limits c.registry.config.limits = V2.Limits.defaults) {frame : Std.Usize}
+    (width : frame.val = V2.cap c.registry.config.limits.max_frame.val Std.Usize.max) :
+    frame = 1048576#usize := by
+  have mx := congrArg V2.Limits.maxFrame bounds
+  change c.registry.config.limits.max_frame.val = 1048576 at mx
+  apply UScalar.eq_of_val_eq
+  rw [width, mx]
+  change V2.cap 1048576 Std.Usize.max = 1048576
+  simp [V2.cap]; scalar_tac
+
+structure First (t : Target) (site : Site) (u : pages.Session) (task : activation.Task) : Prop where
+  handshake : Handshake site.conn
   route : site.conn.route frame payload = ok (.Ok (.Open 7#u32 payload))
   channel : site.ch = 7#u32
   viewer : site.id = 1#u64
@@ -76,29 +118,24 @@ structure First (t : Target) (site : Site) (u : pages.Session) (task : activatio
   handle : ∃ h,
     gate.opened.create ⟨u.id⟩ 1#u64 (gated decoded) 29#u64 false false = ok h ∧
     gate.opened.finish 7#u32 (.Ok h) = ok (.Insert 7#u32 h) ∧
-    h.id = 1#u64 ∧ h.close = 29#u64
+    h.id = 1#u64 ∧ h.close = 29#u64 ∧
+    _root_.Admission.handle (channelHandle h) = admitted.handle
 
 theorem firstOpen (target : Target) (key : target.actual.id = "a")
     (alone : target.actual.attached.val = []) (stopped : target.running = false) :
     ∃ site u task, First target site u task := by
   let p := decoded
   let a := admitted
-  obtain ⟨l, c, defaults, start, _, _, empty, access, bounds, _⟩ :=
-    Rendezvous.startDefaults .Control "2" "a"
-  have scope : _root_.Admission.small (_root_.Admission.authority c.access).scope := by
-    simp [access, _root_.Admission.authority, V2.Authority.scope, _root_.Admission.small]
-  have vt : "vt".toByteArray.size ≤ Std.U32.max := by change 2 ≤ Std.U32.max; scalar_tac
-  obtain ⟨w, welcome, _⟩ := (Rendezvous.welcome c peer rfl "vt" vt scope).2
-  let site : Site := ⟨{ c with hello := some peer }, scope, peer, rfl, "vt", vt,
-    by intro e h; cases Option.some.inj h; exact vt, 1#u64, 7#u32, some target⟩
+  obtain ⟨c, hello, empty, access, bounds⟩ := start
+  let site := location target c access
   have route := sent site.conn rfl bounds
-  have free : previous site = none := by simp [previous, site, empty]
+  have free : previous site = none := by simp [previous, site, location, empty]
   have passed : process site.ctx (slot ((previous site).map _root_.Admission.handle)) false
       (request (.Ok p)) (site.found.map Target.view) = .ok a := by
     have cap := congrArg V2.Limits.attachments bounds
     change c.registry.config.limits.attachments.val = 16 at cap
     rw [free]
-    simp only [Site.ctx, site, Site.limit, access, cap, Option.map_some, Target.view, alone, stopped]
+    simp only [Site.ctx, site, location, Site.limit, access, cap, Option.map_some, Target.view, alone, stopped]
     rfl
   obtain ⟨_, _, _, _, _, _, _, _, u, v, prior, reserve, entered⟩ :=
     routed site frame payload payload rfl route (fun _ => .Ok p) (.Ok ()) false
@@ -113,14 +150,9 @@ theorem firstOpen (target : Target) (key : target.actual.id = "a")
     rw [passed] at entered
     have used : (preflight site.ctx (slot ((none : Option gate.Handle).map _root_.Admission.handle))
         false (request (.Ok p)) (site.found.map Target.view)).toOption.isSome = true := by
-      simp only [Site.ctx, site, access]; rfl
+      simp only [Site.ctx, site, location, access]; rfl
     exact used ▸ entered
-  have keys : Keyed (registry site target.actual) := by
-    intro pair h s live
-    simp [registry, Pages.Example.standard] at h
-    subst pair
-    cases Option.some.inj live
-    exact key
+  have keys := keyed site key
   have first : RegistryIds.After 0 site.id := .start RegistryIds.initialized
   obtain ⟨s, t, q, proposal, row, get, _, found, _, permit, room, offer, _, registered, added, opened,
       task, begin, _, width, resume, handle⟩ :=
@@ -135,28 +167,21 @@ theorem firstOpen (target : Target) (key : target.actual.id = "a")
   have none : proposal = none := by cases proposal; rfl; contradiction
   subst proposal
   have authorized : site.conn.open_access 7#u32 (gated decoded) = ok (.Ok (gated decoded)) := by
-    simp [gate.Connection.open_access, gate.Access.session, site, access]
+    simp [gate.Connection.open_access, gate.Access.session, site, location, access]
   have exactRequest : q = decoded := by
     have eq := core.result.Result.Ok.inj (ok_injective (permit.symm.trans authorized))
     cases q
     simp [gated, decoded] at eq
     simp [decoded, eq]
   subst q
-  have limit : task.max_frame = 1048576#usize := by
-    apply UScalar.eq_of_val_eq
-    rw [width, show site.conn = {c with hello := some peer} from rfl]
-    have mx := congrArg V2.Limits.maxFrame bounds
-    change c.registry.config.limits.max_frame.val = 1048576 at mx
-    change min c.registry.config.limits.max_frame.val Std.Usize.max = 1048576
-    rw [mx]
-    scalar_tac
+  have limit := negotiated c bounds (frame := task.max_frame) width
   obtain ⟨next, emit, emitted⟩ := opened (alloc.vec.Vec.new _) (by simp; scalar_tac)
-  obtain ⟨h, make, insert, id, sender, _⟩ := handle false false
+  obtain ⟨h, make, insert, id, sender, seen⟩ := handle false false
   have clear : (Pages.full target.actual).attachments = [] := by simp [Pages.full, alone]
   rw [clear, List.nil_append] at added
-  exact ⟨site, row, task, ⟨l, c, w, defaults, start, welcome⟩, route, rfl, rfl, rfl, free, passed, issued,
+  exact ⟨site, row, task, hello, route, rfl, rfl, rfl, free, passed, issued,
     (RegistryIds.step first).1, authorized, get, room, offer, registered, added, ⟨next, emit, emitted⟩,
-    begin, limit, ⟨h, make, insert, id, sender⟩⟩
+    begin, limit, ⟨h, make, insert, id, sender, seen⟩⟩
 
 theorem success : ∃ site u task, First target site u task :=
   firstOpen target rfl rfl rfl
