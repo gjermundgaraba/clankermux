@@ -7,7 +7,8 @@ terminal. The server is the only writer to a PTY.
 
 ## Conventions
 
-- Integers in frame headers and raw payloads are unsigned little-endian.
+- Integers in [frame headers](spec/V2/Wire.lean) and raw payloads, including
+  the [OUTPUT offset](spec/V2/Output.lean), are unsigned little-endian.
 - JSON payloads are UTF-8 objects. Strict in, open out: a payload a
   client sends (`HELLO`, `REQUEST` and every method's `params`, `OPEN`,
   `VIEWPORT`, and the objects inside them) holds only the fields this
@@ -22,11 +23,10 @@ terminal. The server is the only writer to a PTY.
 - The engine id is an opaque string naming the libghostty-vt build, compared
   for exact equality: `ghostty-vt@` and the vendored libghostty-vt release
   version, such as `ghostty-vt@1.1.0`.
-- `cargo xtask protocol` renders `rule` regions from the
-  [Lean specification](spec/README.md). The field descriptions in the
-  default limits table and the other marked tables come from the Rust
-  catalog behind `describe`. The surrounding prose defines the remaining
-  behavior.
+- `cargo xtask protocol` renders `rule` regions from
+  [Lean exports](spec/README.md#where-to-change-an-exported-fact).
+  The Rust catalog behind `describe` supplies the default limit descriptions
+  and the other marked tables. The prose defines the remaining behavior.
 
 ## Framing
 
@@ -124,6 +124,10 @@ are processed in order, and replies and events are sent in the order the
 server produced them. The exception is a wait: a `follow`, a `wait`, or a `send` with
 `wait`, holds its id until the wait ends, while the requests after it are
 processed and answered.
+
+The Errors column lists the codes advertised by `describe`. The server can
+also reject a request before dispatch or substitute an error for a large
+reply. See [known omissions](spec/coverage/connection.md).
 
 <!-- generated: methods -->
 | Method      | Class    | Access   | Params                                                            | Result                                                            | Errors |
@@ -903,9 +907,9 @@ begins a new bootstrap from a snapshot on the same channel. The client
 discards its terminal. If the bootstrap that followed a gap is still in
 flight when this happens again, the server sends `ERROR too_slow`.
 
-A client that stops reading altogether is disconnected once the server
-holds more than 256 KiB plus four frames of `limits.max_frame` of
-undelivered frames for it.
+The server disconnects a client that stops reading when the queued bytes
+exceed the [writer queue limit](spec/V2/Writer.lean). That limit does not
+specify when the peer observes the disconnect.
 
 ### CLOSE and CLOSED
 
@@ -923,9 +927,8 @@ marker and, if bootstrapping, `SNAPSHOT_END`. An explicit `remove` sends
 `limits.remove_grace`; the session stays listed as `exited` or `restored`
 until then. Removal deletes park files, not logs or exit records.
 
-`ERROR` on an attachment channel ends the attachment, except `read_only`,
-`not_running` and `input_overflow`, which drop the offending frame and keep
-it.
+See [Errors](#errors) for the exceptions that refuse a frame without
+ending an open attachment.
 
 ### Removal on exit
 
@@ -1095,12 +1098,28 @@ Stream bytes are not parked, so `tail` and `last_command` have none.
 Frames are carried on any ordered reliable byte stream. The server always
 listens on its Unix socket; the other carriers are added to it.
 
-| Carrier     | Rule                                                                                                              |
-| ----------- | ----------------------------------------------------------------------------------------------------------------- |
-| Unix socket | `$XDG_RUNTIME_DIR/clankermux/sock`, or `sock` in the state directory when unset; directory 0700, socket 0600; the server closes a connection whose peer uid differs from its own |
-| TCP         | Bound only to the host's tailnet address, obtained from the Tailscale local API; plaintext. Default port 7437    |
-| SSH         | `clankermux --stdio` on the remote host relays frames between its stdio and the local Unix socket                 |
-| WebSocket   | TLS only; one frame per binary message, same header; bound to the tailnet address or loopback, default port 7438; the server refuses a connection whose `Origin` header is not in the configured allowlist, and every connection while the allowlist is empty |
+<!-- generated: rule carriers -->
+[Parameters](spec/V2/Listener.lean)
+
+| Carrier     | Rule |
+| ----------- | ---- |
+| Unix socket | `$XDG_RUNTIME_DIR/clankermux/sock`, or `sock` in the state directory if `XDG_RUNTIME_DIR` is unset or empty. Directory 0700, socket 0600. The server closes a connection if the peer UID differs from its own. |
+| TCP         | Plaintext. The server binds only to the host's tailnet address from the Tailscale local API. Default port 7437. |
+| SSH         | `clankermux --stdio` on the remote host relays frames between its stdio and its local Unix socket. |
+| WebSocket   | TLS only. The server binds to the tailnet address or loopback. One frame per binary message. The server requires an allowed `Origin`; an empty allowlist refuses every origin. Default port 7438. |
+<!-- end generated -->
+
+The [exporter](spec/Export.lean) supplies the policy text. See
+[carrier coverage](spec/coverage/connection.md) for the checks on peer
+identity, listener selection, framing and origins.
+
+The TCP and WebSocket defaults apply when `serve` receives `--tcp` or
+`--ws` without a value. Omitting the flag leaves that listener off.
+The [trusted proxy](#trusted-proxy) is a separate plaintext listener.
+
+The Unix directory mode is a requirement, not a guarantee of the current
+implementation. The server requests it when creating directories but
+[does not change an existing parent](spec/coverage/connection.md).
 
 A WebSocket upgrade is accepted on any request path; a refused `Origin`
 gets HTTP 403. The TLS handshake and the upgrade count against
@@ -1131,26 +1150,29 @@ To share one terminal, set `X-Clankermux-Access: watch:<id>` or
 returned by the server. Pass that same ID to the client. The connection
 advertises `session-scoped` in `WELCOME.capabilities`. Open the session
 directly. An `OPEN` for any other ID returns `invalid_request` and leaves
-the channel free. `list`, `subscribe` and requests targeting another session
-return `read_only`. Once a scoped browser mount sees the exit,
+the channel free. A scoped connection can only request methods in the
+[`scoped` list](spec/V2/access.json), with `params.session` set to that ID.
+The server rejects other requests with `read_only` before decoding the
+method's parameters.
+
+Once a scoped browser mount sees the exit,
 it keeps the final screen and result locally until detached, even after
 server removal or disconnection. It no longer reconnects for that session.
 
-* `watch:<id>` allows `inspect`, `read`, `tail` and read-only `OPEN` for
-  that session. The server ignores the opening viewport and rejects
-  `INPUT`, `VIEWPORT` and `send`.
-* `interact:<id>` also allows writable attachments and `send` while a
-  writable attachment is open. To change session or mode, reconnect
-  through the proxy.
+The [Control table](#control) gives the minimum access for each method.
+Without an ID the permissions apply across the server. A session ID
+restricts that access; it never expands it.
 
-Without a session ID the permissions apply across the server:
+* `watch` allows methods marked `watch`. All opens are read-only.
+  The server validates the opening viewport but does not apply it.
+  It rejects `INPUT` and `VIEWPORT`.
+* `interact` adds writable attachments to the permissions of `watch`.
+  It allows `send` only while the same connection has an open writable
+  attachment to the target session.
+  Typing in a shell can grant the full privileges of the server user.
+* `control` permits all operations and cannot take a session ID.
 
-* `watch` allows listing, subscribing, inspecting, reading, tailing and
-  describing. All opens are read-only.
-* `interact` also allows writable attachments and `send` on sessions with
-  a writable attachment on that connection. Typing in a shell can grant
-  the full privileges of the server user.
-* `control` permits all operations.
+To change the session or mode, reconnect through the proxy.
 
 ## Limits
 
@@ -1164,34 +1186,36 @@ sessions when more would not fit (`next` still names the last one sent).
 <!-- generated: rule default-limits -->
 [Lean rule](spec/V2/Limits.lean)
 
-| Field           | Default | Meaning |
-| --------------- | ------- | ------- |
-| `max_frame`     | 1 MiB   | Payload bytes per frame. |
-| `control_body`  | 64 KiB  | Client JSON payload bytes. |
-| `ring`          | 4 MiB   | Retained stream bytes per session. |
-| `input_queue`   | 1 MiB   | Pending input bytes per session. |
-| `scrollback`    | 10 MiB  | Scrollback bytes per session. |
-| `continuation`  | 8 MiB   | Continuation tracking bytes per session. |
-| `label`         | 256     | Label bytes. |
-| `text`          | 2 KiB   | Bytes per `cwd`, `title`, and `pwd`. |
-| `markers`       | 1024    | Retained markers per session. |
-| `records`       | 187     | Program status records per session. |
-| `commands`      | 64      | Commands kept per session. |
-| `page`          | 32      | Sessions per `list` or `subscribe` reply. |
-| `hello_timeout` | 10000   | Milliseconds allowed for `HELLO`. |
-| `remove_grace`  | 10000   | Milliseconds before `on_exit: remove` removes. |
-| `events`        | 4096    | Events retained for `subscribe {after}`. |
-| `attachments`   | 16      | Open attachments per session. |
+| Field           | Default   | Meaning |
+| --------------- | --------- | ------- |
+| `max_frame`     | 1 MiB     | Payload bytes per frame. |
+| `control_body`  | 64 KiB    | Client JSON payload bytes. |
+| `ring`          | 4 MiB     | Retained stream bytes per session. |
+| `input_queue`   | 1 MiB     | Pending input bytes per session. |
+| `scrollback`    | 10 MiB    | Scrollback bytes per session. |
+| `continuation`  | 8 MiB     | Continuation tracking bytes per session. |
+| `label`         | 256 bytes | Label bytes. |
+| `text`          | 2 KiB     | Bytes per `cwd`, `title`, and `pwd`. |
+| `markers`       | 1024      | Retained markers per session. |
+| `records`       | 187       | Program status records per session. |
+| `commands`      | 64        | Commands kept per session. |
+| `page`          | 32        | Sessions per `list` or `subscribe` reply. |
+| `hello_timeout` | 10000 ms  | Milliseconds allowed for `HELLO`. |
+| `remove_grace`  | 10000 ms  | Milliseconds before `on_exit: remove` removes. |
+| `events`        | 4096      | Events retained for `subscribe {after}`. |
+| `attachments`   | 16        | Open attachments per session. |
 <!-- end generated -->
 
 ## Errors
 
 `ERROR` is `{id?, code, message}`. On channel 0 with `id` it answers a
-request. On channel 0 without `id` it precedes closing the connection. On
-an attachment channel it ends the attachment, except `read_only`,
-`not_running` and `input_overflow`.
+request. On channel 0 without `id` it precedes closing the connection.
+The attachment rule below concerns an open attachment, not whether a
+client should retry a failed `OPEN`.
 
 <!-- generated: errors -->
+On an attachment channel, `ERROR` ends the attachment except for `read_only`, `not_running`, `input_overflow`. These codes refuse the frame and keep the attachment open.
+
 | Code                 | Meaning |
 | -------------------- | ------- |
 | `protocol_error`     | A connection error under Framing; the connection closes. |

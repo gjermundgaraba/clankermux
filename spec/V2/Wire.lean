@@ -22,6 +22,15 @@ inductive PayloadKind where
   | json | raw | empty
   deriving DecidableEq, Repr
 
+def Direction.name : Direction → String
+  | .client => "client"
+  | .server => "server"
+
+def PayloadKind.name : PayloadKind → String
+  | .json => "json"
+  | .raw => "raw"
+  | .empty => "empty"
+
 def FrameKind.all : List FrameKind :=
   [.hello, .request, .open, .input, .viewport, .close,
    .welcome, .reply, .event, .error, .attached, .snapshot, .snapshotReady, .snapshotEnd,

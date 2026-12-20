@@ -90,6 +90,7 @@ impl bindgen::callbacks::ParseCallbacks for GhosttyBindings {
 const REGIONS: &[&str] = &[
     "rule header",
     "rule default-limits",
+    "rule carriers",
     "frames",
     "type Hello",
     "type Welcome",
@@ -116,6 +117,7 @@ const RULES: &[&str] = &[
     include_str!("../../spec/V2/finality.json"),
     include_str!("../../spec/V2/header.json"),
     include_str!("../../spec/V2/default-limits.json"),
+    include_str!("../../spec/V2/carriers.json"),
 ];
 
 fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
@@ -128,6 +130,7 @@ fn protocol(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let doc = std::fs::read_to_string(&doc_path).expect("read PROTOCOL.md");
     let doc = proto::render::splice(&doc, &catalog, RULES, REGIONS)
         .map_err(|err| format!("{}: {err}", doc_path.display()))?;
+    discovery::method_table(&doc, &catalog)?;
     let package = root.join("web/packages/clankermux");
     Ok(vec![
         (doc_path, doc),

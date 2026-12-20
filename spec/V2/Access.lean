@@ -15,6 +15,16 @@ inductive MethodClass where
   | read | mutation | stream
   deriving DecidableEq, Repr
 
+def MethodClass.name : MethodClass → String
+  | .read => "read"
+  | .mutation => "mutation"
+  | .stream => "stream"
+
+def MethodAccess.name : MethodAccess → String
+  | .watch => "watch"
+  | .interact => "interact"
+  | .control => "control"
+
 namespace Method
 
 def all : List Method :=

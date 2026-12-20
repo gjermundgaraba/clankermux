@@ -1,4 +1,5 @@
 import V2.CallErrors
+import V2.Opening
 import Lean.Data.Json
 
 open V2.Payload Lean
@@ -75,9 +76,9 @@ private def definition (name : String) (body : Shape) : Json :=
     let props := atKey base "properties"
     base.setObjVal! "properties" (props.setObjVal! key ((atKey props key).setObjVal! "default" value))
   match name, body with
-  | "Hello", _ => withDefault "capabilities" (.arr #[])
-  | "Open", _ => withDefault "read_only" (.bool false)
-  | "Session", _ => withDefault "size" (.mkObj [("policy", "latest")])
+  | "Hello", _ => withDefault "capabilities" (toJson V2.Connection.defaultCapabilities)
+  | "Open", _ => withDefault "read_only" (.bool V2.Opening.defaultReadOnly)
+  | "Session", _ => withDefault "size" (.mkObj [("policy", policyName V2.Size.defaultPolicy)])
   | "ErrorCode", .choice xs | "Class", .choice xs | "SizePolicy", .choice xs =>
     .mkObj [("oneOf", toJson (xs.map fun x => Json.mkObj [("type", "string"), ("const", .str x)]))]
   | _, _ => base

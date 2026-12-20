@@ -16,9 +16,11 @@ structure Viewport where
   cellHeight : Option Nat
   deriving DecidableEq, Repr
 
+def defaultReadOnly : Bool := false
+
 structure Request where
   session : String
-  readOnly : Bool
+  readOnly : Bool := defaultReadOnly
   viewport : Option Viewport
   profile : Option Size.Profile
   resume : Option Resume

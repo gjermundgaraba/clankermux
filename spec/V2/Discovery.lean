@@ -239,8 +239,8 @@ private def summaryField := req "summary" .text
 private def nameField := req "name" .text
 
 def methodInfo := server "MethodInfo" [nameField,
-  req "class" (choice "Class" ["read", "mutation", "stream"]),
-  req "access" (choice "MethodAccess" ["watch", "interact", "control"]), summaryField,
+  req "class" (choice "Class" ([.read, .mutation, .stream].map MethodClass.name)),
+  req "access" (choice "MethodAccess" ([.watch, .interact, .control].map MethodAccess.name)), summaryField,
   req "params" .any, req "result" .any, req "errors" (.array errorCode),
   req "examples" (.array (server "Example" [req "params" .any, req "result" .any]))]
 
@@ -248,8 +248,8 @@ def eventInfo := server "EventInfo" [nameField, summaryField, req "schema" .any,
   req "examples" (.array .any)]
 
 def frameInfo := server "FrameInfo" [nameField, req "type" (.uint 8),
-  req "direction" (choice "Direction" ["client", "server"]), req "channel" .text,
-  req "payload" (choice "Payload" ["json", "raw", "empty"]), summaryField, opt "schema" .any]
+  req "direction" (choice "Direction" ([.client, .server].map Direction.name)), req "channel" .text,
+  req "payload" (choice "Payload" ([.json, .raw, .empty].map PayloadKind.name)), summaryField, opt "schema" .any]
 
 def errorInfo := server "ErrorInfo" [req "code" errorCode, summaryField]
 
@@ -498,7 +498,7 @@ private def helloFields? (j : Json) : Option Connection.Hello := do
   let name ← (client.field? "name").bind Json.string?
   let version ← (client.field? "version").bind Json.string?
   let capabilities ← match j.field? "capabilities" with
-    | none => some []
+    | none => some Connection.defaultCapabilities
     | some (.arr xs) => xs.mapM Json.string?
     | _ => none
   return ⟨⟨name, version⟩, (j.field? "engine").bind Json.string?, capabilities⟩

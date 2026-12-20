@@ -1,8 +1,9 @@
 # Protocol v2 rules
 
-Start with the promise in [PROTOCOL.md](../PROTOCOL.md). The index below
-points to its model, implementation and independent checks. The Rust catalog
-and protocol prose still define the parts not yet specified in Lean.
+Find the promise in [PROTOCOL.md](../PROTOCOL.md), then follow the index
+to its model, implementation and independent checks. Change a modeled rule
+in Lean first. The Rust catalog and protocol prose still define the parts
+without a Lean rule.
 
 | Contract | Where to look |
 | --- | --- |
@@ -56,32 +57,68 @@ Reserve `V2.` for spec laws in the audits. The checker also resolves the
 linked Rust theorems and requires their audits. Reviewers still check
 what each theorem proves and any removal of a law.
 
-## Binary frames
+## Where to change an exported fact
 
-[Wire.lean](V2/Wire.lean) defines the tags, frame classes, header and
-complete-message parser. Changing a tag changes both the lookup rule and
-the [frame export](V2/frames.json). The [Rust proof](coverage/wire.md)
-checks the implementation against the Lean rules, not the export.
+Edit the definitions, not the JSON or generated tables. [Export.lean](Export.lean)
+writes rule inputs for the [renderer](../crates/proto/src/render.rs) and
+comparisons for frames and access. The [Rust catalog](../crates/proto/src/catalog.rs)
+supplies generated tables outside `rule` regions and the
+[TypeScript types](../crates/proto/src/typescript.rs).
 
+- [Header](V2/header.json): [Wire.lean](V2/Wire.lean) defines the fields,
+  order, widths, little-endian bytes and flag behavior. [Limits.lean](V2/Limits.lean)
+  defines the protocol version and header length. The renderer sums the
+  widths to place the fields and checks the total against Rust. The
+  exporter takes the outgoing flag byte from the model and supplies
+  the explanations.
+- [Default limits](V2/default-limits.json): change the values and units in
+  [Limits.lean](V2/Limits.lean). The renderer compares serialized Rust
+  defaults by name and value. [Rust field descriptions](../crates/proto/src/limits.rs)
+  say what is counted. The [table tests](../xtask/src/wire.rs) check the
+  printed header layout and limit quantities, not the descriptions.
+  See [wire coverage](coverage/wire.md) for CLI overrides, WELCOME,
+  enforcement and restored values.
+- [Carriers](V2/carriers.json): [Listener.lean](V2/Listener.lean) supplies
+  transport names as variants, Unix path components, requested modes and
+  ports for flags without values. [Export.lean](Export.lean) supplies the
+  displayed names and rule text. The [source guard](../.agents/skills/verify-clankermux-rust/settings.py)
+  detects changes to the Rust option declarations. It does not compare
+  the ports with Lean. The [bind proofs](coverage/connection.md) start
+  after option parsing.
+- [Stream finality](V2/finality.json): edit `step` and the trace adapter in
+  [Finality.lean](V2/Finality.lean), not the [table](../PROTOCOL.md#stream-finality).
+  The exporter enumerates the transitions and supplies the examples
+  and scope text.
+- [Frames](V2/frames.json): [Wire.lean](V2/Wire.lean) defines the names,
+  tags, directions, channels and payload classes. The [catalog check](../xtask/src/wire.rs)
+  compares all rows in order. It does not check a parser.
+- [Access](V2/access.json): [Access.lean](V2/Access.lean) defines method
+  names, classes and minimum proxy access. [Errors.lean](V2/Errors.lean)
+  defines error codes and which keep an attachment. The [comparison](../xtask/src/access.rs)
+  checks method metadata, error names and the attachment keep set.
+  The [admission proof](../.agents/skills/verify-clankermux-rust/Access.lean)
+  checks the server's scoped filter against `scopedMethod`, the source
+  of the exported `scoped` list.
+- [Payload cases](V2/payload.json): [PayloadExport.lean](PayloadExport.lean)
+  evaluates selected [payload rules](V2/Payload.lean). The [Rust checks](../xtask/src/payload.rs)
+  run the supplied cases, not all values of every type.
+- [Discovery](V2/discovery.json): [Discovery.lean](V2/Discovery.lean) and its
+  imports define payload shapes, method signatures and advertised errors.
+  [DiscoveryExport.lean](DiscoveryExport.lean) projects schemas, defaults
+  and local references. The [comparison](../xtask/src/discovery.rs) checks
+  definitions, frame and event schemas, method rows and per-method subsets.
+  It ignores description text and does not check example semantics or
+  prove that a decoder binds each value to the right field.
+  The [server test](../crates/server/tests/dispatch.rs) checks one exported
+  invocation per method on an empty server without a log directory.
+
+The [wire proofs](coverage/wire.md) use the definitions, not the JSON.
 [Decoder.lean](V2/Decoder.lean) models pushes and polls through the first
-header error. The observation list distinguishes a missing frame from an
-empty frame. A complete frame leaves the next frame's bytes for the next
-poll. [Output.lean](V2/Output.lean) gives the eight-byte little-endian
-offset and unmodified body of an OUTPUT payload, not the frame header.
-
-## Defaults and header layout
-
-[Limits.lean](V2/Limits.lean) defines the default limits, protocol version,
-header size, output prefix and tail byte limit. [Wire.lean](V2/Wire.lean)
-gives the header fields in order. The renderer computes their offsets from
-the exported widths and checks the total against Rust. It also compares
-the exported limits with the serialized Rust defaults. The Meaning column
-uses the same field descriptions as the Rust catalog.
-
-## Stream finality
-
-[Finality.lean](V2/Finality.lean) defines [stream finality](../PROTOCOL.md#stream-finality).
-Edit `step` there, not the table.
+header error. A missing frame differs from an empty one. A complete frame
+leaves the next frame's bytes for the next poll. [Output.lean](V2/Output.lean)
+puts the little-endian u64 offset before the PTY bytes. The prefix
+length and tail byte limit live in [Limits.lean](V2/Limits.lean), not
+in the header table.
 
 ## Regenerate and check
 
@@ -101,14 +138,15 @@ Before merging changes to the model, exporter, pin or export, run
 `spec/check.sh` and review the diff. It checks the proofs, evaluates the
 examples against independent expectations and compares a fresh export
 byte for byte. Normal builds and CI use committed JSON, not Lean.
-`cargo xtask protocol --check` requires every [declared region](../xtask/src/main.rs)
-exactly once and checks the [header](V2/header.json),
-[defaults](V2/default-limits.json) and [finality](V2/finality.json) regions
-against their exports.
-It also compares all 19 [frame rows](V2/frames.json) with the Rust catalog
-by name, byte, sender, channel and payload class, in order. Editing both
-sides together can pass that check. Only `spec/check.sh` checks the exports
-against Lean.
+`cargo xtask protocol --check` checks the committed payload cases,
+catalog metadata and rendered method rows. It requires every
+[declared region](../xtask/src/main.rs) exactly once and compares the
+rendered Markdown and TypeScript with the committed files.
+`just check` also runs the printed header and limit tests and the server
+probes through `cargo test --workspace`. Neither command runs the
+[Rust proofs or their source guards](../.agents/skills/verify-clankermux-rust/SKILL.md).
+Editing an export and its consumers together can pass both commands.
+Only `spec/check.sh` compares the exports with Lean.
 
 ## What the checks cover
 

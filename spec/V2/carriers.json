@@ -1,0 +1,13 @@
+{"source": "spec/V2/Listener.lean",
+ "rows":
+ [["Unix socket",
+   "`$XDG_RUNTIME_DIR/clankermux/sock`, or `sock` in the state directory if `XDG_RUNTIME_DIR` is unset or empty. Directory 0700, socket 0600. The server closes a connection if the peer UID differs from its own."],
+  ["TCP",
+   "Plaintext. The server binds only to the host's tailnet address from the Tailscale local API. Default port 7437."],
+  ["SSH",
+   "`clankermux --stdio` on the remote host relays frames between its stdio and its local Unix socket."],
+  ["WebSocket",
+   "TLS only. The server binds to the tailnet address or loopback. One frame per binary message. The server requires an allowed `Origin`; an empty allowlist refuses every origin. Default port 7438."]],
+ "protocol": 2,
+ "id": "carriers",
+ "columns": ["Carrier", "Rule"]}

@@ -31,7 +31,9 @@ structure State where
   owner : Option Nat
   deriving DecidableEq, Repr
 
-def start (d : Dimensions) (policy : Policy := .latest) : State :=
+def defaultPolicy : Policy := .latest
+
+def start (d : Dimensions) (policy : Policy := defaultPolicy) : State :=
   ⟨d, policy, [], none⟩
 
 def smallest (reports : List Dimensions) : Option Dimensions := do
