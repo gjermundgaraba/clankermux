@@ -26,6 +26,18 @@ theorem issued {n id} (claimed : RegistryIds.After n id)
     (targeted c ch (channelHandle h)).2.1, rfl, rfl, rfl,
     fun other ne => (others c ch other (channelHandle h) ne).2⟩
 
+theorem installedClose {c next : Connection} {ch : Std.U32} {h : opened.Handle}
+    (put : c.store_handle ch (channelHandle h) = ok next) :
+    next.close_target ch = ok (if h.task || h.ended then none else some (h.id, h.close)) ∧
+    ∀ other, ch ≠ other → next.close_target other = c.close_target other := by
+  have eq := ok_injective ((Slots.put c ch (channelHandle h)).2.symm.trans put)
+  subst next
+  constructor
+  · rw [closeTarget, (targeted c ch (channelHandle h)).1]
+    rfl
+  · intro other ne
+    rw [closeTarget, closeTarget, (others c ch other (channelHandle h) ne).2]
+
 theorem refused (c : Connection) (ch : Std.U32) (code : gate.proto.message.ErrorCode) (message : String) :
     opened.finish ch (.Err (code, message)) = ok (.Error ch code message) ∧
     finishStep (view c) ch.bv none = view c :=

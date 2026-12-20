@@ -779,7 +779,7 @@ lean -DwarningAsError=true --run Chars.lean > chars.bin
 
 mkdir Gate
 cp "$skill"/Gate/{TypesExternal,FunsExternal}.lean Gate/
-cp "$skill"/{Access,Conn,Pending,Settings}.lean .
+cp "$skill"/{Access,Conn,Pending,Ownership,Settings}.lean .
 json=$(metadata serde_json)
 extract Gate \
   --start-from crate::parse_ws_bind --start-from crate::needs_tailnet --start-from crate::address \
@@ -793,6 +793,8 @@ extract Gate \
   --start-from crate::relayed --start-from crate::relay_result --start-from crate::unix \
   --start-from crate::proxy --start-from crate::listen --start-from crate::origin \
   --start-from crate::default_port --start-from crate::upgrade_timeout --include core::option::_::ok_or \
+  --start-from crate::owners::_::readers --start-from crate::owners::_::armed \
+  --start-from crate::owners::_::cancel --start-from crate::owners::disconnect \
   --start-from crate::denied_message \
   --start-from crate::parse_operation --start-from crate::invoke --start-from crate::interpret --start-from crate::reject_request \
   --start-from crate::opened::finish \
@@ -867,6 +869,7 @@ audit Pending V2.Pending.winner V2.Pending.inactive V2.Pending.completed V2.Pend
   Ticket.queue Ticket.acknowledged Ticket.launch Ticket.arm Ticket.waited Ticket.stopped \
   Ticket.acknowledgedAfterCancel Ticket.sendReuse V2.Pending.sameSession V2.Pending.plainOutstanding \
   Ticket.schedule Ticket.chain Ticket.exhausted Ticket.isolated Ticket.blocked
+audit Ownership Ticket.{owners,independent}
 
 cp "$skill"/{Budget,BudgetStep,BudgetTraffic,BudgetExample,BudgetLate}.lean .
 audit Budget V2.Writing.fits V2.Writing.oversized V2.Writing.distinct V2.Writing.fallbackOverhead \
@@ -1128,11 +1131,11 @@ audit Inbound OpenProof.{lookupId,selected,allowed,success,event,joined}
 audit OpeningExample OpenProof.Example.success
 
 cp "$skill"/{ChannelTable,ChannelRows,Replacement,ChannelReserve,ChannelFinish,ChannelRoute,ChannelInstall,ChannelReuse}.lean .
-audit ChannelTable Slots.{withdraw,put,keep,collect,gone,targeted,others}
+audit ChannelTable Slots.{withdraw,put,keep,collect,gone,targeted,others,closeTarget,withdrawnClose}
 audit ChannelRows V2.Channels.{reopen,rollover,replaced,pendingJoin,collisionHolds} Slots.{slotView,erased,used,retained,removed}
 audit Replacement Slots.{reset,restart}
 audit ChannelReserve Slots.reserve
-audit ChannelFinish Slots.{issued,refused}
+audit ChannelFinish Slots.{issued,installedClose,refused}
 audit ChannelRoute Slots.{beforeCall,route,ready}
 audit ChannelInstall Slots.{reserved,install}
 audit ChannelReuse Slots.{usable,occupied,joined}

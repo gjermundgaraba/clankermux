@@ -33,7 +33,7 @@ theorem proposal {s : pages.Session} (valid : Pages.Valid s) (inc : String) (p :
         alloc.string.String.Insts.CoreCmpPartialEqString.eq]
 
 def channelHandle (h : gate.opened.Handle) : gate.Handle :=
-  ⟨h.id, h.read_only, h.session, h.ended, h.task⟩
+  ⟨h.id, h.read_only, h.session, h.close, h.ended, h.task⟩
 
 theorem handle (s : pages.Session) (p : Open) (id sender : Std.U64) (ended task : Bool) :
     ∃ h, gate.opened.create ⟨s.id⟩ id (gated p) sender ended task = ok h ∧ h.id = id ∧ h.close = sender ∧

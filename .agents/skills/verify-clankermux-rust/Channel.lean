@@ -67,7 +67,7 @@ theorem firstCheck (first : Connection) (ch : Std.U32) (decoded : Decoded) :
   cases first.channels.entries.find? (fun e => e.1 == ch) with
   | none => rfl
   | some pair =>
-    rcases pair with ⟨_, i, r, w, e, t⟩
+    rcases pair with ⟨_, i, r, w, _, e, t⟩
     cases e <;> cases t <;> cases decoded <;> rfl
 
 theorem viewport (first second : Connection) (ch : Std.U32) (decoded : Decoded) (running : Bool) :
@@ -145,7 +145,7 @@ theorem fallback (recheck : Connection) (ch : Std.U32) (code : gate.proto.messag
   cases recheck.channels.entries.find? (fun e => e.1 == ch) with
   | none => simp [core.option.Option.is_some_and, V2.Channel.direct, V2.Channel.openNow, V2.Connection.live]
   | some pair =>
-    rcases pair with ⟨_, i, r, w, e, t⟩
+    rcases pair with ⟨_, i, r, w, _, e, t⟩
     cases e <;> cases t <;> cases sending <;>
       simp [Option.filter, core.option.Option.is_some_and, Admission.handle, V2.Channel.direct,
         V2.Channel.openNow, V2.Connection.live, core.result.Result.is_ok,

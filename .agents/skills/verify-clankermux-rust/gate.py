@@ -74,6 +74,7 @@ def routing(connection):
 
     body = part("    async fn receive(", "        ControlFlow::Continue(())")
     route = body.split("\n", 1)[1]
+    mailbox = one(method(attach, "close"), r"^        let _ = self\.(\w+)\.send\(Ending::Closed\(Closed \{")
     close = part("            FrameType::Close => {\n", "                    handle.close();")
     route = route.replace(close + "                    handle.close();\n                }\n            }",
                           "\n                Action::Close(channel)\n            }")
@@ -157,11 +158,18 @@ impl Connection {
 """ + envelope + """        Ok(self.admit(request))
     }
 
-    fn drop_close(&self, channel: u32) -> Option<u64> {
-""" + close + """                    Some(handle.id)
+    fn close_target(&self, channel: u32) -> Option<(u64, u64)> {
+""" + close + """                    Some((handle.id, handle.""" + mailbox + """))
                 } else {
                     None
                 }
+    }
+
+    fn drop_close(&self, channel: u32) -> Option<u64> {
+        match self.close_target(channel) {
+            Some((id, _)) => Some(id),
+            None => None,
+        }
     }
 }
 """
@@ -174,7 +182,7 @@ use proto::{ErrorCode, Open};
     + one(connection, r"^use proto::catalog::[^\n]+\n")
     + one(session, r"^pub type Shared = [^\n]+\n")
     + "pub struct Session {\n" + one(session, r"^    pub id: String,\n") + "}\n"
-    + access + writable + handle.replace(sender, "") + state
+    + access + writable + handle.replace(sender, "    close: u64,\n") + state
     + "impl Handle {\n" + observe + upgrade + "}\n"
     + """struct Connection {
     registry: Registry,
