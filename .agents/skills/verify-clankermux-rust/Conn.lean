@@ -317,12 +317,12 @@ def slot (c : gate.Connection) (ch : Std.U32) : Channel :=
 
 theorem close (c : gate.Connection) (ch : Std.U32) :
     ∃ id, c.drop_close ch = ok id ∧ id.map (·.val) = live (slot c ch) := by
-  rw [Connection.drop_close, Admission.onChannel, bind_ok]
+  rw [Connection.drop_close, Connection.close_target, Admission.onChannel, bind_ok]
   unfold slot
   cases c.channels.entries.find? (fun e => e.1 == ch) with
-  | none => exact ⟨none, rfl, rfl⟩
+  | none => exact ⟨none, by simp, rfl⟩
   | some pair =>
-    rcases pair with ⟨_, i, r, w, e, t⟩
+    rcases pair with ⟨_, i, r, w, _, e, t⟩
     cases t <;> cases e <;> simp [Option.filter, live, Admission.handle]
 
 theorem receive (l : gate.Connection) (h : gate.proto.frame.Header) (body : Slice Std.U8)

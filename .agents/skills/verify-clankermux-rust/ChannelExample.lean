@@ -10,7 +10,7 @@ def sessionId := "3f42c980-8cae-4451-abe5-712c1d32bdec"
 
 def channel (registry : gate.Registry) (engine : String) : gate.Connection :=
   ⟨registry, some {Rendezvous.Example.peer with engine := some engine}, false, .Interact (some sessionId),
-    ⟨[(7#u32, ⟨13#u64, false, some ⟨sessionId⟩, false, false⟩)]⟩⟩
+    ⟨[(7#u32, ⟨13#u64, false, some ⟨sessionId⟩, 29#u64, false, false⟩)]⟩⟩
 
 def sampled (free : Nat) (output : Std.U64) (prior : Option Std.U64) : input.Session :=
   ⟨.Live ⟨⟨output⟩, some ⟨⟨fun _ => true, some free⟩⟩⟩, none, prior, false⟩

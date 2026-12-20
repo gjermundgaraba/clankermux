@@ -17,7 +17,7 @@ theorem reset (a : Access) (r : Registry) :
   obtain ⟨c, start, stage, role, registry, once, empty⟩ := Rendezvous.initial a r
   refine ⟨c, start, registry, role, stage, once, by simp [view, empty], ?_, ?_⟩
   · intro ch
-    simp [Connection.drop_close, Connection.writable, Admission.onChannel, empty]
+    simp [Connection.drop_close, Connection.close_target, Connection.writable, Admission.onChannel, empty]
   · rintro req ⟨scope, access⟩ cmd nameLen bound size
     rw [Admission.permits c req nameLen (by rw [role]; exact bound) size, role, access, cmd]
     cases scope <;> cases Admission.sessionField req.params <;>

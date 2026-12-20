@@ -50,7 +50,7 @@ abbrev candidate := CoreOpsFunctionFnMutTupleShared0HandleBool
 private theorem candidateRun (h : Handle) (s : String) (b : s.toByteArray.size ≤ Std.U32.max) :
     CoreOpsFunctionFnMutTupleShared0HandleBool.call_mut (toStr s b) h =
       ok (V2.Access.OpenHandle.writes s (handle h), toStr s b) := by
-  rcases h with ⟨i, r, w, e, t⟩
+  rcases h with ⟨i, r, w, _, e, t⟩
   cases r <;> cases t <;> cases e <;> cases w <;>
     simp [ChannelState.read_discriminant,
       CoreOpsFunctionFnMutTupleShared0HandleBool.call_mut, state, handle, V2.Access.OpenHandle.writes,
@@ -201,7 +201,7 @@ theorem onChannel (c : Connection) (ch : Std.U32) :
   cases (c.channels.entries.find? fun e => e.1 == ch) with
   | none => rfl
   | some e =>
-    rcases e with ⟨_, i, r, w, e, t⟩
+    rcases e with ⟨_, i, r, w, _, e, t⟩
     cases e <;> cases t <;> simp [core.option.Option.filter,
       Connection.handle.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Shared0HandleBool.call_once,
       state, ChannelState.Insts.CoreCmpPartialEqChannelState.eq, ChannelState.read_discriminant, Option.filter]
@@ -219,7 +219,7 @@ theorem write (c : Connection) (ch : Std.U32) :
   cases c.channels.entries.find? (fun e => e.1 == ch) with
   | none => exact ⟨.Missing, rfl, rfl⟩
   | some pair =>
-    rcases pair with ⟨_, i, r, w, e, t⟩
+    rcases pair with ⟨_, i, r, w, _, e, t⟩
     cases r <;> cases t <;> cases e <;> cases w <;>
       simp [Option.filter, Handle.impl.session, alloc.sync.Weak.upgrade, writeTarget,
         V2.Access.channelWrite, handle]
@@ -317,7 +317,7 @@ theorem trace (xs : List (Connection × Request)) (bounds : ∀ p ∈ xs, bounde
 namespace Example
 
 def interact (c : Connection) (writable : Bool) : Connection :=
-  ⟨c.registry, c.hello, c.subscribed, .Interact (some "A"), ⟨[(1#u32, ⟨9#u64, !writable, some ⟨"A"⟩, false, false⟩)]⟩⟩
+  ⟨c.registry, c.hello, c.subscribed, .Interact (some "A"), ⟨[(1#u32, ⟨9#u64, !writable, some ⟨"A"⟩, 29#u64, false, false⟩)]⟩⟩
 
 def send : Request :=
   ⟨4#i64, "send", .object fun k => if k = toStr "session" then some (.text "A") else none⟩

@@ -26,7 +26,7 @@ structure Installed (e : Epoch) (site : Site) (registered : entry.pages.Session)
       Slots.view next = finishStep (Slots.view first) site.ch.bv
         (some (i.publicId, admitted.handle)) ∧
       Rendezvous.slot next site.ch = some (i.publicId, admitted.handle) ∧
-      next.drop_close site.ch = ok (some site.id)
+      next.close_target site.ch = ok (some (site.id, 29#u64))
 
 private theorem First.install {t site registered task} (first : First t site registered task)
     (e : Epoch) : Installed e site registered := by
@@ -46,12 +46,10 @@ private theorem First.install {t site registered task} (first : First t site reg
   rw [observed] at rows slot
   refine ⟨initial, claimed, ticket, _, _, _, _, trace, collected, advanced, made, close, same,
     finish, store, rows, slot, ?_⟩
-  obtain ⟨id, call, read⟩ := Rendezvous.close next site.ch
-  rw [slot, Instance.publicId, ← RegistryIds.index claimed] at read
-  change id.map (·.val) = some site.id.val at read
-  cases id with
-  | none => contradiction
-  | some k => rw [call, UScalar.eq_of_val_eq (i := k) (j := site.id) (Option.some.inj read)]
+  have done : h.task = false := congrArg V2.Access.OpenHandle.finished observed
+  have ended : h.ended = false := congrArg V2.Access.OpenHandle.ending observed
+  rw [(Slots.installedClose store).1, done, ended, close, same]
+  rfl
 
 end OpenProof.Example
 

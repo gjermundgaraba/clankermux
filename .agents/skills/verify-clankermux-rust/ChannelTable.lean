@@ -36,7 +36,7 @@ theorem keep (p : Row) : predicate p = ok (!p.2.task) := by
   obtain ⟨k,h⟩ := p
   simp only [predicate, Connection.collect.closure.Insts.CoreOpsFunctionFnPairShared0U32Shared1HandleBool.call,
     Admission.state, bind_ok, core.cmp.PartialEq.ne.trait_default]
-  rcases h with ⟨_, _, _, ending, done⟩
+  rcases h with ⟨_, _, _, _, ending, done⟩
   cases done <;> cases ending <;> simp [core.cmp.PartialEq.ne.default, ChannelState.Insts.CoreCmpPartialEqChannelState.eq, ChannelState.read_discriminant]
 
 theorem collect (c : Connection) : c.collect = ok (sweep c) := by
@@ -76,5 +76,19 @@ theorem others (c : Connection) (ch other : Std.U32) (h : Handle) (diff : ch ≠
   intro p _
   by_cases same : p.1 = other <;> simp [same]
   exact fun eq => diff (UScalar.eq_of_val_eq eq.symm)
+
+theorem closeTarget (c : Connection) (ch : Std.U32) :
+    c.close_target ch = ok ((existing c ch).bind fun h =>
+      if h.task || h.ended then none else some (h.id, h.close)) := by
+  rw [Connection.close_target, Admission.onChannel, bind_ok]
+  unfold existing
+  cases (c.channels.entries.find? fun e => e.1 == ch).map Prod.snd with
+  | none => rfl
+  | some h => cases done : h.task <;> cases ended : h.ended <;> simp [Option.filter, done, ended]
+
+theorem withdrawnClose (c : Connection) (ch : Std.U32) :
+    (erase c ch).close_target ch = ok none := by
+  rw [closeTarget, gone]
+  rfl
 
 end Slots

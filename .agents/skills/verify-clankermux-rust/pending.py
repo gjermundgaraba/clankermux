@@ -85,12 +85,15 @@ inspect = one(
     r"            let out = session.lock\(\).unwrap\(\).to_proto\(true\);\n            writer.reply\(([^\n]+)\);")
 disconnect = disconnect.replace("state.pending.lock().unwrap()", "pending")
 
+pending_init, = re.findall(r"^        pending: (.*?),$", connection, re.M)
+blank = pending_init.replace("control::Pending", "PendingMap")
+
 gate = Path("gate.rs")
 gate.write_text(gate.read_text() + f"""
 use tokio::sync::oneshot;
 
 {types}
-fn fresh() -> PendingMap {{ PendingMap::default() }}
+fn fresh() -> PendingMap {{ {blank} }}
 
 fn disconnect(pending: &mut PendingMap) {{
 {disconnect}
@@ -176,5 +179,74 @@ struct Sent<C, T> {{ at: C, wait: Option<T> }}
 fn sent<C, T>(at: C, out: Result<T, ErrorCode>) -> Result<Sent<C, T>, ErrorCode> {{
         {answer}
         out.map(answer)
+}}
+""")
+
+pending_type = one(r"^pub type Pending = (.*?);$").replace("PendingMap", "u64")
+dispatch_ref, = re.findall(
+    r"control::dispatch\(\n            &self.registry,\n            &self.writer,\n"
+    r"            (.*?),\n", connection)
+clear_lock, = re.findall(r"^    (state\..*?\.lock\(\)\.unwrap\(\))\.clear\(\);$", connection, re.M)
+register_lock, finish_lock, cancel_lock = (
+    one(r"^fn " + name + r"\(.*?^    let mut pending = ([^;]+);$")
+    for name in ("register", "finish", "cancel")
+)
+wait_ref = one(r"Call::Wait\(p\) => wait\(registry, writer, ([^,]+), id, p\)")
+send_ref = one(r"Call::Send\(p\) => send\(registry, writer, ([^,]+), id, p\)")
+cancel_ref = one(r"cancel\(writer, ([^,]+), id, &p\)")
+follow_spawn, follow_register = one(r"^            spawn_wait\(([^,]+), writer, register\(([^,]+), id\)")
+wait_register, wait_spawn = one(r"^    let claim = register\(([^,]+), id\);\n    spawn_wait\(([^,]+), writer, claim,")
+worker_clone = one(r"^    let \(pending, writer\) = \((.*?), writer.clone\(\)\);")
+worker_finish = one(r"^        finish\(([^,]+), &writer, &claim, outcome\);")
+send_register = one(r"^    let claim = armed\.as_ref\(\)\.map\(\|_\| register\(([^,]+), id\)\);")
+send_clone = one(r"^    let \(writer, pending\) = \(writer.clone\(\), (.*?)\);")
+send_finish = one(r"Some\(\(claim, _\)\) => finish\(([^,]+), &writer, &claim,")
+send_spawn = one(r"^        spawn_wait\(([^,]+), &writer, claim,")
+
+gate.write_text(gate.read_text() + f"""
+mod owners {{
+    use std::sync::{{Arc, Mutex}};
+    type Pending = {pending_type};
+
+    pub struct Endpoint {{ pending: Pending }}
+
+    fn register(pending: &Pending) -> u64 {{ *{register_lock} }}
+    fn finish(pending: &Pending) -> u64 {{ *{finish_lock} }}
+    fn cancel(pending: &Pending) -> u64 {{ *{cancel_lock} }}
+
+    fn spawn_wait(pending: &Pending) -> u64 {{
+        let pending = {worker_clone};
+        finish({worker_finish})
+    }}
+
+    fn wait(pending: &Pending) -> (u64, u64) {{
+        let claim = register({wait_register});
+        (claim, spawn_wait({wait_spawn}))
+    }}
+
+    fn send(pending: &Pending) -> (u64, u64, u64) {{
+        let claim = register({send_register});
+        let pending = {send_clone};
+        (claim, finish({send_finish}), spawn_wait({send_spawn}))
+    }}
+
+    pub fn disconnect(state: &Endpoint) -> u64 {{ *{clear_lock} }}
+
+    impl Endpoint {{
+        pub fn readers(&self) -> ((u64, u64), (u64, u64)) {{
+            let pending = {dispatch_ref};
+            (wait({wait_ref}), (register({follow_register}), spawn_wait({follow_spawn})))
+        }}
+
+        pub fn armed(&self) -> (u64, u64, u64) {{
+            let pending = {dispatch_ref};
+            send({send_ref})
+        }}
+
+        pub fn cancel(&self) -> u64 {{
+            let pending = {dispatch_ref};
+            cancel({cancel_ref})
+        }}
+    }}
 }}
 """)
