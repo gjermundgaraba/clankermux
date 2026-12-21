@@ -1025,6 +1025,135 @@ Does a detached notice stop the CLI or make it reopen? [ClientReply.recovered](C
 - [ClientReply.applied](ClientReply.lean) compares all 17 error codes with [the response rule](../../../spec/V2/ClientReply.lean). A refused action keeps the attachment and attempts BEL then flush, even if writing failed. Inspect both supplied results in the log. A fatal error retains its original typed argument, not the formatted display string. A success without a stop also honors a preexisting reopen request. `malformed` checks the protocol error with no callback.
 - Supply a parse only for the relevant tail: the canonical detached notice with the allowed message, or the loss frame. `ClientReply.Example.responses` uses byte-indexed replies for a detached notice and loss of a nine-byte OUTPUT. The join evaluates the attempted frame; it does not prove receipt, Serde, terminal transfer, OS writes, diagnosis formatting or reconnect progress. Challenge the proof in a disposable client_step.rs by hiding the terminal, dropping the session, flipping the retry condition or skipping the flush. Re-extract and require each to fail.
 
+### Applying a native stream frame
+
+A failed terminal resize consumes the marker and keeps the engine state returned on failure. It does not call the action handler. Compare [the rule](../../../spec/V2/Receive.lean) with [the stream method](../../../crates/client/src/attachment.rs), [the raw postconditions](Receive.lean) and [the cursor, operation log and callbacks](ClientTurn.lean).
+
+- [client_step.py](client_step.py) extracts `stream` and `check_marker` alongside dispatch. [ClientStep](ClientStep/FunsExternal.lean) calls the translated binary parser and supplies typed RESIZED and EXITED by payload. It records writes and four resize arguments against the borrowed terminal. Check both ordinary and mutable uses of `ok_or_else` and `branch` in the generated code. Only a terminal loan needs a writeback function. The observer records action, terminal and session without changing them.
+- [NativeReceive.outputTurn](ClientTurn.lean) starts at [V2.parseOutput](../../../spec/V2/Output.lean), including offset-only input. The sender's [track](../../../spec/V2/Stream.lean) requires a nonempty body. Test a short prefix separately. Supply room for u64 arithmetic. RESIZED and EXITED joins start in streaming state. The raw method also handles a resize with no terminal, not a claim that dispatch reaches it.
+- The terminal supplies a new value on every call, including resize errors. This checks effects requested, not Ghostty state, callback mutation by other clients or rendering. Desync formatting and engine error text are erased. See [held replay](#applying-held-frames) for the evolving state.
+- In a disposable projection, swap axes, set a cell argument, drop a write or return before delivering the output. Re-extract. Reverse the loan writeback in the adapter alone. Require the affected theorem to reject each change.
+
+### Native screen timing
+
+The [protocol](../../../PROTOCOL.md#bootstrap-from-a-snapshot) tells clients to wait for
+SNAPSHOT_READY. The native receiver calls the screen handler on the
+SNAPSHOT that completes READY. Do **not** wait for a second display
+callback on the empty signal. Compare [both rules](../../../spec/V2/Screen.lean)
+and [the two-frame witness](Screen.lean). That witness concerns action
+delivery, not whether a display painted.
+
+- [The handler](client_step.py) adds a reader argument for observations
+  at the [native decoder](../../../crates/ghostty-vt/src/snapshot.rs).
+  Before the first decode, supply the buffered bytes. Allow room for
+  the appended payload and a u32 length. `Screen.found` uses the translated
+  READY scanner and [SnapshotTransferProof.ready](SnapshotTransferProof.lean).
+  The 19+1 model example checks a record boundary, not a valid terminal image.
+- Compare the [requests](ClientStep/FunsExternal.lean) with decoder
+  `push`, `ready_available`, `ready` and `drain_pages`. Supply the
+  post-call decoder and result, even on failure. `ready` does not
+  return its unused loan to the observer. After decode, the reader's
+  bytes index requests, not the decoder's compacted buffer.
+- Check the exact action, terminal and session. Supply read-only
+  callbacks. `Screen.early` assumes successful decoding with a terminal.
+  `Screen.hidden` and `Screen.history` also cover decoder errors.
+  The proof does not check the decoder's FFI, page loading or web timing.
+
+### Applying held frames
+
+[NativeReceive.delivered](HeldBridge.lean) starts with an empty bootstrap
+buffer. A marker can begin a held sequence. Supply only stream frames
+and keep the total payloads plus 40 bytes per frame within 4 MiB.
+[Bootstrap.accumulate](Bootstrap.lean) proves that only the held sequence
+and its exact charge change. [The second extraction](client_step.py)
+uses those same frames, cursor, session and decoder. It names the status
+projection and wraps the transferred terminal in `Owned` to distinguish
+it from a mutable loan at `?`.
+
+- Give terminal presence, a successful page drain, FINISH and the transferred
+  terminal as observed at snapshot end. Use the same payload-indexed
+  marker decoder and read-only callback as for [one frame](#applying-a-native-stream-frame).
+  Bound the initial marker plus frame count and every parsed output end
+  by u64.
+- [DrainHeld](DrainHeld.lean) checks each dispatch.
+  [HeldRun](HeldRun.lean) follows the recursive receiver through the
+  actual stream calls, including the first error. Later frames do not
+  run. The [replay rule](../../../spec/V2/Replay.lean) checks cursor,
+  terminal retention, operation requests, callback order and the
+  first failure. A resize failure consumes its marker. Another stream
+  frame after EXITED fails before stream dispatch. The trace pads
+  unattempted entries for the fold; these are not observations.
+- `NativeReceive.aligned` compares successful runs to `track`.
+  `NativeReceive.accepted` also gives success for a matching sequence of
+  decoded frames with successful resizes and no frame after exit.
+  `V2.Client.playable` relates that last condition to stream finality.
+- [Interleave](Interleave.lean) checks immediate OUTPUT at 100, a held
+  resize and OUTPUT, the final SNAPSHOT and then SNAPSHOT_END. Supply
+  the decoder result after the chunk. The example transfers the same
+  terminal, including the first write. Reproduce the 26-byte suffix by
+  resizing a 10×3 terminal to 20×5 and back, writing 100 carriage
+  returns and splitting the encoded snapshot at READY. Check the next
+  offer at (102, 3). Before the first marker, try a short OUTPUT or a
+  wrong offset. Check that only the latter starts fresh.
+  Append a wrong offset and another output. Only the first two held
+  actions fire and [the CLI decision](Reopen.lean) starts fresh.
+  A resize error consumes the marker and stops the CLI instead.
+- In a disposable copy, lose the queue during the history drain, turn
+  a held Desync into Protocol or skip resetting on Desync. Re-extract.
+  Check `Screen.history`, `NativeReceive.sequence` and `Handshake.recovery`
+  respectively. If changing the recursive call, adapt just the call
+  rewrite in [client_step.py](client_step.py) to retain the changed error.
+- The callback records its arguments without changing the terminal.
+  [CLI paint](../../../crates/clankermux/src/attach.rs) can change
+  passthrough. Supply the shell and outcome at the error boundary.
+  Rendering, decoder internals, VT contents and delivery remain outside
+  this check.
+
+### Native reconnect
+
+[The receiver](../../../crates/client/src/attachment.rs) keeps the old
+cursor's incarnation when a new WELCOME arrives. It offers a cursor
+only from Streaming. On ATTACHED it records the new cut and session
+**before** checking the snapshot or the previous terminal. Even a
+rejected resume can change those fields.
+
+- [Handshake.welcome](Handshake.lean) checks the announced continuation
+  cap. On a snapshot, even zero bytes, supply a successful handler
+  default and [decoder setup results](ClientStep/TypesExternal.lean).
+  Check creation, the bound requested on that decoder, an empty held
+  list and zero charge. Neither the decoder's enforcement nor the
+  payload's declared length is proved.
+- [Handshake.submitted](Reopen.lean) checks [CLI open](../../../crates/clankermux/src/attach.rs)
+  through the arguments at `Connection::open`. Channel 1, no profile,
+  no viewport for read-only. [The extraction](client_step.py) records
+  those arguments instead of sending JSON.
+- `Handshake.linked` compares the same typed fields to the server's
+  [candidate](../../../spec/V2/Opening.lean) on a reachable stream with
+  byte count fitting u64. This assumes transfer to the server and entry
+  to that gate. A candidate is not a retention guarantee.
+  `Handshake.retention` starts from a valid retained cursor, the same
+  incarnation and [actual stream writes](Reconnect.lean). After writes,
+  GAP checks byte and marker retention.
+- [Handshake.echo](Echo.lean) follows the CLI offer to the [later
+  retention check](Accepted.lean). Keep the session ID and cursor
+  incarnation fixed. Use a live stream, a nonfuture marker and a
+  channel 1 task with no packet. After writes, a miss leaves that task
+  empty for snapshot capture. A hit returns ATTACHED without a snapshot:
+  the packet carries the offered cursor and the current session view.
+  Supply typed transfer of that session, preserving its ID. Verify that
+  the client replaces its session but keeps its terminal and full cursor.
+  This does not prove admission, transfer or metadata decoding.
+  In a disposable copy, put the current end in the resume packet or
+  drop the client terminal. Re-extract and check which side fails.
+- `Handshake.afterHeld`, `discarded`, `terminal` and `keep` describe the
+  offer **if** the caller opens the same attachment again. No transport
+  outcome, retry policy, delivery or progress follows.
+- `Handshake.recovery` checks the error branch in `following`. For a
+  Desync, `Fresh` stands for dropping the link and creating an attachment.
+  Check that its next login has no resume cursor, given a connection.
+  The CLI does not request the [specified CLOSE](../../../PROTOCOL.md#stream-frames)
+  here. Dropping the link is not a CLOSE frame.
+
 ### Native cursor checks
 
 Does a batch advance the native client to the same position as the server? Compare the [attachment](../../../crates/client/src/attachment.rs) and [connection](../../../crates/client/src/connection.rs) with [accept.py](accept.py), the generated accept.rs and [the proof](Native.lean). Check the stream dispatch, output guard and increment, both marker calls including error propagation, and the entire check_marker. The digest also covers discarded operations and client tests. Parsing has already succeeded. Assume the omitted terminal operations succeed without changing the cursor.
