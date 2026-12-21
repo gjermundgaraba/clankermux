@@ -49,6 +49,7 @@ rules=(
   Withdrawal CloseSave
   Refresh Subscriber RefreshView RefreshTrace RefreshReplay
   ErrorJson Discovery Writing Dispatch
+  AutoAck
   CallErrors
   Param PayloadFields SessionShape
   ParamFlat
