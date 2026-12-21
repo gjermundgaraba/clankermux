@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -29,12 +30,12 @@ beforeAll(async () => {
   engine = await Engine.load(wasm);
 });
 
-function bootstrap(
+function startSnapshot(
   server: FakeSocket,
   channel: number,
   s: Session,
-  text = "hello"
-): void {
+  text: string
+): Uint8Array {
   const source = engine.terminalNew(10, 3);
   source.write(new TextEncoder().encode(text));
   const bytes = source.snapshot();
@@ -47,6 +48,16 @@ function bootstrap(
     session: s,
     snapshot_bytes: bytes.length,
   });
+  return bytes;
+}
+
+function bootstrap(
+  server: FakeSocket,
+  channel: number,
+  s: Session,
+  text = "hello"
+): void {
+  const bytes = startSnapshot(server, channel, s, text);
   server.pushRaw(encodeFrame(FrameType.Snapshot, channel, bytes));
   server.pushRaw(
     encodeFrame(FrameType.SnapshotReady, channel, new Uint8Array())
@@ -628,98 +639,162 @@ test.each(["initial", "gap"])(
   }
 );
 
+function ackRequests(server: FakeSocket) {
+  return server
+    .bodies(FrameType.Request)
+    .filter((r) => r.body.method === "ack");
+}
+
+function requestMethods(server: FakeSocket) {
+  return server.bodies(FrameType.Request).map((r) => r.body.method);
+}
+
+async function settleAck(server: FakeSocket, id: number, recordIds: string[]) {
+  server.push(FrameType.Reply, 0, { id, result: { record_ids: recordIds } });
+  await setImmediate();
+}
+
+function doneReport(seq: number) {
+  return {
+    seq,
+    event: "program_status_changed",
+    id: "s",
+    reason: "report",
+    record: {
+      id: "",
+      state: "done",
+      seen: false,
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+  };
+}
+
+test("ack on focus waits for fresh attention, even when the same record is reported again", async () => {
+  const worker = await start();
+  worker.mount(1, "s", { ackOnFocus: true });
+  const server = await socket(0);
+  const done = session("s", { attention: { state: "done", record: "" } });
+  await server.serve([done], { latest: 1 });
+  bootstrap(server, await server.opened("s"), done);
+  const change = (seq: number, current: Session) => {
+    server.push(FrameType.Event, 0, {
+      seq,
+      event: "session_changed",
+      session: current,
+    });
+  };
+
+  change(2, session("s"));
+  worker.to(1, { type: "focus", focused: true });
+  expect(ackRequests(server)).toEqual([]);
+  change(3, done);
+  const first = await server.request("ack");
+  await settleAck(server, first.id, []);
+  expect(ackRequests(server)).toEqual([
+    {
+      channel: 0,
+      body: { id: first.id, method: "ack", params: { session: "s" } },
+    },
+  ]);
+
+  change(4, done);
+  worker.to(1, { type: "focus", focused: true });
+  expect(ackRequests(server)).toHaveLength(1);
+  server.push(FrameType.Event, 0, doneReport(5));
+  const second = await server.request("ack", first.id);
+  server.push(FrameType.Event, 0, doneReport(5));
+  change(6, { ...done, label: "new" });
+  const unrelated = doneReport(7);
+  unrelated.record.id = "other";
+  server.push(FrameType.Event, 0, unrelated);
+  worker.to(1, { type: "focus", focused: true });
+  await settleAck(server, second.id, [""]);
+  expect(ackRequests(server)).toHaveLength(2);
+
+  change(8, session("s"));
+  change(9, done);
+  const third = await server.request("ack", second.id);
+  server.push(FrameType.Event, 0, doneReport(10));
+  server.push(FrameType.Event, 0, doneReport(11));
+  expect(ackRequests(server)).toHaveLength(3);
+  await settleAck(server, third.id, [""]);
+  const fourth = await server.request("ack", third.id);
+  await settleAck(server, fourth.id, []);
+  expect(ackRequests(server)).toHaveLength(4);
+  expect(worker.sessions()).toEqual([done]);
+
+  change(12, session("s", { attention: { state: "done", record: "other" } }));
+  const fifth = await server.request("ack", fourth.id);
+  change(13, done);
+  change(14, session("s", { attention: { state: "blocked", record: "q" } }));
+  await settleAck(server, fifth.id, []);
+  expect(ackRequests(server)).toHaveLength(5);
+});
+
 test("ack on focus: only when the page opted in, the terminal has the focus and its session wants the user with done or error", async () => {
   const worker = await start();
   worker.mount(1, "s", { ackOnFocus: true });
   worker.mount(2, "t");
   const server = await socket(0);
-  const done: Session = {
-    ...session("s"),
-    attention: { state: "done", record: "" },
-  };
-  const t: Session = {
-    ...session("t"),
-    attention: { state: "done", record: "" },
-  };
+  const done = session("s", { attention: { state: "done", record: "" } });
+  const t = { ...done, id: "t" };
   await server.serve([done, t], { latest: 1 });
   bootstrap(server, await server.opened("s"), done);
   bootstrap(server, await server.opened("t"), t);
   await vi.waitFor(() => {
     expect(worker.links(2).at(-1)?.state).toBe("connected");
   });
-  const acks = () =>
-    server
-      .bodies(FrameType.Request)
-      .filter((r) => r.body.method === "ack")
-      .map((r) => r.body.params);
+  const ackParams = () => ackRequests(server).map((r) => r.body.params);
 
   worker.to(2, { type: "focus", focused: true });
-  await new Promise((resolve) => {
-    setTimeout(resolve, 20);
-  });
-  expect(acks()).toEqual([]);
+  await setImmediate();
+  expect(ackParams()).toEqual([]);
   worker.to(1, { type: "focus", focused: true });
   await vi.waitFor(() => {
-    expect(acks()).toEqual([{ session: "s" }]);
+    expect(ackParams()).toEqual([{ session: "s" }]);
   });
   server.push(FrameType.Event, 0, {
     seq: 2,
     event: "session_changed",
     session: done,
   });
-  await new Promise((resolve) => {
-    setTimeout(resolve, 20);
-  });
-  expect(acks()).toHaveLength(1);
+  await setImmediate();
+  expect(ackParams()).toHaveLength(1);
   const first = await server.request("ack");
-  server.push(FrameType.Reply, 0, {
-    id: first.id,
-    result: { record_ids: [""] },
-  });
-
-  const blocked = {
-    ...session("s"),
-    attention: { state: "blocked", record: "q" },
-  };
   server.push(FrameType.Event, 0, {
     seq: 3,
     event: "session_changed",
-    session: blocked,
+    session: session("s", { attention: { state: "error", record: "" } }),
   });
-  const error = { ...session("s"), attention: { state: "error", record: "e" } };
+  expect(ackParams()).toHaveLength(1);
+  await settleAck(server, first.id, [""]);
+  expect(ackParams()).toEqual([{ session: "s" }, { session: "s" }]);
+
+  const second = await server.request("ack", first.id);
   server.push(FrameType.Event, 0, {
     seq: 4,
     event: "session_changed",
-    session: error,
+    session: session("s", { attention: { state: "done", record: "other" } }),
   });
-  await vi.waitFor(() => {
-    expect(acks()).toEqual([{ session: "s" }, { session: "s" }]);
-  });
-
   worker.to(1, { type: "focus", focused: false });
-  const second = await server.request("ack", first.id);
-  server.push(FrameType.Reply, 0, {
-    id: second.id,
-    result: { record_ids: ["e"] },
-  });
-  await new Promise((resolve) => {
-    setTimeout(resolve, 20);
-  });
+  await settleAck(server, second.id, [""]);
   server.push(FrameType.Event, 0, {
     seq: 5,
     event: "session_changed",
     session: done,
   });
-  await new Promise((resolve) => {
-    setTimeout(resolve, 20);
-  });
-  expect(acks()).toHaveLength(2);
+  await setImmediate();
+  expect(ackParams()).toHaveLength(2);
 
   server.close();
   worker.to(1, { type: "focus", focused: true });
   const next = await socket(1);
-  await next.serve([], { latest: 5 });
-  next.push(FrameType.Attached, await next.opened("s"), {
+  await next.serve([], { latest: 6 });
+  const channel = await next.opened("s");
+  next.push(FrameType.Event, 0, doneReport(6));
+  expect(worker.events().at(-1)).toEqual(doneReport(6));
+  expect(requestMethods(next)).toEqual(["subscribe"]);
+  next.push(FrameType.Attached, channel, {
     offset: 0,
     marker: 0,
     cols: 10,
@@ -727,6 +802,175 @@ test("ack on focus: only when the page opted in, the terminal has the focus and 
     session: done,
   });
   expect((await next.request("ack")).params).toEqual({ session: "s" });
+});
+
+test.each(["blocked", "refused", "blurred"])(
+  "ack on focus waits for the terminal to reopen: %s",
+  async (outcome) => {
+    const worker = await start();
+    worker.mount(1, "s", { ackOnFocus: true });
+    const server = await socket(0);
+    const initial = session("s");
+    await server.serve([initial], { latest: 1 });
+    bootstrap(server, await server.opened("s"), initial);
+    worker.to(1, { type: "focus", focused: true });
+    server.close();
+
+    const next = await socket(1);
+    await next.serve([], { latest: 2 });
+    const channel = await next.opened("s");
+    const done = session("s", { attention: { state: "done", record: "" } });
+    next.push(FrameType.Event, 0, {
+      seq: 2,
+      event: "session_changed",
+      session: done,
+    });
+    worker.to(1, { type: "focus", focused: false });
+    if (outcome !== "blurred") {
+      worker.to(1, { type: "focus", focused: true });
+    }
+    if (outcome === "refused") {
+      next.push(FrameType.Error, channel, {
+        code: "no_such_session",
+        message: "gone",
+      });
+      expect(worker.links().at(-1)).toMatchObject({
+        state: "ended",
+        reason: "no_such_session",
+        retry: false,
+      });
+    } else {
+      next.push(FrameType.Attached, channel, {
+        offset: 0,
+        marker: 0,
+        cols: 10,
+        rows: 3,
+        session:
+          outcome === "blocked"
+            ? session("s", { attention: { state: "blocked", record: "q" } })
+            : done,
+      });
+    }
+    await setImmediate();
+    expect(requestMethods(next)).toEqual(["subscribe"]);
+  }
+);
+
+test("ack on focus drops a queued check on denial but accepts a later report", async () => {
+  const worker = await start();
+  worker.mount(1, "s", { ackOnFocus: true });
+  const server = await socket(0);
+  const done = session("s", { attention: { state: "done", record: "" } });
+  await server.serve([done]);
+  bootstrap(server, await server.opened("s"), done);
+  worker.to(1, { type: "focus", focused: true });
+  const first = await server.request("ack");
+  server.push(FrameType.Event, 0, doneReport(1));
+  server.push(FrameType.Error, 0, {
+    id: first.id,
+    code: "read_only",
+    message: "operation not allowed on this connection",
+  });
+  await setImmediate();
+  expect(ackRequests(server)).toHaveLength(1);
+  server.push(FrameType.Event, 0, doneReport(2));
+  expect(ackRequests(server)).toHaveLength(2);
+});
+
+test("ack on focus starts at a decoded screen without waiting for paint and still works after exit", async () => {
+  const worker = await start(false);
+  worker.mount(1, "s", { ackOnFocus: true });
+  const server = await socket(0);
+  const done = session("s", { attention: { state: "done", record: "" } });
+  await server.serve([done]);
+  const channel = await server.opened("s");
+  worker.to(1, { type: "focus", focused: true });
+  server.push(FrameType.Event, 0, {
+    seq: 1,
+    event: "session_changed",
+    session: session("s", { attention: { state: "blocked", record: "q" } }),
+  });
+  const bytes = startSnapshot(server, channel, done, "final");
+  expect(requestMethods(server)).toEqual(["subscribe"]);
+  server.pushRaw(encodeFrame(FrameType.Snapshot, channel, bytes));
+  const first = await server.request("ack");
+  expect(first.params).toEqual({ session: "s" });
+  server.pushRaw(
+    encodeFrame(FrameType.SnapshotReady, channel, new Uint8Array())
+  );
+  server.pushRaw(encodeFrame(FrameType.SnapshotEnd, channel, new Uint8Array()));
+  await settleAck(server, first.id, []);
+  worker.to(1, { type: "focus", focused: false });
+  server.push(FrameType.Event, 0, {
+    seq: 2,
+    event: "session_exited",
+    session: { ...done, status: "exited", exit: { code: 0 } },
+  });
+  server.push(FrameType.Exited, channel, {
+    seq: 1,
+    offset: 0,
+    exit: { code: 0 },
+  });
+  worker.to(1, { type: "focus", focused: true });
+  expect((await server.request("ack", first.id)).params).toEqual({
+    session: "s",
+  });
+});
+
+test.each(["done", "blocked", "removed"] as const)(
+  "ack on focus uses the last session update during snapshot decode: %s",
+  async (update) => {
+    const worker = await start();
+    worker.mount(1, "s", { ackOnFocus: true });
+    const server = await socket(0);
+    const done = session("s", { attention: { state: "done", record: "" } });
+    const blocked = session("s", {
+      attention: { state: "blocked", record: "q" },
+    });
+    const latest = update === "done" ? done : blocked;
+    const attached = update === "done" ? blocked : done;
+    await server.serve(update === "removed" ? [] : [latest]);
+    const channel = await server.opened("s");
+    const bytes = startSnapshot(server, channel, attached, "snapshot");
+    worker.to(1, { type: "focus", focused: true });
+    server.push(
+      FrameType.Event,
+      0,
+      update === "removed"
+        ? { seq: 1, event: "session_removed", id: "s" }
+        : { seq: 1, event: "session_changed", session: latest }
+    );
+    expect(requestMethods(server)).toEqual(["subscribe"]);
+    server.pushRaw(encodeFrame(FrameType.Snapshot, channel, bytes));
+    expect(worker.links().at(-1)).toEqual({
+      state: "connected",
+      session: attached,
+    });
+    expect(requestMethods(server)).toEqual(
+      update === "done" ? ["subscribe", "ack"] : ["subscribe"]
+    );
+  }
+);
+
+test("ack on focus after a switch is independent of the previous session's reply", async () => {
+  const worker = await start();
+  worker.mount(1, "s", { ackOnFocus: true });
+  const server = await socket(0);
+  const s = session("s", { attention: { state: "done", record: "" } });
+  const t = { ...s, id: "t" };
+  await server.serve([s, t]);
+  bootstrap(server, await server.opened("s"), s);
+  worker.to(1, { type: "focus", focused: true });
+  const first = await server.request("ack");
+  worker.to(1, { type: "attach", session: "t" });
+  bootstrap(server, await server.opened("t"), t);
+  const second = await server.request("ack", first.id);
+  expect(second.params).toEqual({ session: "t" });
+  await settleAck(server, first.id, []);
+  server.push(FrameType.Event, 0, { ...doneReport(1), id: "t" });
+  expect(ackRequests(server)).toHaveLength(2);
+  await settleAck(server, second.id, []);
+  expect(ackRequests(server)).toHaveLength(3);
 });
 
 test("a read-only terminal repaints locally without reporting its viewport or sending input", async () => {

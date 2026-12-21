@@ -100,7 +100,11 @@ With control access, aborting a pending wait sends `cancel`. A cancelled wait re
 
 `client.mount({session?, canvas, container, font, colors, scheme?, readOnly?, ackOnFocus?})` draws the session on `canvas` at the grid size that fits `container`. A `readOnly` terminal updates its screen locally and sends no input, viewport or colour profile.
 
-With `ackOnFocus`, the terminal marks `done` and `error` records seen while it has the keyboard and its window has focus. It checks when it gains focus, attaches or resumes a session, and when the session requests attention. The server requires control access for `ack`.
+With `ackOnFocus`, the terminal marks `done` and `error` records seen when the session requests attention for one of them. The terminal must have the keyboard and its window must have focus. It checks on gaining focus, attaching or resuming, and when the record or state requesting attention changes. The server requires control access for `ack`.
+
+After a disconnect, the terminal waits for a resume or a new screen. The old screen alone isn't enough. When it decodes a new screen, it uses the session description from `ATTACHED` unless it received a later summary or removal for that session. If reopening fails or the terminal no longer has focus, it doesn't send an automatic `ack` then.
+
+A repeated session summary or an `ack` reply alone doesn't trigger another request. A fresh report matching the record and state requesting attention does. If another check is due while a request is pending, the terminal checks once after success and sends only if it still has focus and the session still qualifies.
 
 | Method | Does |
 | --- | --- |

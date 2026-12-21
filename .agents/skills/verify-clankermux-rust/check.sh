@@ -1117,6 +1117,9 @@ audit ProgramProof V2.Program.noFreshReport V2.Program.ackOnce V2.Program.stored
   V2.Program.restoredLimit ProgramProof.clone ProgramProof.acknowledge ProgramProof.insert \
   ProgramProof.discarded ProgramProof.load ProgramProof.restoredAck ProgramProof.projection
 audit AckProof ProgramProof.sessionAck ProgramProof.controlAck ProgramProof.restore ProgramProof.Example.restoreAck
+echo 'import V2.AutoAck' > AutoAckRules.lean
+audit AutoAckRules V2.Client.AutoAck.{membership,permitted,gated,bound,quiet,coalesced,settlement,obsolete} \
+  V2.Client.AutoAck.Example.{stale,focus,repeated,changes,switch,reopen,intervening}
 
 audit RemovalProof V2.Program.rootClear V2.Program.clearBoundary V2.Program.survivors \
   V2.Program.transientOnce V2.Program.evictionOldest V2.Program.noEviction \
@@ -1893,6 +1896,7 @@ import SessionSender
 import PublicationVocabulary
 import PublicationPieces
 import AckProof
+import V2.AutoAck
 import AttentionProof
 import Observed
 LEAN

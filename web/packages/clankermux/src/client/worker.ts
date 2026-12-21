@@ -811,6 +811,7 @@ class Hub {
   }
 
   private event(event: Event): void {
+    const previousSeq = this.eventCursor?.seq;
     if (this.eventCursor) {
       this.eventCursor.seq = event.seq;
     }
@@ -818,16 +819,27 @@ class Hub {
       case "session_created":
       case "session_changed":
       case "session_exited": {
-        this.sessions.set(event.session.id, event.session);
-        this.postSessions();
-        for (const mount of this.mounts.values()) {
-          mount.changed(event.session);
+        this.updateSession(event.session.id, event.session);
+        break;
+      }
+      case "program_status_changed": {
+        const session = this.sessions.get(event.id);
+        if (
+          event.reason === "report" &&
+          event.record.seen === false &&
+          previousSeq !== undefined &&
+          event.seq > previousSeq &&
+          session?.attention?.record === event.record.id &&
+          session.attention.state === event.record.state
+        ) {
+          for (const mount of this.mounts.values()) {
+            mount.considerAck(session);
+          }
         }
         break;
       }
       case "session_removed": {
-        this.sessions.delete(event.id);
-        this.postSessions();
+        this.updateSession(event.id, undefined);
         break;
       }
       default: {
@@ -835,6 +847,23 @@ class Hub {
       }
     }
     this.post({ type: "event", event });
+  }
+
+  private updateSession(id: string, session: Session | undefined): void {
+    const previous = this.sessions.get(id)?.attention;
+    if (session) {
+      this.sessions.set(id, session);
+    } else {
+      this.sessions.delete(id);
+    }
+    this.postSessions();
+    const attention = session?.attention;
+    const changed =
+      previous?.record !== attention?.record ||
+      previous?.state !== attention?.state;
+    for (const mount of this.mounts.values()) {
+      mount.sessionUpdated(id, changed);
+    }
   }
 
   session(id: string): Session | undefined {
@@ -927,7 +956,8 @@ class Hub {
 class Mount {
   private snapshot: MountSnapshot = initialMount;
   private reopenTimer: ReturnType<typeof setTimeout> | undefined;
-  private acking = false;
+  private summarySinceAttach = false;
+  private pendingAck: { recheck: boolean } | undefined;
   private viewport: Size;
   private profile: Profile;
   private reportViewport: boolean;
@@ -1055,6 +1085,7 @@ class Mount {
     }
     if (lineOf(prev) !== lineOf(next)) {
       this.pendingInput = Promise.resolve();
+      this.pendingAck = undefined;
     }
     this.snapshot = next;
     if (next.value === "opening") {
@@ -1074,7 +1105,11 @@ class Mount {
     }
     this.link(link);
     if (link.state === "connected" && link.session) {
-      this.changed(link.session);
+      if (this.summarySinceAttach) {
+        this.recheck();
+      } else {
+        this.considerAck(link.session);
+      }
     }
   }
 
@@ -1103,6 +1138,9 @@ class Mount {
         this.status(String(error));
         this.step({ type: "attachment.threw", error });
         return;
+      }
+      if (frame.header.type === FrameType.Attached) {
+        this.summarySinceAttach = false;
       }
       for (const action of actions) {
         this.apply(action);
@@ -1659,51 +1697,71 @@ class Mount {
   }
 
   focus(focused: boolean): void {
+    if (this.focused === focused) {
+      return;
+    }
     this.focused = focused;
-    this.recheck();
+    if (focused) {
+      this.recheck();
+    }
+  }
+
+  sessionUpdated(id: string, attentionChanged: boolean): void {
+    if (id !== this.session) {
+      return;
+    }
+    this.summarySinceAttach = true;
+    if (attentionChanged) {
+      this.recheck();
+    }
   }
 
   private recheck(): void {
     const session =
       this.session === undefined ? undefined : this.hub.session(this.session);
     if (session) {
-      this.changed(session);
+      this.considerAck(session);
     }
   }
 
-  changed(session: Session): void {
+  considerAck(session: Session): void {
+    const { snapshot } = this;
     if (
       !this.ackOnFocus ||
       !this.focused ||
-      this.acking ||
-      session.id !== this.session
-    ) {
-      return;
-    }
-    if (
-      !this.attachment?.term() ||
+      (snapshot.value !== "attached" && snapshot.value !== "exited") ||
+      snapshot.line.session !== session.id ||
       !session.attention ||
       !ACKABLE_ATTENTION_STATES.has(session.attention.state)
     ) {
       return;
     }
-    const conn = this.hub.live();
-    if (!conn) {
+    const { conn, attachment } = snapshot.line;
+    if (conn !== this.hub.live() || !attachment.term()) {
+      return;
+    }
+    if (this.pendingAck) {
+      this.pendingAck.recheck = true;
       return;
     }
     void this.ack(conn, session.id);
   }
 
   private async ack(conn: Connection, session: string): Promise<void> {
-    this.acking = true;
+    const pending = { recheck: false };
+    this.pendingAck = pending;
     try {
       await conn.call("ack", { session });
     } catch {
-      return;
-    } finally {
-      this.acking = false;
+      pending.recheck = false;
     }
-    this.recheck();
+    if (this.pendingAck !== pending) {
+      return;
+    }
+    this.pendingAck = undefined;
+    if (pending.recheck) {
+      this.recheck();
+    }
   }
 }
 
