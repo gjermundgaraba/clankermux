@@ -31,11 +31,12 @@ inputs() (
   charon version
   lean --version
   sha256sum .github/workflows/release.yml Cargo.{toml,lock} crates/{proto,client,server,clankermux}/Cargo.toml .cargo/config.toml
-  local roots=(.agents/skills/verify-clankermux-rust)
+  local roots=(.agents/skills/verify-clankermux-rust crates/server/src crates/clankermux/src)
   if [[ -d spec ]]; then roots+=(spec); fi
   find "${roots[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
 )
 inputs > "$out/inputs"
+python3 "$skill/ExitProducers.py"
 
 (
   cd "$out"
@@ -275,7 +276,9 @@ audit() {
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
-    elif [[ $claim == V2.Refresh.restart || $claim == V2.Refresh.resumed ||
+    elif [[ $claim == V2.ExitOrder.absent || $claim == V2.ExitOrder.race || $claim == V2.ExitOrder.startup ||
+          $claim == V2.Shutdown.blockedAdmission ||
+          $claim == V2.Refresh.restart || $claim == V2.Refresh.resumed ||
           $claim == V2.Refresh.prefixApplied || $claim == ConsumerProof.fields ||
           $claim == SendProof.fields || $claim == V2.Dispatch.scheduling || $claim == Operation.selected ||
           $claim == WriterServeProof.distinctHandles || $claim == Slots.retained ||
@@ -304,6 +307,7 @@ audit() {
           $claim == V2.Persist.snapshotUnchanged || $claim == V2.Persist.syncFailure ||
           $claim == V2.Persist.noPruneOnFailure || $claim == V2.Persist.examples || $claim == V2.SaveCut.editCut ||
           $claim == V2.SaveCut.heldAfterRetirement || $claim == V2.SaveCut.editsAtStop ||
+          $claim == V2.SaveCut.forcedSave || $claim == V2.SaveCut.graceAndRetirement ||
           $claim == V2.SaveCut.recheck || $claim == V2.SaveCut.afterRewrite ||
           $claim == V2.Command.stable || $claim == V2.Command.Observed.coalesced ||
           $claim == V2.Command.Observed.redraw || $claim == V2.Read.scrollbackOnly || $claim == V2.Command.latest || $claim == V2.Method.listed || $claim == V2.ErrorCode.listed ||
@@ -328,7 +332,7 @@ audit() {
           $claim == LaunchCheck.attributes ||
           $claim == V2.Shutdown.watchOrder || $claim == V2.Shutdown.sharedDeadline || $claim == V2.Shutdown.alreadyPublished ||
           $claim == V2.Shutdown.firstTimeout || $claim == V2.Shutdown.closingWatch ||
-          $claim == V2.Shutdown.exampleTimeout ||
+          $claim == V2.Shutdown.exampleTimeout || $claim == V2.Shutdown.routineTarget ||
           $claim == V2.OutputLog.failedWrite || $claim == V2.OutputLog.chunkRaw ||
           $claim == V2.OutputLog.outputRaw || $claim == V2.OutputLog.unsaved ||
           $claim == V2.Lifecycle.active || $claim == V2.Lifecycle.closed ||
@@ -380,7 +384,15 @@ audit() {
           $claim == V2.Client.retained || $claim == InboxProof.replyFields || $claim == InputProof.overflow || $claim == InputProof.notRunning ||
           $claim == InputProof.stateFields || $claim == InputProof.unitFields || $claim == InputProof.distinctCallbacks ]]; then
       axioms="propext"
-    elif [[ $claim == V2.Utf8.translation || $claim == Utf8Width.invalid || $claim == Utf8Width.source ||
+    elif [[ $claim == V2.Admission.precheck || $claim == V2.Admission.rejected ||
+          $claim == V2.Admission.request || $claim == V2.Admission.automatic ||
+          $claim == V2.Admission.expiry || $claim == V2.Admission.grace ||
+          $claim == V2.Admission.overlap || $claim == V2.Admission.laterToken ||
+          $claim == V2.Admission.drained || $claim == V2.Admission.pending ||
+          $claim == V2.Admission.afterWait || $claim == V2.Admission.transferred ||
+          $claim == V2.Shutdown.fullBarrier || $claim == V2.Shutdown.unlocked ||
+          $claim == ExitAdmission.blocked || $claim == AttachmentEnd.expiryTicket ||
+          $claim == V2.Utf8.translation || $claim == Utf8Width.invalid || $claim == Utf8Width.source ||
           $claim == Utf8Width.fetched ||
           $claim == Carrier.unixPeer || $claim == Carrier.localBind || $claim == Carrier.upgrade ||
           $claim == Carrier.certFiles || $claim == Carrier.outbound || $claim == Carrier.transport ||
@@ -751,6 +763,7 @@ audit Publication V2.Publication.kindIndex V2.Publication.catalog V2.Publication
   Publication.fanOut Publication.commit Publication.suppress Publication.subscribeLive \
   Publication.Example.firstLive Publication.Example.refusedReplay
 audit PublicationSources Publication.emitAll Publication.emitSession Publication.created Publication.ended \
+  Publication.critical Publication.withdraw \
   Publication.opening Publication.closing Publication.announceStart Publication.fields Publication.announcement
 audit PublicationEffects V2.Publication.notification V2.Publication.bellWindow \
   V2.Publication.reportBeforeAnnouncement Publication.callbacks Publication.coalesce \
@@ -1170,13 +1183,14 @@ extract AttachmentEndModel --start-from crate::_::attachments_finished \
   --start-from crate::close --start-from crate::error --start-from crate::winner --start-from crate::surplus \
   --start-from crate::_::received --start-from crate::reason --start-from crate::lookup --start-from crate::detached \
   --start-from crate::session::printable --include core::option::_::map_or --include core::option::_::is_some_and \
-  --include proto::message::_::eq --include proto::limits::cap -- \
+  --include core::option::_::clone --include proto::message::_::eq --include proto::limits::cap -- \
   --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" closing.rs
 translate AttachmentEndModel TypesExternal Types FunsExternal Funs
 audit AttachmentEnd \
   V2.AttachmentEnd.{oneWinner,closeFirst,terminal,controlExample,detachFound,selected,immediate} \
   V2.AttachmentEnd.{explicitGrace,automaticGrace,grace,alreadyRemoved,rejoin} \
   AttachmentEnd.{allFinished,closeFinished,closeAll,gate,requested,stopped,retired,elapsed,cleanup} \
+  AttachmentEnd.{explicitTicket,expiryTicket,deferredExpiry,contenders} \
   AttachmentEnd.{closeRequest,received,registryId,reasonLimit,cleaned,search,detached}
 
 audit PublicationVocabulary V2.Publication.{ackReasons,reportReasons,restoreReasons,cleanupReasons} \
@@ -1327,15 +1341,17 @@ audit ParkedExample V2.damagedText V2.validText \
 mkdir Shutdown
 cp "$skill"/Shutdown/{TypesExternal,FunsExternal}.lean Shutdown/
 cp "$skill/Shutdown.lean" .
-python3 "$skill/shutdown.py"
-extract Shutdown --start-from crate::_::stop --start-from crate::_::routine \
+python3 -B "$skill/shutdown.py"
+extract Shutdown --start-from crate::_::park_if --start-from crate::_::stop --start-from crate::_::routine \
   --start-from crate::_::child --start-from crate::worker --start-from crate::ending \
   --start-from crate::screen_key --start-from crate::watch_key --start-from crate::again \
   --start-from crate::matches --opaque crate::Session --opaque crate::_::gone \
   --opaque crate::_::running --include core::option::_::cloned -- \
   --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" shutdown.rs
 translate Shutdown TypesExternal Types FunsExternal Funs
-audit Shutdown V2.Shutdown.admissionClosed V2.Shutdown.inheritedCancellation \
+audit Shutdown V2.Admission.{precheck,rejected,request,automatic,expiry,grace,overlap,laterToken} \
+  V2.Admission.{drained,pending,afterWait,transferred} V2.Shutdown.{fullBarrier,blockedAdmission,unlocked} \
+  V2.Shutdown.routineTarget ShutdownCheck.parkIf V2.Shutdown.admissionClosed V2.Shutdown.inheritedCancellation \
   V2.Shutdown.admittedLaunches V2.Shutdown.sharedDeadline V2.Shutdown.alreadyPublished \
   V2.Shutdown.firstTimeout V2.Shutdown.closingWatch V2.Shutdown.blockedLaunch \
   V2.Shutdown.blockedWatch V2.Shutdown.blockedJoin V2.Shutdown.barriers V2.Shutdown.failedJoins \
@@ -1465,7 +1481,7 @@ test "$(wc -l <read-native.log)" = 211
 mkdir Parking
 cp "$skill"/Parking/{TypesExternal,FunsExternal}.lean Parking/
 cp "$skill/Parking.lean" .
-python3 "$skill/parking.py"
+python3 -B "$skill/parking.py"
 extract Parking \
   --include core::option::_::map_or --include core::convert::num::_::try_from \
   --include core::num::error::TryFromIntError --include core::option::_::take --include proto::message::_::eq -- \
@@ -1476,7 +1492,7 @@ audit Parking V2.Parking.activity V2.Parking.earliest V2.Parking.defaultBounds V
   V2.Parking.sameSchedule V2.Parking.everyFiveMinutes V2.Parking.neverManaged V2.Parking.editFinal \
   V2.Parking.metadataRetry V2.Parking.leastGeneration V2.Parking.writesOnlyReady Parking.defaults \
   Parking.initial Parking.touch Parking.due Parking.poll Parking.interval Parking.periodic Parking.detach \
-  Parking.admission Parking.sameSchedule Parking.noClockRoom Parking.ended Parking.edits Parking.edit \
+  Parking.parkIf Parking.Example.marked Parking.admission Parking.sameSchedule Parking.noClockRoom Parking.ended Parking.edits Parking.edit \
   Parking.labelOrAck Parking.beginSave Parking.finalSave Parking.rewritten Parking.captured Parking.overflow \
   Parking.history Parking.retryFinal Parking.Example.running Parking.Example.backwardClock
 
@@ -1499,7 +1515,8 @@ audit Persist V2.Persist.xdgPriority V2.Persist.emptyFallback V2.Persist.exactMo
 audit SaveFileProof V2.SaveCut.stable V2.SaveCut.replace V2.SaveCut.editCut Persist.ordered Persist.history \
   Persist.archive
 audit SaveTurnProof V2.SaveCut.heldAfterRetirement V2.SaveCut.editsAtStop V2.SaveCut.staleAfterEdit \
-  V2.SaveCut.recheck V2.SaveCut.afterRewrite SaveTurn.permission SaveTurn.begin SaveTurn.erase \
+  V2.SaveCut.forcedSave V2.SaveCut.graceAndRetirement SaveTurn.observed \
+  V2.SaveCut.recheck V2.SaveCut.afterRewrite SaveTurn.permission SaveTurn.rechecked SaveTurn.begin SaveTurn.erase \
   SaveTurn.rewriteStep SaveTurn.metadata SaveTurn.ready SaveTurn.pair
 audit SaveCaptureProof V2.SaveCut.sameCut V2.SaveCut.attempted V2.SaveCut.beforeWrite SaveCapture.rawBytes \
   SaveCapture.returned SaveCapture.ready SaveCapture.requested SaveCapture.noLive SaveCapture.abort \
@@ -1555,6 +1572,16 @@ audit RestoreExample V2.Restore.bounded V2.Restore.preserved V2.Restore.noProces
   Restore.convert_val Restore.pageProjection Restore.commandLoad Restore.rowProjection Restore.loaders \
   Restore.summary Restore.commandView Restore.toProto Restore.commit Restore.installedView Restore.fields \
   Restore.fromDirectory Restore.Example.valid Restore.Example.restored
+
+cp "$skill"/{PublicationTrace,ExitSnapshot,ExitJournal,ExitBatch,ExitSchedule,ExitDelivery,ExitAdmission,ExitSave}.lean .
+audit PublicationTrace Publication.Trace.{refineTrace,lateExit}
+audit ExitSnapshot ExitSnapshot.{source,capture,witness}
+audit ExitJournal Publication.Trace.segment V2.ExitOrder.{absent,beforeTake,order,fresh,race,startup}
+audit ExitBatch ExitBatch.retire
+audit ExitSchedule ExitSchedule.{explicit,exclusion,refine,payload} ExitBatch.{created,managed,source}
+audit ExitDelivery ExitSchedule.{winner,delivery,startup,contenders}
+audit ExitAdmission ExitAdmission.{blocked,withdrawal,completion,automatic,busyWake}
+audit ExitSave ExitAdmission.{stale,saveCut}
 
 mkdir IdentityModel
 cp "$skill"/IdentityModel/{TypesExternal,FunsExternal}.lean IdentityModel/
@@ -1849,6 +1876,8 @@ import CleanBridge
 import OpeningExample
 import CapturedExample
 import PublicationRetirement
+import ExitDelivery
+import ExitSave
 import Threshold
 import Closed
 import Pause

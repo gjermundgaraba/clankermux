@@ -31,7 +31,7 @@ rules=(
   Log SessionState Lifecycle MarkerFile Drain OutputLog StreamSource
   WaitGrowth WaitGrowthExample
   Printable AttachmentEnd
-  Size Colors Queries Palette Hex Launch Shutdown
+  Size Colors Queries Palette Hex Launch Admission Shutdown
   Base64 Send SendKeys Paste Json Payload
   Read Recent HistoryRows ReadText Utf8Code Utf8Tag Last Tail Buffered Recorded TailRules
   Connection ControlJson Channel
@@ -47,7 +47,7 @@ rules=(
   EventKind Publication PublicationEffects PublicationOffsets StatusEvents
   Recovery Restore Restart
   Withdrawal CloseSave
-  Refresh Subscriber RefreshView RefreshTrace RefreshReplay
+  Refresh Subscriber RefreshView RefreshTrace RefreshReplay ExitOrder
   ErrorJson Discovery Writing Dispatch
   CallErrors
   Param PayloadFields SessionShape

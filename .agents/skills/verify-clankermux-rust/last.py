@@ -40,7 +40,7 @@ context = (
     + fail + internal
 )
 digest = sha256(context.encode()).hexdigest()
-if digest != "510ef58752a2ae04c2a777aec8d563fbc77cf7e76bcbf5811d64899a8fed4f6f":
+if digest != "e8aca787f6477905d9487e5a9abc3d2eff08ba7879404d6d6f79473ac362242f":
     raise SystemExit("Review command source projection, error conversion and terminal observer")
 
 Path("last.rs").write_text(

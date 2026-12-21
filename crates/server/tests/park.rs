@@ -517,24 +517,56 @@ async fn program_status_records_follow_the_protocol() {
     assert_eq!(inspected.program_status, Some(vec![]));
 }
 
+fn registry(dir: &Path) -> std::io::Result<std::sync::Arc<server::Registry>> {
+    server::Registry::new(server::Config {
+        limits: fast_limits(),
+        log_dir: None,
+        preserve_env: false,
+        shell: vec!["/bin/sh".into()],
+        home: dir.to_path_buf(),
+        version: "test".into(),
+        state_dir: dir.join("state"),
+        socket: server::AbsolutePath::new(&dir.join("sock")).unwrap(),
+        park: server::ParkTiming::default(),
+    })
+}
+
+#[tokio::test]
+async fn immediate_remove_on_a_plain_thread_leaves_a_busy_save_for_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = sessions_dir(&dir.path().join("state"));
+    let terminal = ghostty_vt::Terminal::new(20, 5).unwrap();
+    let snapshot = ghostty_vt::snapshot::encode(&terminal).unwrap();
+    server::park::write(&sessions, &park_file(OTHER), 1, &snapshot).unwrap();
+
+    let server = registry(dir.path()).unwrap();
+    let session = server.get(OTHER).unwrap();
+    let saving = session.lock().unwrap().park_lock.clone();
+    let guard = saving.lock().await;
+    let caller = server.clone();
+    std::thread::spawn(move || caller.remove(OTHER))
+        .join()
+        .unwrap()
+        .unwrap();
+    assert!(server.get(OTHER).is_err());
+
+    let mut stop = std::pin::pin!(server.stop());
+    assert!(futures_util::poll!(&mut stop).is_pending());
+    drop(guard);
+    tokio::time::timeout(Duration::from_secs(5), stop)
+        .await
+        .unwrap();
+    let next = registry(dir.path()).unwrap();
+    assert!(next.get(OTHER).is_err());
+    next.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_lock_refuses_a_second_server() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state");
-    let a = start_with(fast_limits(), state.clone());
-    let second = || {
-        server::Registry::new(server::Config {
-            limits: fast_limits(),
-            log_dir: None,
-            preserve_env: false,
-            shell: vec!["/bin/sh".into()],
-            home: dir.path().to_path_buf(),
-            version: "test".into(),
-            state_dir: state.clone(),
-            socket: server::AbsolutePath::new(&dir.path().join("sock")).unwrap(),
-            park: server::ParkTiming::default(),
-        })
-    };
+    let a = start_with(fast_limits(), state);
+    let second = || registry(dir.path());
     assert_eq!(
         second().err().map(|e| e.kind()),
         Some(std::io::ErrorKind::WouldBlock),

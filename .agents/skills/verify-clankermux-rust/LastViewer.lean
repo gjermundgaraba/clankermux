@@ -23,14 +23,22 @@ def later (session : Key) :=
       ok ((if stopping then (V2.Parking.Action.skip, held) else V2.SaveCut.start held tick).map
         (SaveTurn.plan path held records) fun next => Parking.schedule limit next.schedule) ∧
     held.key = session ∧
-    (ShutdownCheck.server stopping false).routine false gate.schedule.pending.isSome = ok (!stopping)
+    (ShutdownCheck.server stopping false).routine false gate.schedule.pending.isSome = ok (!stopping) ∧
+    ∀ (handle : Std.U64) (lookup : ShutdownCheck.Lookup), handle.val = session.handle →
+      SaveTurn.postLock limit tick turn current path records handle lookup =
+        ok ((if stopping || turn.stale (SaveTurn.handles lookup) then (V2.Parking.Action.skip, held)
+             else V2.SaveCut.start held tick).map
+          (SaveTurn.plan path held records) fun next => Parking.schedule limit next.schedule)
 
 theorem requested (session : Key) : later session := by
   intro limit tick gate held same current id key observed path loaded records stopping turn
-  rw [SaveTurn.permission limit stopping gate current observed, SaveTurn.begin limit tick turn current observed path loaded,
-    ShutdownCheck.routine]
-  have keyed := same.symm.trans key
-  cases stopping <;> simp [turn, force, beginTurn, permit, V2.Parking.admit, V2.Shutdown.routineSave, keyed]
+  have first := SaveTurn.begin limit tick turn current observed path loaded records
+  rw [SaveTurn.permission limit stopping gate current observed, first, ShutdownCheck.routine]
+  refine ⟨?_, ?_, same.symm.trans key, ?_, ?_⟩ <;> try (cases stopping <;> rfl)
+  intro handle lookup identity
+  rw [SaveTurn.observed limit tick turn current observed (id.trans (congrArg Key.id key.symm))
+    path loaded records handle (identity.trans (congrArg Key.handle key.symm)), forcedSave turn rfl]
+  rfl
 
 theorem handoff (s : pages.Session) (t : activation.Task) (handle : Nat) (resized : Bool) :
     let view := Pages.full s

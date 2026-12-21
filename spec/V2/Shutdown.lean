@@ -1,3 +1,4 @@
+import V2.Admission
 import V2.Launch
 import V2.Lifecycle
 
@@ -109,13 +110,16 @@ structure Inputs where
   atClose : Nat → Terminal
   attachments : Drain
   connections : Drain
+  tracker : Admission.Wait
 
 def jobs (i : Inputs) := (terminals i.parkSnapshot).map fun k => (k, i.worker k)
 
 def closeBatch (i : Inputs) := (terminals i.closeSnapshot).map fun k => (k, closeCalls (i.atClose k))
 
+def launchesDone (i : Inputs) := !i.admissions.any LaunchState.outstanding
+
 def advance (i : Inputs) : Op → Bool
-  | .drainLaunches => !i.admissions.any LaunchState.outstanding
+  | .drainLaunches => launchesDone i && i.tracker.ready
   | .awaitCommands _ => (results i.poll (watchers i.commands)).finished
   | .joinParks => (jobs i).all fun (_,w) => w.joined.isSome
   | .drain .attachments _ => i.attachments.finished
@@ -127,6 +131,18 @@ def trace (i : Inputs) : List Op → List Op
   | op :: rest => op :: if advance i op then trace i rest else []
 
 def routineSave (stopping changed dirty : Bool) := !stopping && (!changed || dirty)
+
+def stale {α : Type} [DecidableEq α] (marked : Bool) (held : α) (current : Option α) : Bool :=
+  marked && current != some held
+
+def parkTarget {α : Type} [DecidableEq α] (admitted marked : Bool) (held : α) (current : Option α) :=
+  if admitted && !stale marked held current then some held else none
+
+theorem routineTarget {α : Type} [DecidableEq α] (admitted marked : Bool)
+    (held : α) (current : Option α) :
+    parkTarget admitted marked held current =
+      if admitted ∧ (marked → current = some held) then some held else none := by
+  cases admitted <;> cases marked <;> by_cases h : current = some held <;> simp [parkTarget, stale, h]
 
 theorem admissionClosed (cfg : Launch.Config) (r : Launch.Request) (id : String)
     (cwd : Option String) (env : Launch.Env) :
@@ -147,12 +163,20 @@ theorem inheritedCancellation (before : Bool) :
     requestingStop true before = true ∧ requestingStop true false = true := by simp [requestingStop]
 
 theorem admittedLaunches (i : Inputs) :
-    advance i .drainLaunches ↔
+    launchesDone i ↔
       ∀ state ∈ i.admissions, state = .failed ∨ state = .registered := by
-  simp [advance]
+  simp [launchesDone]
   apply forall_congr'
   intro state
   cases state <;> simp [LaunchState.outstanding]
+
+theorem fullBarrier (i : Inputs) (ordered : i.tracker.Ordered)
+    (passed : advance i .drainLaunches) :
+    (∀ state ∈ i.admissions, state = .failed ∨ state = .registered) ∧
+      ∃ r ∈ i.tracker.returned, i.tracker.cut ≤ r ∧
+        ∀ a ∈ i.tracker.attempts, a.Admitted i.tracker.closed → a.Settled i.tracker.cut := by
+  obtain ⟨launches, tracker⟩ := Bool.and_eq_true_iff.mp passed
+  exact ⟨(admittedLaunches i).mp launches, Admission.afterWait i.tracker ordered tracker⟩
 
 theorem watchOrder (observe : Nat → Poll) (xs : List (Nat × Option Log.Completion)) :
     let r := results observe xs
@@ -204,7 +228,11 @@ theorem closingWatch (observe : Nat → Poll) (k : Nat) (xs : List (Nat × Optio
 theorem blockedLaunch (i : Inputs) (held : .preparing ∈ i.admissions) :
     trace i order = [.close .launches, .cancelCommands, .drainLaunches] := by
   have h : i.admissions.any LaunchState.outstanding = true := List.any_eq_true.mpr ⟨_,held,rfl⟩
-  simp [trace, order, advance, h]
+  simp [trace, order, advance, launchesDone, h]
+
+theorem blockedAdmission (i : Inputs) (pending : i.tracker.ready = false) :
+    trace i order = [.close .launches, .cancelCommands, .drainLaunches] := by
+  simp [trace, order, advance, pending]
 
 theorem blockedWatch (i : Inputs) (k : Nat) (xs : List (Nat × Option Log.Completion))
     (waiting : watchers i.commands = (k,none) :: xs) (poll : i.poll k = .pending) :
@@ -212,7 +240,7 @@ theorem blockedWatch (i : Inputs) (k : Nat) (xs : List (Nat × Option Log.Comple
   have h : advance i (.awaitCommands 7000000000) = false := by
     simp [advance, waiting, results, poll, ResultWait.finished]
   simp only [order, trace, h]
-  simp [advance]
+  simp [advance, launchesDone]
   repeat' first | split | simp
 
 theorem blockedJoin (i : Inputs) (k : Nat) (h : k ∈ terminals i.parkSnapshot)
@@ -227,12 +255,22 @@ theorem blockedJoin (i : Inputs) (k : Nat) (h : k ∈ terminals i.parkSnapshot)
 
 theorem barriers (i : Inputs) :
     .unlock ∈ trace i order ↔
-      (¬ i.admissions.any LaunchState.outstanding) ∧
+      (¬ i.admissions.any LaunchState.outstanding) ∧ i.tracker.ready ∧
       (results i.poll (watchers i.commands)).finished ∧
       (∀ k ∈ terminals i.parkSnapshot, (i.worker k).joined.isSome) ∧
       i.attachments.finished ∧ i.connections.finished := by
-  simp [order, trace, advance, jobs]
+  simp [order, trace, advance, launchesDone, jobs]
   repeat' first | split | simp_all
+  simp [and_assoc]
+
+theorem unlocked (i : Inputs) (ordered : i.tracker.Ordered) (unlock : .unlock ∈ trace i order)
+    (a : Admission.Attempt) (member : a ∈ i.tracker.attempts) (pos : Nat)
+    (later : i.tracker.cut ≤ pos) (held : a.held pos) :
+    i.tracker.cut < a.parent.taken ∧ ¬a.Admitted i.tracker.closed ∧
+      a.busy = none ∧ a.child = none := by
+  have ready := ((barriers i).mp unlock).2.1
+  simp [Admission.Wait.ready] at ready
+  exact Admission.laterToken a _ _ pos (ordered a member) ready.1.1 (ready.1.2 a member) later held
 
 theorem failedJoins (i : Inputs) (done : ∀ k ∈ terminals i.parkSnapshot, (i.worker k).joined = some false) :
     advance i .joinParks = true := by
@@ -250,7 +288,9 @@ theorem exampleTimeout :
     let live : Terminal := ⟨true,none,.keep,false⟩
     let i : Inputs := ⟨[.failed, .registered], [⟨none,some job⟩, ⟨none,some {job with watch := 8}⟩],
       fun k => if k = 7 then .closed else .expired, [⟨some 3,none⟩,⟨some 4,none⟩],
-      fun k => .returned (if k = 3 then stale else live), [⟨some 4,none⟩], fun _ => live, .expired, .expired⟩
+      fun k => .returned (if k = 3 then stale else live), [⟨some 4,none⟩], fun _ => live, .expired, .expired,
+      ⟨8, [⟨.launch, ⟨0, some 2, some 3⟩, some 1, none, none⟩,
+           ⟨.launch, ⟨4, some 6, some 7⟩, some 5, none, none⟩], 9, some 10⟩⟩
     results i.poll (watchers i.commands) = ⟨[(7,false)],[8],true⟩ ∧
       (jobs i).map Prod.fst = [3,4] ∧ closeBatch i = [(4,[.stopping,.hup])] ∧
       trace i order = order := by decide +kernel

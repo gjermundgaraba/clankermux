@@ -53,6 +53,37 @@ theorem created (p : Pending) (s : proto.message.Session) :
   simp [Pending.register, Pages.sessionCopy, Pending.command, Pending.emit, VecDeque.push_back,
     append, V2.Publication.creation, project]
 
+abbrev Edges := VecDeque Edge alloc.alloc.Global
+
+def sectionEdges (key : Std.U64) (automatic : Bool) : Edges :=
+  ⟨[.Acquire key, .LockSession, .Install key, .Seal, .Drain, .UnlockSession,
+    .Flush, .Publish, .Release key] ++ if automatic then [.Automatic] else [], 0⟩
+
+theorem critical (p : Pending) (key : Std.U64) (v : alloc.vec.Vec Event) (s : proto.message.Session) :
+    let auto := V2.Publication.removeOnExit (Pages.project s)
+    p.critical key v s =
+      ok ((s.id, auto, some key, sectionEdges key auto), append p (v.val ++ [.SessionExited s])) := by
+  cases h : s.on_exit <;>
+    simp [Pending.critical, emitAll, Pending.emit, VecDequeTGlobal.new, VecDeque.push_back,
+      alloc.string.String.Insts.CoreCloneClone.clone, core.clone.impls.CloneU64.clone, lift, append,
+      OnExit.Insts.CoreCmpPartialEqOnExit.eq, OnExit.read_discriminant, Pages.project,
+      Pages.onExit, V2.Publication.removeOnExit, sectionEdges, h]
+
+def retirementEdges (gate winner : Option Std.U64) (lock : Std.U64) (busy : Bool) : Edges :=
+  ⟨gate.toList.map Edge.Wait ++ [.Retire] ++
+    if winner.isSome then
+      [.LockSession, .Mark, .Close, .Wake, .UnlockSession, .Probe lock] ++
+        (if busy then [.Join lock] else []) ++ [.Erase, .Publish]
+    else [], 0⟩
+
+theorem withdraw (p : Pending) (id : String) (gate winner : Option Std.U64)
+    (lock : Std.U64) (busy : Bool) :
+    p.withdraw id gate winner lock busy = ok (retirementEdges gate winner lock busy,
+      if winner.isSome then append p [.SessionRemoved id] else p) := by
+  cases gate <;> cases winner <;> cases busy <;>
+    simp [Pending.withdraw, Pending.emit, VecDequeTGlobal.new, VecDeque.push_back,
+      core.clone.impls.CloneU64.clone, lift, append, retirementEdges]
+
 theorem ended (p : Pending) (v : alloc.vec.Vec Event) (s : proto.message.Session) :
     let view := Pages.project s
     ∃ last out, Pending.ended p v s = ok ((view.id, V2.Publication.removeOnExit view), last) ∧
@@ -65,12 +96,8 @@ theorem ended (p : Pending) (v : alloc.vec.Vec Event) (s : proto.message.Session
         V2.Publication.Event.valid (.sessionExited view)) := by
   let last := append p (v.val ++ [.SessionExited s])
   refine ⟨last, append last [.SessionRemoved s.id], ?_, ?_, ?_, ?_, ?_⟩
-  · have eq : OnExit.Insts.CoreCmpPartialEqOnExit.eq s.on_exit .Remove =
-        ok (decide (Pages.onExit s.on_exit = .remove)) := by
-      cases s.on_exit <;> simp [OnExit.Insts.CoreCmpPartialEqOnExit.eq, OnExit.read_discriminant, Pages.onExit]
-    simp [Pending.ended, emitAll, Pending.emit, VecDeque.push_back,
-      alloc.string.String.Insts.CoreCloneClone.clone, eq, Pages.project, last, append, V2.Publication.removeOnExit]
-    rfl
+  · have call := critical p (0#u64) v s
+    simp [Pending.ended, call, last, Pages.project]
   · simp [last, append, V2.Publication.ended, project]
   · simp [Pending.removed, Pending.emit, VecDeque.push_back, append]
   · simp [append, V2.Publication.removed, project, Pages.project]

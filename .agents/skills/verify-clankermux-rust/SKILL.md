@@ -406,7 +406,7 @@ In a disposable copy, swap the winsize axes. Check the PTY size for a nonsquare 
 
 Closing admission and finishing commands are separate barriers. Compare [the order and blocking rules](../../../spec/V2/Shutdown.lean), [stop](../../../crates/server/src/registry.rs), [wait_for_commands](../../../crates/server/src/registry/runner.rs) and [ShutdownCheck](Shutdown.lean).
 
-- `schedule`: close admission, cancel commands and wait for launches without a timer. Request one timeout for all command watches. Check final save requests, attachment and connection drains and unlock order. Timeouts are in nanoseconds.
+- `schedule`: close admission, cancel commands and wait for admitted launches and removals without a timer. Request one timeout for all command watches. Check final save requests, attachment and connection drains and unlock order. Timeouts are in nanoseconds.
 - `refused`, `refusedRun`, `runWithoutLog`, `cancelled`: check the stopping gate and selection of `stop_commands` as the parent token. Assume Tokio propagates cancellation to the child. Without a log directory, run returns `invalid_request` before that gate, not the unconditional `internal` in [the protocol](../../../PROTOCOL.md#persisted-state).
 - `registeredWatch`, `registeredExample`: after launch drain returns, supply a snapshot containing the registered entry. If earlier watches have settled and this one is pending, the model waits before seven seconds and skips the pending suffix at expiry. Measure elapsed time from one shared timer origin. A closed watch need not have a result. A join error continues the loop. It does not establish a successful save.
 - `save` and `closing`: inspect final save or removal requests and the closing actions for each terminal. Neither a final save nor a released lock guarantees a command result.
@@ -450,6 +450,57 @@ Compare [read.rs](../../../crates/server/src/read.rs) with tail_native.rs and te
 - `cutResume` and `changedOnResume`: write X A B C CR ESC [ to a six-byte ring. Read from zero, append K LF and resume at five. The skipped CR suppresses LF on resume. A fresh truncated read emits LF. This rules out general page reassembly after eviction.
 
 To challenge the claims, change one branch at a time in a disposable server-read.rs. Check the digest first, then refresh just the copy of [the adapter](TextFilter.py) after review. Run the TextFilter block through translation, the affected audit and the native probe separately. Reject one instead of zero, increase the margin by one, invert parked truncation, reject at the live end, take the minimum with the retained start, ignore unfinished or return Internal instead of LimitExceeded. Push X instead of the scalar or set the cut flag on interrupt. Each change should break the relevant proof and probe. With a frozen charge table, charging one for a quote in proto::json_char_len affects the native comparison, not the proof against the modeled helper. Regenerating the ASCII table with that change also breaks `ReadCharges.table`. Change the helper’s cost for U+00E9 instead to leave the table alone. Reject exact fits in run, emit C1 or invert the final pending test. Require the step proof or settlement to fail as well as the native comparison. Passing X instead of U+FFFD at the lifted call tests the adapter with the native probe alone. Restore and rerun.
+
+### Removal drain
+
+Check the [tracker intervals](../../../spec/V2/Admission.lean) against
+[the Rust call order](ExitAdmission.lean). The launch tracker never
+reopens. Acquire a token before each stopping check: request, expiry
+after sleep, and the first automatic erase after exit publication.
+No token for keep or for grace sleep. Check the synchronous
+`TaskTracker::spawn_on` registration on the registry creator’s runtime
+before parent drop, including after close. On immediate removal with a
+busy save lock, check the caller need not enter a runtime. Drive the
+creator until shutdown finishes. A parked creator can delay shutdown
+indefinitely. Runtime destruction, cancellation and panic are outside
+this argument. The preexisting grace path still spawns on its caller. A wait observes a closed, empty cut, not necessarily zero tokens
+when it returns. A later check can only reject. Supply all intervals,
+atomic order, drop scopes and successful task and lock operations.
+The clock embeds program order, not a deadline. [The ticket
+adapter](AttachmentEnd.py) pins the exact admission scopes and translates
+the decisions and ticket handoffs, not Tokio or Rust drop semantics.
+Rejection does no removal work. A deferred request covers scheduling,
+not sleep. [The publication adapter](publication.py) projects the first
+automatic token, the busy probe and the same-lock child submission.
+Check each represented token against source order and its enclosing
+scope, including blocked work and losing takes. The winner proof takes
+an accepted check and supplies the mark, probe and join positions from
+that withdrawal. It does not infer every tracker interval from a process
+trace.
+
+[Parking.parkIf](Parking.lean) and [ShutdownCheck.parkIf](Shutdown.lean)
+check the [routine save target](../../../spec/V2/Shutdown.lean).
+[SaveTurn.begin](SaveTurnProof.lean) omits the registry lookup.
+`SaveTurn.rechecked` adds it and `SaveTurn.observed` checks the plan and
+schedule against [postLookup](../../../spec/V2/SaveTurn.lean). Supply
+the lookup for the same ID after releasing the session guard, not the
+slot at either session observation. A marked session still listed during
+grace passes the identity check. Compare `V2.SaveCut.graceAndRetirement`
+with `Parking.Example.marked`.
+A save may start between take and mark, or continue after a successful
+lookup. [ExitSave](ExitSave.lean) requires the winner's park lock, mark
+that never resets, no reinsertion, and the same guard through retry,
+file work and cleanup. A busy probe can also reflect queued nonwriters.
+Check no new routine save enters on a stale handle after take and mark;
+the existing holder must release before the closed-empty cut. Final
+shutdown workers have their own join. There is no guarantee of timely
+completion or successful I/O.
+
+Challenge the first automatic token independently of a competing remover.
+In disposable copies omit that token, move it after the check, invert
+the busy test, compare the current Arc to itself or change the lock passed
+to the waiter. Require an extraction refusal or a failure in the
+corresponding translated decision or trace proof.
 
 ### Shutdown refusals
 
@@ -1823,6 +1874,22 @@ Compare the [Session object](../../../spec/V2/SessionJson.lean) with the [wire f
 Page proofs require a successful codec with the stated encoded lengths, and the sum of all candidate charges to fit usize. The compact reply model includes escaped next ID, optional subscription counters and request ID. `Envelope` requires IDs of at most 36 bytes and decimal fields of at most 20 bytes. The default bound assumes the advertised text and argument byte limits, no more arguments than the control byte limit, and at most 384 KiB of other encoded material, including attachments and attention. These are sufficient conditions, not a proof that every writer, restored file or serde implementation meets them. Check [large pages](../../../crates/server/tests/limits.rs) separately.
 
 Challenge [the examples](PagesExample.lean) in a disposable checkout. `Pages.Example.defaultReplies` runs list and a fresh subscription on the same parked session at the default page and frame limits. It supplies the compact model bytes (201 for this item), not Serde. Drop a byte from the supplied codec or make the first page empty; each change should break the example. The other examples use a one-byte codec to isolate paging. Cut at one item, skip the pipe and resume at the interactive command. With two bytes of label room, accept `é`; reject `éx` even for a missing terminal. Change `bytes > budget` to `>=`, skip the first over-budget item, expose records in list or suppress them in inspect. Change `Internal` to `LimitExceeded` in the `internal` helper in registry.rs. Check that the new code reaches the translated helper and breaks `Pages.label`. Re-extract each changed branch, reviewing any digest mismatch first. Require the affected proof to fail, then restore it and rerun. On real Rust use `list_pages_by_id` and `a_label_change_is_announced_and_limited` in [control tests](../../../crates/server/tests/control.rs).
+
+### Exit before retirement
+
+Run the [wait → remove test](../../../crates/server/tests/events.rs) with
+`cargo test -p server --test events wait_then_remove_numbers_exit_first_live_and_in_replay`.
+Do not wait for the exit event first. Check the result and final cursor
+in both streams. A change can already show exit before the final marker.
+This test alone cannot force the race.
+
+- [ExitOrder](../../../spec/V2/ExitOrder.lean) distinguishes launched and startup terminals. Check the number sequence, the unique exit before the first successful take, the separate removal offer, and absence after folding the removal and subsequent events. It does not update old page rows that a client never reconciles.
+- [ExitProducers](ExitProducers.py) inventories lexical sites in the daemon and CLI, including event vectors, gate writes and retirement. Inspect `create`, `register` and `run`: each new screen gets one completion task after registration. Plain commands retire without a screen. Verify the same session, exit operand, ID and no second completion. The ID allocator must not reuse an issued or loaded key. [ExitBatch.created and ExitBatch.managed](ExitSchedule.lean) join registration with the [translated completion paths](OutputLog.lean), including unsuccessful log publication. Each completed terminal task calls the end handler exactly once for that screen and result. A plain command has no terminal dispatch. Recheck the guarded spawn sites, capture bindings and single invocation on normal completion. Supply the observed PTY polls and log outcomes. Site counts do not resolve aliases, macros or scheduler behavior.
+- [ExitBatch.source](ExitSchedule.lean) connects [the end snapshot](ExitSnapshot.lean) to [the publisher](PublicationSources.lean). Match the lifecycle drain handle to the observed vector, the PTY result and the held post-seal session fields. A drain can include changes, never another lifecycle transition for that ID. Check `emit_all` and every final `emit` in journal.rs. Each offer has its own registry critical section. [The projection](publication.py) records calls and guard boundaries; inspect the state guards of `emit` and `retire` before updating their digests.
+- [ExitSchedule](ExitSchedule.lean) allows ordinary offers between drain elements, publication and retirement. Match the locked status, installed handle, lookup, timer and per-offer map observations to one terminal. Assume fresh mutex identity, faithful Arc clones, successful locks, program order and mutex exclusion. A wait on the held gate cannot return. [AttachmentEnd](AttachmentEnd.lean) checks transmission through direct and deferred requests. [ExitDelivery](ExitDelivery.lean) checks two contenders, both startup statuses, the successful take and journal segments across arbitrary subscription cuts. Instantiate the schedule with the sealed snapshot from `ExitBatch.source`. The single end handoff matches the installation count and the exit result in every numbered exit for that ID. The same snapshot must finish the drain. [A segment](ExitJournal.lean) requires prior receipts whose numbered events match the preceding offers and whose encoded frames equal the journal history from the start cut, not just its length. Supply the current subscribers and encoder under the existing bounds. [The raw publisher](PublicationTrace.lean) still accepts a late exit if a caller violates the schedule.
+- In disposable copies, refresh the relevant source digests and challenge duplicate ends, extra producers, replacing clone by take, a missing gate on either branch or timer, and swapping release and exit. Distinguish refusal to extract from a changed Lean result. An early release must break `critical`; substituting a pre-seal cursor must break the snapshot proof or witness. Confirm that stale changes are suppressed but late attachment closes remain possible.
+
+The schedule covers protocol callers in the shipped server. It is not a proof of arbitrary library users injecting events, of OS delivery, or of a globally consistent session page.
 
 ### Event publication
 

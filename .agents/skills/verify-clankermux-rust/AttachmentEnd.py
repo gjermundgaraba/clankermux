@@ -15,8 +15,13 @@ def between(text, start, end):
     return text[text.index(start):text.index(end, text.index(start))]
 
 
-s = source("session", "cb78d98c8eb317c6b1157d20d10451422e231dfbe7378be10be831671c9af418")
-r = source("registry", "f574fcaa6002600e9e369836e7713f64fbfb32e7429c135c692b6344c40c00cf")
+def require(text, expected, context):
+    if text.count(expected) != 1:
+        raise SystemExit(f"Review {context}: expected exactly one {expected!r}")
+
+
+s = source("session", "6e5df467842609f681c154a319e4b3517e413e84fd9df05443bc30621f3e51f5")
+r = source("registry", "a981570b936339a034e18d77469a2bc7682b96fd4fcb5f8fd6ac330caf37a3a3")
 a = source("attach", "abbd741f56e6f911a9cc0411a734472baedf64a430f678a5332c64f815b15097")
 c = source("control", "dc034959a48aa4d7bd1d4d69401070611ea54a8b50ef2bda8c7a70dc10597657")
 
@@ -27,18 +32,94 @@ selectors = (selectors
              .replace("-> bool) {", "-> bool) -> Vec<Attempt> {\n        let mut attempts = Vec::new();")
              .replace("let _ = close.send(", "attempts.push((a.id, close, ")
              .replace("}));", "})));"))
-remove = between(r, "    pub fn remove(self:", "    fn remove_now(")
-gate = remove.split("\n", 1)[1].split("        let session = self.get")[0]
-check = between(remove, "            if s.status()", "        Ok(())")
-check = (check.replace("s.close_finished_", "attempts = sweep.close_finished_")
-         .replace("\n        if ", "\n        let when = if ")
-         .replace("self.remove_now", "When::Now")
-         .replace("self.remove_after_grace", "When::AfterGrace")
-         .replace("(id);", "(id.to_string())").replace("to_string());", "to_string())"))
+
+require(s, "pub type Shared = Arc<Mutex<Session>>;", "session guard")
+require(s, "pub(crate) exit_publication: Option<Arc<Mutex<()>>>,", "publication handle")
+require(s, "exit_publication: None,", "publication initialization")
+require(r, "s.exit_publication = Some(publication.clone());", "publication installation")
+require(r, "self.remove_after_grace(id, None);", "automatic grace")
+require(r, """    pub(crate) fn is_stopping(&self) -> bool {
+        self.launches.is_closed()
+    }""", "removal admission tracker")
+require(r, """    pub fn get(&self, id: &str) -> Result<Shared, Fail> {
+        self.state
+            .lock()
+            .unwrap()
+            .terminal(id)
+            .cloned()
+            .ok_or_else(|| (ErrorCode::NoSuchSession, format!("no session {id}")))
+    }""", "removal lookup and state guard release")
+require(c, """        Call::Remove(p) => {
+            registry.remove(&p.session)?;
+            writer.reply(id, proto::Empty {});
+        }""", "explicit removal dispatch")
 
 grace = between(r, "    fn remove_after_grace(", "    pub fn remove(")
+if grace != """    fn remove_after_grace(self: &Arc<Self>, id: String, publication: Option<Arc<Mutex<()>>>) {
+        let registry = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(registry.config.limits.remove_grace)).await;
+            let _admission = registry.launches.token();
+            if !registry.is_stopping() {
+                registry.remove_now(&id, publication);
+            }
+        });
+    }
+
+""":
+    raise SystemExit("Review grace: sleep before admission, then stopping check and one same-gate removal")
 timeout = between(grace, "tokio::time::sleep(", ").await").removeprefix("tokio::time::sleep(")
 delay = between(grace, "            if ", "        });")
+delay = (delay.replace("registry.is_stopping()", "stopping")
+         .replace("registry.remove_now(&", "return Some(When::Now(").replace(");", "));"))
+
+remove = between(r, "    pub fn remove(self:", "    fn remove_now(")
+if remove != """    pub fn remove(self: &Arc<Self>, id: &str) -> Result<(), Fail> {
+        let _admission = self.launches.token();
+        if self.is_stopping() {
+            return Err((ErrorCode::Internal, "server stopping".into()));
+        }
+        let session = self.get(id)?;
+        let (all_finished, publication) = {
+            let mut s = session.lock().unwrap();
+            if s.status() == Status::Running {
+                return Err((ErrorCode::Running, "session is running".into()));
+            }
+            let all_finished = s.attachments_finished();
+            if !all_finished {
+                s.removed = true;
+                s.close_finished_attachments(ClosedReason::Removed);
+            }
+            (all_finished, s.exit_publication.clone())
+        };
+        if all_finished {
+            self.remove_now(id, publication);
+        } else {
+            self.remove_after_grace(id.to_string(), publication);
+        }
+        Ok(())
+    }
+
+""":
+    raise SystemExit("Review explicit removal: admission before stopping, lookup, locked status and "
+                     "publication clone, release before either same-gate handoff")
+for name, count in (("remove_now", 3), ("remove_after_grace", 3), ("exit_publication", 4),
+                    ("Call::Remove", 1), ("registry.remove(", 1)):
+    if sum(text.count(name) for text in (s, r, a, c)) != count:
+        raise SystemExit(f"Review removal callers and gate accesses: expected {count} sites for {name}")
+gate = between(remove, "        if self.is_stopping()", "        let session = self.get")
+check = between(remove, "        let (all_finished, publication)", "        if all_finished {")
+check = (check.replace("            let mut s = session.lock().unwrap();\n", "")
+         .replace("s.status()", "s.session.status()")
+         .replace("s.attachments_finished()", "s.session.attachments_finished()")
+         .replace("s.removed", "s.session.removed")
+         .replace("s.close_finished_", "attempts = sweep.close_finished_"))
+handoff = between(remove, "        if all_finished {", "        Ok(())")
+handoff = (handoff.replace("if all_finished {", "let when = if all_finished {")
+           .replace("self.remove_now(id,", "When::Now(id.to_string(),")
+           .replace("self.remove_after_grace", "When::AfterGrace")
+           .replace(");", ")"))
+
 closed = between(a, "        let _ = self.close.send(", "\n    }")
 error = between(a, "            .send(Ending::Error(", "\n            .map_err")
 choice = between(a, "        let removed = matches!", "        let reason = match")
@@ -84,7 +165,12 @@ impl Session {
     }
 }
 
-enum When { Now(String), AfterGrace(String) }
+struct Locked {
+    session: Session,
+    exit_publication: Option<u64>,
+}
+
+enum When { Now(String, Option<u64>), AfterGrace(String, Option<u64>) }
 
 fn gate(stopping: bool) -> Result<(), (ErrorCode, String)> {
 """
@@ -92,11 +178,10 @@ fn gate(stopping: bool) -> Result<(), (ErrorCode, String)> {
     + """    Ok(())
 }
 
-fn remove(s: &mut Session, sweep: &Session, id: &str) -> Result<(When, Vec<Attempt>), (ErrorCode, String)> {
+fn remove(s: &mut Locked, sweep: &Session, id: &str) -> Result<(When, Vec<Attempt>), (ErrorCode, String)> {
         let mut attempts = Vec::new();
-        let all_finished = {
 """
-    + check.rstrip() + """;
+    + check + handoff.rstrip() + """;
         Ok((when, attempts))
 }
 """
@@ -136,11 +221,9 @@ fn grace(limits: &proto::Limits) -> Duration {
     + "    " + timeout.replace("registry.config.limits.", "limits.") + """
 }
 
-fn timer(stopping: bool, id: String) -> Option<String> {
+fn timer(stopping: bool, id: String, publication: Option<u64>) -> Option<When> {
 """
-    + delay.replace("registry.is_stopping()", "stopping")
-           .replace("registry.remove_now(&id);", "return Some(id);")
-    + """    None
+    + delay + """    None
 }
 
 fn reason(p: &proto::DetachParams, limit: u64) -> Result<(), (ErrorCode, String)> {

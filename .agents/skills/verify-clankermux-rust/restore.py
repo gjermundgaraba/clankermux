@@ -24,6 +24,8 @@ records = Path("records.rs").read_text()
 park = between(p, "pub struct ParkFile", "const SESSION_JSON")
 record = between(records, "pub struct Loaded", "fn transient(")
 body = between(s, "pub struct Parked", "    pub fn running(")
+body = replace(body, "    pub(crate) exit_publication: Option<Arc<Mutex<()>>>,\n", "")
+body = replace(body, "            exit_publication: None,\n", "")
 gone = between(s, "    pub fn gone(", "    pub fn live(")
 announced = between(s, "pub struct Announced", "/// Relative luminance")
 restore = between(r, "    fn restore(", "    pub async fn park(")
@@ -35,7 +37,7 @@ context = (
     between(s, "    pub fn to_proto(&self, with_records:", "    pub fn queue_input"),
     between(p, "pub struct Loaded", "const SESSION_JSON"),
 )
-if sha256("\0".join(context).encode()).hexdigest() != "76626e96221c041b949cd9d088d87797bd0d72a9b78b34125962215927884bb3":
+if sha256("\0".join(context).encode()).hexdigest() != "4d16b250e21c2dd7ea88ad55e859ddac05c9808d6ac1f3c9b8de3599723a8dff":
     raise SystemExit("Check the registry startup order, loaded fields and summary caller before updating restore")
 
 restore = replace(restore, "fn restore(&self, loaded: park::Loaded)", """fn restore(

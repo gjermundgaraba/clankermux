@@ -148,29 +148,89 @@ def notice (code : proto.message.ErrorCode → V2.ErrorCode) : Ending → Notice
   | .Closed c => .closed (reasonOf c.reason) c.message
   | .Error e msg => .error (code e) msg
 
-theorem requested (s sweep : Session) (id : Str) (now : Nat) (limits : closing.proto.limits.Limits) :
+private theorem decision (s : Locked) (sweep : Session) (id : Str) :
     let call := closing.remove s sweep id
-    let wait := graceNs limits.remove_grace.val
-    closing.grace limits = ok wait ∧
-    match removeGuard false (some (statusOf s)) with
-    | some .running => call = ok (.Err (.Running, decodeStr (toStr "session is running")), s)
-    | some _ => False
-    | none =>
-      match request now wait (viewers s) with
-      | .retire => call = ok (.Ok (.Now (decodeStr id), alloc.vec.Vec.new Attempt), s)
-      | .defer deadline false =>
-        deadline = now + wait ∧ ∃ out, call =
-          ok (.Ok (.AfterGrace (decodeStr id), out), {s with removed := true}) ∧
-          Sent out (targets true (viewers sweep)) .Removed
-      | _ => False := by
-  refine ⟨rfl, ?_⟩
+    if statusOf s.session = .running then
+      call = ok (.Err (.Running, decodeStr (toStr "session is running")), s)
+    else if explicit (viewers s.session) then
+      call = ok (.Ok (.Now (decodeStr id) s.exit_publication, alloc.vec.Vec.new Attempt), s)
+    else
+      ∃ out, call = ok (.Ok (.AfterGrace (decodeStr id) s.exit_publication, out),
+        {s with session := {s.session with removed := true}}) ∧
+        Sent out (targets true (viewers sweep)) .Removed := by
   obtain ⟨out, close, targets⟩ := closeFinished sweep .Removed
-  cases h : explicit (viewers s) <;> cases body : s.body <;> cases ended : s.exited_at <;>
-    simp [closing.remove, Session.status, statusOf, V2.Status.ofObservation, removeGuard, request,
+  have copy : closing.core.option.Option.Insts.CoreCloneClone.clone core.clone.CloneU64
+      s.exit_publication = ok s.exit_publication := by
+    cases s.exit_publication <;> simp [closing.core.option.Option.Insts.CoreCloneClone.clone]
+  cases h : explicit (viewers s.session) <;> cases body : s.session.body <;>
+    cases ended : s.session.exited_at <;>
+    simp [closing.remove, Session.status, statusOf, V2.Status.ofObservation, copy,
       body, ended, proto.message.Status.Insts.CoreCmpPartialEqStatus.eq, proto.message.Status.read_discriminant,
       h, allFinished, close, alloc.string.ToString.Blanket.to_string,
       core.convert.IntoFrom.into, closing.alloc.string.String.Insts.CoreConvertFromShared0Str.from,
       targets]
+
+theorem requested (s : Locked) (sweep : Session) (id : Str) (now : Nat) (limits : closing.proto.limits.Limits) :
+    let call := closing.remove s sweep id
+    let wait := graceNs limits.remove_grace.val
+    closing.grace limits = ok wait ∧
+    match removeGuard false (some (statusOf s.session)) with
+    | some .running => call = ok (.Err (.Running, decodeStr (toStr "session is running")), s)
+    | some _ => False
+    | none =>
+      match request now wait (viewers s.session) with
+      | .retire => call = ok (.Ok (.Now (decodeStr id) s.exit_publication, alloc.vec.Vec.new Attempt), s)
+      | .defer deadline false =>
+        deadline = now + wait ∧ ∃ out, call = ok (.Ok (.AfterGrace (decodeStr id) s.exit_publication, out),
+          {s with session := {s.session with removed := true}}) ∧
+          Sent out (targets true (viewers sweep)) .Removed
+      | _ => False := by
+  refine ⟨rfl, ?_⟩
+  cases status : statusOf s.session <;> cases h : explicit (viewers s.session) <;>
+    simpa [removeGuard, request, status, h] using decision s sweep id
+
+theorem explicitTicket {s : Locked} {sweep : Session} {id : Str} {ticket : When} {out : Trace} {next : Locked}
+    (call : closing.remove s sweep id = ok (.Ok (ticket, out), next)) :
+    statusOf s.session ≠ .running ∧ next.exit_publication = s.exit_publication ∧
+      (ticket = .Now (decodeStr id) s.exit_publication ∨
+       ticket = .AfterGrace (decodeStr id) s.exit_publication) := by
+  have h := decision s sweep id
+  simp [call] at h
+  split at h
+  · obtain ⟨stopped, now, _, rfl⟩ := h
+    exact ⟨stopped, rfl, .inl now⟩
+  · obtain ⟨stopped, deferred, rfl, _⟩ := h
+    exact ⟨stopped, rfl, .inr deferred⟩
+
+theorem expiryTicket (stop : Bool) (id : String) (publication : Option Std.U64) :
+    closing.timer stop id publication = ok (if stop then none else some (.Now id publication)) := by
+  cases stop <;> rfl
+
+theorem deferredExpiry {s : Locked} {sweep : Session} {id : Str} {key : String}
+    {publication : Option Std.U64} {out : Trace} {next : Locked}
+    (call : closing.remove s sweep id = ok (.Ok (.AfterGrace key publication, out), next)) (stop : Bool) :
+    closing.timer stop key publication =
+      ok (if stop then none else some (.Now (decodeStr id) s.exit_publication)) := by
+  obtain ⟨_, _, ticket⟩ := explicitTicket call
+  simp at ticket
+  rw [expiryTicket, ticket.1, ticket.2]
+
+theorem contenders (id : Str) (publication : Std.U64) :
+    let rows : alloc.vec.Vec Attachment := .from [⟨1#u64, some 9#u64, false⟩] (by simp; scalar_tac)
+    let s : Locked := ⟨⟨.Live (), some "now", false, rows⟩, some publication⟩
+    let now := When.Now (decodeStr id) (some publication)
+    ∃ marked out,
+      closing.remove s s.session id = ok (.Ok (.AfterGrace (decodeStr id) (some publication), out), marked) ∧
+      marked.session.removed = true ∧ marked.exit_publication = some publication ∧
+      let drained := {marked with session := {marked.session with attached := alloc.vec.Vec.new Attachment}}
+      closing.remove drained drained.session id = ok (.Ok (now, alloc.vec.Vec.new Attempt), drained) ∧
+      closing.timer false (decodeStr id) (some publication) = ok (some now) := by
+  intro rows s now
+  have first := decision s s.session id
+  obtain ⟨out, first, _⟩ := first
+  refine ⟨_, out, first, rfl, rfl, ?_⟩
+  intro drained
+  exact ⟨decision drained drained.session id, deferredExpiry first false⟩
 
 theorem stopped (s : Session) :
     ∃ out, closing.stop s = ok out ∧ Sent out (targets false (viewers s)) .Stopping ∧
@@ -229,8 +289,9 @@ theorem retired (s : lifecycle.State) (id : String) (fits : id.toByteArray.size 
     exact trace
 
 theorem elapsed (stop : Bool) (id : String) (deadline now : Nat)
-    (expired : deadline ≤ now) (auto : Bool) :
-    closing.timer stop id = ok (if due stop now (.defer deadline auto) then some id else none) := by
+    (expired : deadline ≤ now) (auto : Bool) (publication : Option Std.U64) :
+    closing.timer stop id publication =
+      ok (if due stop now (.defer deadline auto) then some (.Now id publication) else none) := by
   cases stop <;> simp [due, expired, closing.timer]
 
 theorem cleanup (s : lifecycle.Session) (screen : Std.U64) (e : lifecycle.proto.message.Exit)
@@ -249,9 +310,9 @@ theorem cleanup (s : lifecycle.Session) (screen : Std.U64) (e : lifecycle.proto.
     ∃ next actions, lifecycle.ended s screen e stamp drained stopping [] = ok (next, actions) ∧
       actions.map Life.action = plan.map some ∧
       (match (actions.map Life.action).getLast?.join with
-       | some (.defer id) => closing.timer wakeStopping id
+       | some (.defer id) => closing.timer wakeStopping id none
        | _ => ok none) =
-        ok (if due wakeStopping (now + grace) (onExit now grace plan) then some s.id else none) := by
+        ok (if due wakeStopping (now + grace) (onExit now grace plan) then some (.Now s.id none) else none) := by
   intro grace
   refine ⟨rfl, ?_⟩
   intro plan
@@ -261,7 +322,7 @@ theorem cleanup (s : lifecycle.Session) (screen : Std.U64) (e : lifecycle.proto.
   rw [result]
   cases policy : (Life.terminal s).onExit <;> cases stopping <;>
     simp [plan, policy, endPlan, onExit, due, elapsed wakeStopping s.id (now + grace)
-      (now + grace) (Nat.le_refl _) true]
+      (now + grace) (Nat.le_refl _) true none]
 
 theorem closeRequest (code : proto.message.ErrorCode → V2.ErrorCode)
     (e : proto.message.ErrorCode) (msg : String) :

@@ -671,6 +671,89 @@ async fn an_ack_of_a_running_session_reaches_its_next_park() {
 }
 
 #[tokio::test]
+async fn wait_then_remove_numbers_exit_first_live_and_in_replay() {
+    let server = start(fast_limits());
+    let mut live = Client::connect(&server).await;
+    let incarnation = live.hello().await.incarnation;
+    live.ok("subscribe", json!({})).await;
+
+    let mut ctl = client(&server).await;
+    let report = "\x1b]7501;state=working:id=build\x1b";
+    let id = ctl
+        .create(json!({"on_exit": "keep", "argv": ["/bin/sh", "-c",
+            format!("printf '{report}'; exit 7")]}))
+        .await
+        .id;
+    let waited: Waited = from(
+        ctl.ok("wait", json!({"session": id, "until": {"exited": true}}))
+            .await,
+    );
+    ctl.ok("remove", json!({"session": id})).await;
+    assert_eq!(waited.reason, WaitReason::Exited);
+    assert_eq!(waited.exit, Some(Exit::Code { code: 7 }));
+    assert_eq!(
+        (waited.at.offset, waited.at.marker),
+        (report.len() as u64, 1)
+    );
+    assert_eq!(ctl.list().await.sessions, []);
+    assert_eq!(
+        ctl.err("inspect", json!({"session": id})).await,
+        ErrorCode::NoSuchSession
+    );
+    let fresh: Subscribed = from(ctl.ok("subscribe", json!({})).await);
+    assert_eq!(fresh.sessions, Some(vec![]));
+
+    let mut replay = client(&server).await;
+    let resumed: Subscribed = from(
+        replay
+            .ok("subscribe", json!({"after": 0, "incarnation": incarnation}))
+            .await,
+    );
+    assert_eq!((resumed.gap, resumed.latest), (Some(false), fresh.latest));
+    let mut ending = Vec::new();
+    for seq in 1..=resumed.latest {
+        let event = live.numbered().await;
+        assert_eq!(event.seq, seq);
+        assert_eq!(replay.numbered().await, event);
+        match event.event {
+            Event::ProgramStatusRemoved {
+                record_ids, reason, ..
+            } => {
+                assert_eq!(reason, StatusReason::Exit);
+                assert_eq!(record_ids, ["build"]);
+                ending.push("cleared");
+            }
+            Event::SessionExited { session } => {
+                assert_eq!(session.id, id);
+                assert_eq!(session.status, Status::Exited);
+                assert_eq!(session.exit, waited.exit);
+                assert_eq!(
+                    (session.offset, session.marker),
+                    (waited.at.offset, waited.at.marker)
+                );
+                assert_eq!(session.attention, None);
+                ending.push("exited");
+            }
+            Event::SessionRemoved { id: removed } => {
+                assert_eq!(removed, id);
+                ending.push("removed");
+            }
+            Event::SessionChanged { .. } | Event::SessionCreated { .. } => {
+                assert!(!ending.contains(&"removed"));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(ending, ["cleared", "exited", "removed"]);
+
+    let next = ctl.create(json!({"argv": ["/bin/cat"]})).await;
+    let published = live.numbered().await;
+    assert_eq!(published.seq, fresh.latest + 1);
+    assert_eq!(published.event, Event::SessionCreated { session: next });
+    assert_eq!(replay.numbered().await, published);
+}
+
+#[tokio::test]
 async fn a_late_change_cannot_relist_a_removed_session() {
     let server = start(fast_limits());
     let mut c = client(&server).await;

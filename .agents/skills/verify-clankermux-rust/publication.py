@@ -10,9 +10,9 @@ def reviewed(name, digest):
     return data.decode()
 
 
-registry = reviewed("registry", "f574fcaa6002600e9e369836e7713f64fbfb32e7429c135c692b6344c40c00cf")
+registry = reviewed("registry", "a981570b936339a034e18d77469a2bc7682b96fd4fcb5f8fd6ac330caf37a3a3")
 runner = reviewed("runner", "0b2cb7bc9690d00442d15d2b6425f1012a9162b99b16140e9b9f2076550fbff3")
-session = reviewed("session", "cb78d98c8eb317c6b1157d20d10451422e231dfbe7378be10be831671c9af418")
+session = reviewed("session", "6e5df467842609f681c154a319e4b3517e413e84fd9df05443bc30621f3e51f5")
 attach = reviewed("attach", "abbd741f56e6f911a9cc0411a734472baedf64a430f678a5332c64f815b15097")
 terminal = reviewed("terminal", "4d2610c79c596b210fd75669d8bc4c72d1fc95e6881d3bb4fd957ae379094a88")
 
@@ -22,6 +22,92 @@ def span(src, first, stop):
     return src[start:src.index(stop, start)]
 
 
+def projected(body, cuts):
+    for line, step in cuts:
+        if body.count(line) != 1:
+            raise SystemExit(f"Review exit synchronization at {line}")
+        body = body.replace(line, step)
+    return body
+
+
+def locked(source, signature, first):
+    body = span(source, signature, "\n    }\n")
+    guard = "        let mut state = self.state.lock().unwrap();\n"
+    if not body.split("\n", 1)[1].startswith(guard + first) or re.search(
+        r"\b(?:drop|forget|await)\b|&mut state\b|let (?:mut )?state =", body.split(guard, 1)[1]
+    ):
+        raise SystemExit(f"Review state guard through {signature}")
+
+
+locked(registry, "    pub fn emit(&self,", "        if let Event::SessionChanged")
+locked(runner, "    pub(super) fn retire(&self,", "        if let Entry::Command")
+constructor = span(registry, "        let registry = Arc::new(Registry {", "        for loaded in")
+if constructor.count("runtime: tokio::runtime::Handle::current(),") != 1:
+    raise SystemExit("Review the runtime used to join a busy save")
+if span(registry, "        let _admission = remove.then(", "            let registry = self.clone();") != """        let _admission = remove.then(|| self.launches.token());
+        if self.is_stopping() {
+            return;
+        }
+        if remove {
+            park::remove(&self.sessions_dir(), &id);
+            self.remove_after_grace(id, None);
+        } else {
+""":
+    raise SystemExit("Review the first automatic erase and its admission scope")
+
+
+critical = projected(
+    span(registry, "    fn ended(", "        if self.is_stopping()").split("\n", 1)[1], [
+        ("let publication = Arc::new(Mutex::new(()));", "let publication = fresh;"),
+        ("let publishing = publication.lock().unwrap();",
+         "let publishing = publication; trace.push_back(Edge::Acquire(publishing));"),
+        ("let mut s = session.lock().unwrap();", "trace.push_back(Edge::LockSession);"),
+        ("s.exit_publication = Some(publication.clone());",
+         "let installed = Some(publication.clone()); trace.push_back(Edge::Install(publication));"),
+        ("let snapshot = s.end(exit);", "trace.push_back(Edge::Seal);"),
+        ("let events = s.take_events();", "trace.push_back(Edge::Drain);"),
+        ("drop(s);", "trace.push_back(Edge::UnlockSession);"),
+        ("self.emit_all(events);", "self.emit_all(events); trace.push_back(Edge::Flush);"),
+        ("self.emit(Event::SessionExited { session: snapshot });",
+         "self.emit(Event::SessionExited { session: snapshot }); trace.push_back(Edge::Publish);"),
+        ("drop(publishing);", "trace.push_back(Edge::Release(publishing));"),
+        ("let _admission = remove.then(|| self.launches.token());",
+         "if remove { trace.push_back(Edge::Automatic); }"),
+    ])
+
+withdraw = projected(
+    span(registry, "    fn remove_now(", "\n    }\n}\n").split("\n", 1)[1], [
+        ("drop(publication.lock().unwrap());", "trace.push_back(Edge::Wait(publication));"),
+        ("let Some(session) = self.retire(id) else {",
+         "trace.push_back(Edge::Retire); let Some(_) = winner else {"),
+        ("return;", "return trace;"),
+        ("let mut s = session.lock().unwrap();", "trace.push_back(Edge::LockSession);"),
+        ("s.removed = true;", "trace.push_back(Edge::Mark);"),
+        ("s.close_attachments(ClosedReason::Removed);", "trace.push_back(Edge::Close);"),
+        ("s.wake.notify_waiters();", "trace.push_back(Edge::Wake);"),
+        ("s.park_lock.clone()", "park_lock.clone()"),
+        ("if saving.try_lock().is_err()", "trace.push_back(Edge::UnlockSession); trace.push_back(Edge::Probe(saving)); if busy"),
+        ("self.launches\n                .spawn_on(async move { drop(saving.lock().await) }, &self.runtime);",
+         "trace.push_back(Edge::Join(saving));"),
+        ("park::remove(&self.sessions_dir(), id);", "trace.push_back(Edge::Erase);"),
+        ("self.emit(Event::SessionRemoved { id: id.to_string() });",
+         "self.emit(Event::SessionRemoved { id }); trace.push_back(Edge::Publish);"),
+    ])
+
+
+def completion(source, start, end, selected):
+    body = span(source, start, end)
+    left, right = body.split("        tokio::spawn(async move {")
+    if not right.endswith("        });\n") or re.search(r"\b(?:while|loop|for|iter|for_each)\b", body):
+        raise SystemExit("Review the one completion task per registration")
+    if left.count(selected) != 1 or right.count("registry.ended(") != 1:
+        raise SystemExit("Review the screen passed to the completion task")
+
+
+completion(registry, "        let shared = terminal.session.clone();",
+           "        Ok(snapshot)", "let snapshot = self.register(&shared);")
+completion(runner, "        let screen = match &output {",
+           "        Ok(started)", "terminal: screen.clone(),")
 stamp = span(registry, "        if let Event::SessionChanged", "        state.subscribers.retain")
 fanout = span(registry, "        state.subscribers.retain", "        state.retained_bytes +=")
 with Path("journal.rs").open("a") as file:
@@ -64,6 +150,10 @@ fn retain<T, F: FnMut(T) -> (bool, T)>(_items: &mut Vec<T>, _test: F) -> VecDequ
 fn fanout(subscribers: &mut Vec<Writer>, bytes: Vec<u8>) -> VecDeque<Writer> {
 """ + fanout.replace("state.subscribers.retain(|w| ", "retain(subscribers, |mut w| (").replace(");", ", w))") + """
 }
+enum Edge {
+    Acquire(u64), LockSession, Install(u64), Seal, Drain, UnlockSession, Flush, Publish,
+    Release(u64), Automatic, Wait(u64), Retire, Mark, Close, Wake, Probe(u64), Join(u64), Erase,
+}
 struct Pending(VecDeque<Event>);
 impl Pending {
     fn emit(&mut self, event: Event) { self.0.push_back(event); }
@@ -105,8 +195,20 @@ impl Pending {
 """ + span(registry, "        self.emit(Event::SessionCreated", "        tokio::spawn(park_when_due") + """
         snapshot
     }
+    fn withdraw(&mut self, id: String, publication: Option<u64>, winner: Option<u64>,
+                park_lock: u64, busy: bool) -> VecDeque<Edge> {
+        let mut trace = VecDeque::new();
+""" + withdraw + """
+        trace
+    }
+    fn critical(&mut self, fresh: u64, events: Vec<Event>, snapshot: proto::Session)
+        -> (String, bool, Option<u64>, VecDeque<Edge>) {
+        let mut trace = VecDeque::new();
+""" + critical + """
+        (id, remove, installed, trace)
+    }
     fn ended(&mut self, events: Vec<Event>, snapshot: proto::Session) -> (String, bool) {
-""" + span(registry, "        self.emit_all(events);\n        let id = snapshot.id", "        if self.is_stopping()") + """
+        let (id, remove, _, _) = self.critical(0, events, snapshot);
         (id, remove)
     }
     fn removed(&mut self, id: String) {

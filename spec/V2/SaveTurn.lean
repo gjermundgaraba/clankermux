@@ -37,6 +37,31 @@ def beginTurn (t : Turn) (now : Nat) : Parking.Action × State :=
   | .erase => (.delete, t.held)
   | .enter => start t.held now
 
+def Turn.stale (t : Turn) (lookup : String → Option Nat) : Bool :=
+  match t.request with
+  | .shutdown => false
+  | _ => Shutdown.stale t.gate.terminal.removed t.gate.key.handle (lookup t.gate.key.id)
+
+def postLookup (t : Turn) (now : Nat) (lookup : String → Option Nat) : Parking.Action × State :=
+  if t.stale lookup then (.skip, t.held) else beginTurn t now
+
+theorem forcedSave (t : Turn) (force : t.request = .force) (now : Nat)
+    (lookup : String → Option Nat) :
+    postLookup t now lookup =
+      if t.stopping || t.stale lookup then (.skip, t.held) else start t.held now := by
+  cases h : t.stopping <;> simp [postLookup, beginTurn, permit, force, h, Parking.admit,
+    Shutdown.routineSave]
+
+theorem graceAndRetirement :
+    let s : State := ⟨⟨"s", 88⟩, Lifecycle.standalone 88, ⟨true, some "done", .keep, true⟩,
+      false, 1, 0, Parking.clean, "", ⟨0, []⟩, 0⟩
+    let t : Turn := ⟨.force, false, s, s, rfl⟩
+    (postLookup t 7 (fun id => if id = "s" then some 88 else none)).1 = .pair ∧
+    postLookup t 7 (fun _ => none) = (.skip, s) ∧
+    postLookup t 7 (fun _ => some 89) = (.skip, s) ∧
+    postLookup { t with request := .shutdown } 7 (fun _ => some 88) = (.delete, s) := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
 theorem heldAfterRetirement (t : Turn) (now : Nat) (occupant : Lifecycle.Slot) :
     let other := {t with held := {t.held with slot := occupant}}
     (beginTurn other now).1 = (beginTurn t now).1 ∧

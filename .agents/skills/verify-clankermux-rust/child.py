@@ -21,7 +21,7 @@ end = between(session, "    pub(crate) fn end(", "\n    }")
 terminal = between(registry, "    fn terminal(\n", "\n    }")
 wait = between(runner, "    pub(super) async fn wait(", "\n    }")
 digest = sha256("\0".join((clock, blank, end, terminal, wait)).encode()).hexdigest()
-if digest != "3d7c571da98acb971b2389415a75adf25354a780491ea3853a32f7d57a73214e":
+if digest != "8f6b1bdb9e142aa8dc8811deb2ca24641c286d8d0825ef9b6d52249e727805a0":
     raise SystemExit(f"Review terminal, blank, end, now and Output::wait: {digest}")
 
 Path("observed.rs").write_text(clock + "\n")
@@ -33,6 +33,7 @@ pid = between(terminal, "let pid = child.id()", "\n")
 active = between(terminal, "pid: Some(", "            term,")
 create = between(terminal, "created_at:", "\n")
 empty = between(blank, "exited_at:", "            wake:").replace("            ", "        ")
+empty = change(empty, "        exit_publication: None,\n", "")
 clear = between(wait, "session.lock().unwrap().live_mut().unwrap().pid", "\n")
 clear = change(clear, "session.lock().unwrap().live_mut().unwrap()", "live")
 finish = between(end, "self.exited_at =", "        let live =")

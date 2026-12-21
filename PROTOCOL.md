@@ -205,8 +205,9 @@ reply. See [known omissions](spec/coverage/connection.md).
   with `signal_failed` when no target could be signalled.
 - `remove` deletes a session whose `status` is `exited` or `restored`,
   including its park files but not logs or exit records. Fails with
-  `running` otherwise. It replies at once;
-  open attachments get `CLOSED removed`.
+  `running` otherwise. The reply does not wait for attachment grace.
+  Without unfinished attachments, removal waits for the server to number
+  any exit still being published. Open attachments get `CLOSED removed`.
 - `resize` sets the size policy, `latest`, `smallest` or `fixed`, then
   applies the size as a report at once, without coalescing, under every
   policy (see Size). A side left out keeps the session's, and so does
@@ -620,9 +621,18 @@ them. The server retains the latest `limits.events` events in memory for
 | `attachment_closed`      | `id, channel, reason`            | The attachment ended. |
 <!-- end generated -->
 
-`id` is the session id in every event that carries it. After
-`session_removed`, the server sends no further `session_changed` for that
-id, even if a viewport report was pending when the session was removed.
+`id` is the session id in every event that carries it. For a terminal
+started in this server incarnation, the server numbers exactly one
+`session_exited`, with the exit result and final stream offset and marker,
+before `session_removed`, even if a client removes the
+session as soon as `wait` reports its exit. The events need not be
+adjacent. A subscriber joining late or resuming after a gap may miss
+the exit. A terminal loaded at startup (`exited` or `restored`) can be
+removed without another exit event.
+
+After `session_removed`, the server numbers no further `session_created`,
+`session_changed` or `session_exited` for that id in this incarnation,
+even if a viewport report was pending when the session was removed.
 
 - `notification`: `title` and `body` are at most `limits.text` bytes each,
   truncated, and are untrusted text from the program. OSC 99 (kitty) is
@@ -930,9 +940,12 @@ any connection, ends the attachment (`detached`, with the request's
 `?`). A client does not attach again
 by itself after `detached`. An attachment is finished when it has received the final
 marker and, if bootstrapping, `SNAPSHOT_END`. An explicit `remove` sends
-`CLOSED removed` to finished attachments at once and to the rest after
-`limits.remove_grace`; the session stays listed as `exited` or `restored`
-until then. Removal deletes park files, not logs or exit records.
+`CLOSED removed` without a grace period if all attachments have finished.
+Otherwise it closes the finished attachments when it accepts the request
+and schedules removal after `limits.remove_grace`. The session stays
+listed as `exited` or `restored` during grace unless another removal wins.
+Removal unlists the session and requests closure of the remaining
+attachments. It deletes park files, not logs or exit records.
 
 See [Errors](#errors) for the exceptions that refuse a frame without
 ending an open attachment.
@@ -1087,9 +1100,18 @@ Removing a session deletes `sessions/<id>/`.
 
 When shutdown starts, the server requests cancellation of all managed
 commands, including those still starting. It pauses routine saves and
-waits for each launch it already accepted to fail or register. It then
-waits for command results and makes the final terminal saves. A stuck
-launch can delay these saves and release of the state lock indefinitely.
+waits for each accepted launch to fail or register. It also waits for
+each accepted removal to finish its current step: scheduling removal
+after grace, or removing the session. Removal can wait for exit
+publication and file deletion. If a save was still using the removed
+session's save lock, shutdown waits for it too. An automatic deletion
+at exit and a removal starting after grace each count separately. The
+server does not wait for a grace period to expire.
+
+Only then does it wait for command results and make the final terminal
+saves. A stuck launch, removal or file operation can delay those saves,
+SIGHUP and release of the state lock indefinitely. A removal reply is
+not a guarantee that all file work has finished.
 
 While the server stops, new `run`, `create`, `remove`, `OPEN`, `label` and `ack`
 fail with `internal`. This includes an `ack` that would mark nothing and
