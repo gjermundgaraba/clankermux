@@ -1,7 +1,12 @@
+from hashlib import sha256
 from pathlib import Path
 import re
 
 source = Path("server-connection.rs").read_text()
+frame = Path("proto/frame.rs").read_text()
+encoders = frame[frame.index("pub fn encode_json_frame<"):frame.index("pub fn parse_frame(")]
+if sha256(encoders.encode()).hexdigest() != "4ddabd139c1e6cade8ec94ac8188c6859986f0821895a957efe2ffa15cc2943e":
+    raise SystemExit("Review JSON delegation, reservation, serializer, frame length and header backfill")
 
 
 def body(name):
@@ -32,13 +37,28 @@ error = replace(error, f"let frame = encode_json_frame({initial});", "let frame 
 error = replace(error, "return frame;", f"return ({replace(initial, '&error', 'error')});")
 error = replace(error, f"encode_json_frame({fallback})", f"({replace(fallback, '&error', 'error')})")
 
-reply = body("reply")
-args, = re.findall(r"let frame = encode_json_frame\(([^\n]+)\);", reply)
-reply = replace(reply, f"let frame = encode_json_frame({args});",
-                f"let args = ({replace(args, '&proto::Reply', 'proto::Reply')});\n        let frame = self.reply;")
-reply = replace(reply, "self.reject(", "Err(self.reject(")
-reply = replace(reply, "            );", "            ))")
-reply = replace(reply, "self.send(frame);", "Ok(args)")
+
+def reply(name, encoder):
+    call = body(name)
+    operands, = re.findall(rf"let frame = {re.escape(encoder)}\((.*?)\);", call, re.S)
+    args = replace(operands, "&proto::Reply", "proto::Reply")
+    forward = "self.send_reply(id, frame)"
+    if name == "reply_raw":
+        if source.count("pub fn reply_raw(&self, id: i64, result: &serde_json::value::RawValue)") != 1:
+            raise SystemExit("Review borrowed RawValue writer input")
+        call = replace(call, 'cfg!(target_pointer_width = "64")', "wide")
+        call = replace(call, "result.get().len()", "raw_len")
+        args = replace(args, "            capacity,\n", "")
+        forward = f"(capacity, {forward})"
+    call = replace(call, f"{encoder}({operands})", f"(self.reply, ({args}))")
+    return replace(call, "self.send_reply(id, frame);", forward)
+
+
+send = body("send_reply")
+send = replace(send, "frame.len()", "frame.0.len()")
+send = replace(send, "self.reject(", "Err(self.reject(")
+send = replace(send, "            );", "            ))")
+send = replace(send, "self.send(frame);", "Ok(frame.1)")
 
 with Path("gate.rs").open("a") as gate:
     gate.write(f"""
@@ -46,6 +66,7 @@ use proto::ErrorMessage;
 type Problem = (ErrorCode, String);
 type Fault = (FrameType, u32, ErrorMessage);
 type Release = (bool, Fault);
+type Response<T> = (FrameType, u32, proto::Reply<T>);
 struct Writer<'a> {{ max_frame: usize, reply: &'a [u8], error: &'a [u8] }}
 
 impl<'a> Writer<'a> {{
@@ -57,7 +78,12 @@ impl<'a> Writer<'a> {{
 {delivery("error")}    }}
     fn fatal(&self, code: ErrorCode, message: String) -> Release {{
 {delivery("fatal")}    }}
-    fn reply<T>(&self, id: i64, result: T) -> Result<(FrameType, u32, proto::Reply<T>), Release> {{
-{reply}    }}
+    fn reply<T>(&self, id: i64, result: T) -> Result<Response<T>, Release> {{
+{reply("reply", "encode_json_frame")}    }}
+    fn reply_raw<'r, T>(&self, id: i64, result: &'r T, raw_len: usize, wide: bool)
+        -> (usize, Result<Response<&'r T>, Release>) {{
+{reply("reply_raw", "proto::encode_json_frame_with_capacity")}    }}
+    fn send_reply<T>(&self, id: i64, frame: (&[u8], Response<T>)) -> Result<Response<T>, Release> {{
+{send}    }}
 }}
 """)

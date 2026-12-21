@@ -158,6 +158,6 @@ for name in files:
         context.update(sources[name][offset:start].encode())
         offset = end
     context.update(sources[name][offset:].encode())
-if context.hexdigest() != "41af2a994f5a70f5c527db9be96e39f7f29825a2aa5718ef620e6e82d337fec7":
+if context.hexdigest() != "1d8df734577ab7c94edeac0556546982847676f1537c8b08556b26bab4a42ad2":
     raise SystemExit("Review registry, runner, session and control context for pages and metadata edits")
 Path("pages.rs").write_text(out)

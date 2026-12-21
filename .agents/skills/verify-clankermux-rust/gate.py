@@ -63,7 +63,7 @@ context = [
     *omitted(client, keep),
 ]
 digest = sha256("\0".join(context).encode()).hexdigest()
-if digest != "b7ffa1980c8f394d32ffce2d6be20de36f39e9ea20510317f1b63c93e510979f":
+if digest != "c91aed74005f29ed5cbfb3995aa8ffe2ea71400d2850f9e3ff1f3683ad72e5e1":
     raise SystemExit("Review connection setup, framing, handshake, request and OPEN projections: " + digest)
 
 def routing(connection):

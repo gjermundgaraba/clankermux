@@ -39,3 +39,14 @@ def module(name, function):
 
 
 Path("read-pair.rs").write_text(prelude + module("original", original) + module("lifted", lifted))
+
+connection = Path("server-connection.rs").read_text()
+_, methods = connection.split("    pub fn reply(")
+methods, _ = methods.split("    pub fn error(")
+with Path("read-pair.rs").open("a") as pair:
+    pair.write("""
+#[cfg(native_raw)]
+use proto::{ErrorMessage, FrameType, encode_json_frame};
+#[cfg(native_raw)]
+impl Writer {
+    pub fn reply(""" + methods + "}\n")

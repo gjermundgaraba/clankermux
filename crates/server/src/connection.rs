@@ -93,6 +93,26 @@ impl Writer {
 
     pub fn reply(&self, id: i64, result: impl serde::Serialize) {
         let frame = encode_json_frame(FrameType::Reply, 0, &proto::Reply { id, result });
+        self.send_reply(id, frame);
+    }
+
+    pub fn reply_raw(&self, id: i64, result: &serde_json::value::RawValue) {
+        const MAX_OVERHEAD: usize = proto::HEADER_LEN + 37;
+        let capacity = if cfg!(target_pointer_width = "64") {
+            (result.get().len() + MAX_OVERHEAD).max(128)
+        } else {
+            128
+        };
+        let frame = proto::encode_json_frame_with_capacity(
+            FrameType::Reply,
+            0,
+            &proto::Reply { id, result },
+            capacity,
+        );
+        self.send_reply(id, frame);
+    }
+
+    fn send_reply(&self, id: i64, frame: Vec<u8>) {
         if frame.len() - proto::HEADER_LEN > self.max_frame {
             self.reject(
                 id,

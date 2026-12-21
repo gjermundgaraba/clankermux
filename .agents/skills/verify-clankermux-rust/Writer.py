@@ -30,7 +30,7 @@ flush = take(r"^    let mut flush = .*?;$")
 overflow = take(r"^                flush = .*?;$")
 shutdown = take(r"^    if flush \{.*?^    write_task\.abort\(\);$")
 write = take(r"^        let len = frame\.len\(\);.*?^        }(?=\n    }\n    let _ = socket.finish)")
-if sha256(context.encode()).hexdigest() != "800970848e36bf868662448718b4675cc4999167df6f288bc8569c715d26597f":
+if sha256(context.encode()).hexdigest() != "d0b037f28704e2bcce409179b5963ac2adf7cbd68ebe3da2b653d4bd9f23259d":
     raise SystemExit("Review server connection and writer callers outside the observed decisions")
 
 

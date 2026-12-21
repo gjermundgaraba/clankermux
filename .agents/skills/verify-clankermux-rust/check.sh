@@ -255,7 +255,7 @@ audit() {
           $claim == V2.Carrier.localTLS || $claim == V2.Carrier.tcpNeedsTailnet ||
           $claim == V2.Carrier.timeout || $claim == V2.Carrier.explicit || $claim == V2.Carrier.needsAddress ||
           $claim == V2.Channel.endRace ||
-          $claim == V2.Dispatch.subscription || $claim == V2.Dispatch.rejected ||
+          $claim == V2.Dispatch.subscription || $claim == V2.Dispatch.rejected || $claim == Operation.readArgs ||
           $claim == V2.Param.absent || $claim == V2.Param.absentLeft ||
           $claim == V2.Limits.outputRoom || $claim == V2.Limits.controlFits ||
           $claim == V2.Withdrawal.removed || $claim == Sizing.eqID ||
@@ -862,7 +862,8 @@ extract Gate \
   --opaque crate::find \
   --start-from crate::defaults --start-from crate::configure --start-from crate::parse_ring_size \
   --include proto::limits::_::default --include proto::limits::MIB --include core::option::_::is_none_or \
-  --include proto::frame::HEADER_LEN --start-from crate::_::reply --start-from crate::_::error --start-from crate::_::fatal \
+  --include proto::frame::HEADER_LEN --start-from crate::_::reply --start-from crate::_::reply_raw \
+  --start-from crate::_::error --start-from crate::_::fatal \
   --start-from crate::first --start-from crate::disconnect --start-from crate::schedule \
   --start-from crate::inspected --include core::option::_::take \
   --start-from crate::fresh --start-from crate::_::clear --start-from crate::register \
@@ -928,7 +929,7 @@ audit Ownership Ticket.{owners,independent}
 
 cp "$skill"/{Budget,BudgetStep,BudgetTraffic,BudgetExample,BudgetLate}.lean .
 audit Budget V2.Writing.fits V2.Writing.oversized V2.Writing.distinct V2.Writing.fallbackOverhead \
-  Budget.records Budget.errorFrame Budget.contexts Budget.reply Budget.routes Budget.reports \
+  Budget.records Budget.errorFrame Budget.contexts Budget.reply Budget.rawReply Budget.routes Budget.reports \
   Budget.json Budget.page
 audit BudgetStep Budget.issued Budget.selectedShape Budget.packetChoice Budget.frameCharge Budget.replyCharge
 audit BudgetTraffic Budget.encodedFrame Budget.select Budget.attempted Budget.selectError Budget.capped \
@@ -1681,12 +1682,24 @@ audit CallErrors V2.Dispatch.{listedSource,unlistedFailure,failureAdvertised,off
 audit DispatchTerminal Operation.select
 audit DispatchPacket Operation.offered
 audit DispatchReach Operation.{now,visible,complete}
+audit DispatchRaw Operation.{readRoute,readSent,readArgs,readCoverage,readFailure} Budget.Example.rawBoundary
 audit DispatchDeferred Operation.{completion,later}
 audit DispatchEnvelope Operation.envelope
 audit DispatchRegistration Operation.subscribe
 audit DispatchReadClass Operation.{listed,inspected}
 audit DispatchClaims Operation.{cancel,cancelTarget,readers,registeredCompletion}
 source "$skill/Codec/check.sh"
+(
+  raw=()
+  for dep in proto serde_json serde schemars; do
+    path=$(metadata "$dep" codec)
+    raw+=(-L "dependency=${path%/*}" --extern "$dep=$path" --extern "$dep=${path%.rmeta}.rlib")
+  done
+  rustc --edition 2024 -Dwarnings --crate-name read_native --cfg native_raw \
+    "${raw[@]}" "${args[@]}" read-native.rs -o read-raw
+  ./read-raw read-raw-fixture >read-raw.log
+  cmp read-native.log read-raw.log
+)
 audit CodecNumber JsonNumber.observe Member.number
 audit CodecMember Codec.{cons,signed,unsigned,text,optional,firstKey,rest}
 audit CodecSingle V2.Param.{cancelTarget,describeAll,describeOne} Codec.{cancelKey,describeKey,single,cancelSpec,describeSpec}
@@ -1812,6 +1825,7 @@ lean -DwarningAsError=true --run HexVectors.lean | ./verify-rgb
 lean -DwarningAsError=true --stdin <<'LEAN'
 import ReadSender
 import DispatchSignal
+import DispatchRaw
 import CallErrors
 import DispatchRegistration
 import DispatchReadClass

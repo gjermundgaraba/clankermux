@@ -23,7 +23,7 @@ def require(text, expected, context):
 s = source("session", "6e5df467842609f681c154a319e4b3517e413e84fd9df05443bc30621f3e51f5")
 r = source("registry", "a981570b936339a034e18d77469a2bc7682b96fd4fcb5f8fd6ac330caf37a3a3")
 a = source("attach", "abbd741f56e6f911a9cc0411a734472baedf64a430f678a5332c64f815b15097")
-c = source("control", "dc034959a48aa4d7bd1d4d69401070611ea54a8b50ef2bda8c7a70dc10597657")
+c = source("control", "d0a40f2bc4e85a0b85c65b2346b18fadc6eedfe970b6c7b6c6b8d12507daa0ee")
 
 selectors = between(s, "    pub fn attachments_finished", "\n}\n\npub fn report_coalesced")
 selectors = (selectors

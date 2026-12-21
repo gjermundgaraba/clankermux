@@ -200,6 +200,54 @@ fn registry(path: Option<&Path>) -> Registry {
     }
 }
 
+#[cfg(native_raw)]
+struct Writer {
+    max_frame: usize,
+    attempts: RefCell<Vec<Vec<u8>>>,
+}
+
+#[cfg(native_raw)]
+impl Writer {
+    fn send(&self, frame: Vec<u8>) -> bool {
+        self.attempts.borrow_mut().push(frame);
+        false
+    }
+}
+
+#[cfg(native_raw)]
+fn replies(raw: &Arc<Raw>) {
+    let read: proto::Read = ::serde_json::from_str(raw.get()).unwrap();
+    for id in [i64::MIN, 0, i64::MAX] {
+        let payload = ::serde_json::to_vec(&proto::Reply { id, result: &read }).unwrap();
+        if id == i64::MIN {
+            assert_eq!(payload.len(), raw.get().len() + 37);
+        }
+        let error = |message: &str| {
+            ::serde_json::to_vec(&proto::ErrorMessage {
+                id: Some(id),
+                code: ErrorCode::LimitExceeded,
+                message: message.into(),
+            })
+            .unwrap()
+        };
+        for max_frame in [0, payload.len() - 1, payload.len(), payload.len() + 1] {
+            let writer = Writer { max_frame, attempts: RefCell::default() };
+            writer.reply(id, raw.as_ref());
+            writer.reply_raw(id, raw.as_ref());
+            let expected = if payload.len() <= max_frame {
+                proto::encode_frame(FrameType::Reply, 0, &payload)
+            } else {
+                let mut body = error("reply exceeds max_frame");
+                if body.len() > max_frame {
+                    body = error("error details exceed max_frame");
+                }
+                proto::encode_frame(FrameType::Error, 0, &body)
+            };
+            assert_eq!(writer.attempts.into_inner(), [expected.clone(), expected]);
+        }
+    }
+}
+
 fn observe(
     registry: &Registry,
     p: ReadParams,
@@ -214,6 +262,10 @@ fn observe(
         lifted::read(registry, p, last_command_bytes, from_terminal, replay, to_raw_value)
     };
     OBSERVED.set(None);
+    #[cfg(native_raw)]
+    if original && let Ok(raw) = &result {
+        replies(raw);
+    }
     (CALLS.take(), result.map(|r| r.get().to_owned()))
 }
 

@@ -51,7 +51,7 @@ def origin : Seen → V2.Dispatch.Origin
 def read (id : Std.I64) (x : Returned T) : Outcome T :=
   match x.1 with
   | .Err e => ⟨id.val, .reject ⟨origin x.2.1, Admission.error e.1, e.2⟩, x.2.2⟩
-  | .Ok (.Reply key value) => ⟨key.val, .reply value, x.2.2⟩
+  | .Ok (.Reply key value) | .Ok (.RawReply key value) => ⟨key.val, .reply value, x.2.2⟩
   | .Ok (.Empty key) => ⟨key.val, .empty, x.2.2⟩
   | .Ok (.Page key) => ⟨key.val, .page, x.2.2⟩
   | .Ok (.Registered key first) => ⟨key.val, .subscribe first, x.2.2⟩
