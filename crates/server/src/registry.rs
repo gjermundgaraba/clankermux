@@ -94,10 +94,14 @@ impl ParkTiming {
     }
 }
 
+/// Keep the Tokio runtime that creates this registry running through shutdown.
+/// Immediate removal can join a busy save on that runtime without entering one
+/// on the calling thread. Scheduling a grace period requires a caller runtime.
 pub struct Registry {
     pub config: Config,
     pub incarnation: String,
     state: Mutex<State>,
+    runtime: tokio::runtime::Handle,
     launches: TaskTracker,
     stop_commands: CancellationToken,
     pub(crate) shutdown: CancellationToken,
@@ -156,6 +160,7 @@ impl Registry {
             config,
             incarnation: uuid::Uuid::new_v4().to_string(),
             state: Mutex::default(),
+            runtime: tokio::runtime::Handle::current(),
             launches: TaskTracker::new(),
             stop_commands: CancellationToken::new(),
             shutdown: CancellationToken::new(),
@@ -265,9 +270,24 @@ impl Registry {
     async fn park_if(self: &Arc<Self>, session: &Shared, changed: bool) {
         let park_lock = session.lock().unwrap().park_lock.clone();
         let _one_at_a_time = park_lock.lock().await;
-        if !self.is_stopping() && (!changed || session.lock().unwrap().unparked.is_some()) {
-            self.park_locked(session).await;
+        if self.is_stopping() {
+            return;
         }
+        let removed = {
+            let s = session.lock().unwrap();
+            if changed && s.unparked.is_none() {
+                return;
+            }
+            s.removed.then(|| s.id.clone())
+        };
+        if let Some(id) = removed
+            && !self
+                .get(&id)
+                .is_ok_and(|current| Arc::ptr_eq(&current, session))
+        {
+            return;
+        }
+        self.park_locked(session).await;
     }
 
     async fn park_locked(self: &Arc<Self>, session: &Shared) {
@@ -678,7 +698,10 @@ impl Registry {
     }
 
     fn ended(self: &Arc<Self>, session: &Shared, exit: Exit) {
+        let publication = Arc::new(Mutex::new(()));
+        let publishing = publication.lock().unwrap();
         let mut s = session.lock().unwrap();
+        s.exit_publication = Some(publication.clone());
         let snapshot = s.end(exit);
         let events = s.take_events();
         drop(s);
@@ -686,12 +709,14 @@ impl Registry {
         let id = snapshot.id.clone();
         let remove = snapshot.on_exit == OnExit::Remove;
         self.emit(Event::SessionExited { session: snapshot });
+        drop(publishing);
+        let _admission = remove.then(|| self.launches.token());
         if self.is_stopping() {
             return;
         }
         if remove {
             park::remove(&self.sessions_dir(), &id);
-            self.remove_after_grace(id);
+            self.remove_after_grace(id, None);
         } else {
             let registry = self.clone();
             let session = session.clone();
@@ -725,22 +750,24 @@ impl Registry {
         Ok(result)
     }
 
-    fn remove_after_grace(self: &Arc<Self>, id: String) {
+    fn remove_after_grace(self: &Arc<Self>, id: String, publication: Option<Arc<Mutex<()>>>) {
         let registry = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(registry.config.limits.remove_grace)).await;
+            let _admission = registry.launches.token();
             if !registry.is_stopping() {
-                registry.remove_now(&id);
+                registry.remove_now(&id, publication);
             }
         });
     }
 
     pub fn remove(self: &Arc<Self>, id: &str) -> Result<(), Fail> {
+        let _admission = self.launches.token();
         if self.is_stopping() {
             return Err((ErrorCode::Internal, "server stopping".into()));
         }
         let session = self.get(id)?;
-        let all_finished = {
+        let (all_finished, publication) = {
             let mut s = session.lock().unwrap();
             if s.status() == Status::Running {
                 return Err((ErrorCode::Running, "session is running".into()));
@@ -750,25 +777,33 @@ impl Registry {
                 s.removed = true;
                 s.close_finished_attachments(ClosedReason::Removed);
             }
-            all_finished
+            (all_finished, s.exit_publication.clone())
         };
         if all_finished {
-            self.remove_now(id);
+            self.remove_now(id, publication);
         } else {
-            self.remove_after_grace(id.to_string());
+            self.remove_after_grace(id.to_string(), publication);
         }
         Ok(())
     }
 
-    fn remove_now(&self, id: &str) {
+    fn remove_now(&self, id: &str, publication: Option<Arc<Mutex<()>>>) {
+        if let Some(publication) = publication {
+            drop(publication.lock().unwrap());
+        }
         let Some(session) = self.retire(id) else {
             return;
         };
-        {
+        let saving = {
             let mut s = session.lock().unwrap();
             s.removed = true;
             s.close_attachments(ClosedReason::Removed);
             s.wake.notify_waiters();
+            s.park_lock.clone()
+        };
+        if saving.try_lock().is_err() {
+            self.launches
+                .spawn_on(async move { drop(saving.lock().await) }, &self.runtime);
         }
         park::remove(&self.sessions_dir(), id);
         self.emit(Event::SessionRemoved { id: id.to_string() });

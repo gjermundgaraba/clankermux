@@ -82,6 +82,25 @@ theorem routine (closing changed dirty : Bool) :
   cases closing <;> cases changed <;> cases dirty <;>
     simp [server, Registry.routine, Registry.is_stopping, Tracker.is_closed, routineSave]
 
+abbrev Lookup := String → Option Std.U64
+
+def get : core.ops.function.FnOnce Lookup String (core.result.Result Std.U64 Unit) where
+  call_once lookup id := ok (match lookup id with
+    | some current => .Ok current
+    | none => .Err ())
+
+theorem parkIf (closing commands changed dirty marked : Bool) (id : String) (held : Std.U64)
+    (lookup : Lookup) :
+    Registry.park_if get (server closing commands) changed dirty marked id held lookup =
+      ok (parkTarget (routineSave closing changed dirty) marked held (lookup id)) := by
+  cases closing <;> cases changed <;> cases dirty <;> cases marked <;>
+    simp [Registry.park_if, server, Registry.is_stopping, Tracker.is_closed, get, parkTarget, stale,
+      routineSave, Registry.park_if.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once,
+      alloc.string.String.Insts.CoreCloneClone.clone] <;>
+    cases lookup id <;>
+    simp [apply_ite ok, core.result.Result.is_ok_and, Arc.ptr_eq,
+      Registry.park_if.closure_1.Insts.CoreOpsFunctionFnOnceTupleU64Bool.call_once]
+
 theorem cancelled (closing commands : Bool) :
     (server closing commands).child = ok (requestingStop commands false) := by
   cases commands <;> simp [server, Registry.child, Token.child_token, requestingStop]

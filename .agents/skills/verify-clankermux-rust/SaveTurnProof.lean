@@ -33,9 +33,8 @@ theorem permission (limit : Nat) (stopping : Bool) (s : State) (session : shutdo
   | force | due =>
     simp [gate, parking.changed_only, Parking.admission, permit]
 
-def run {R : Type} (limit now : Nat) (t : Turn) (session : shutdown.Session)
-    (path : Option os.Path) (records : R) := do
-  let admit ← gate limit t.stopping t.gate.schedule session t.request
+def perform {R : Type} (limit now : Nat) (t : Turn) (path : Option os.Path) (records : R)
+    (admit : Gate) := do
   let schedule := Parking.schedule limit t.held.schedule
   match admit with
   | .skip => ok (some parking.Plan.Skip, schedule)
@@ -44,6 +43,11 @@ def run {R : Type} (limit now : Nat) (t : Turn) (session : shutdown.Session)
     let (plan, next) ← parking.begin schedule t.held.managed path t.held.label records
       t.held.key.id (Parking.instant limit now)
     ok (some plan, next)
+
+def run {R : Type} (limit now : Nat) (t : Turn) (session : shutdown.Session)
+    (path : Option os.Path) (records : R) := do
+  let admit ← gate limit t.stopping t.gate.schedule session t.request
+  perform limit now t path records admit
 
 def plan {R : Type} (path : Option os.Path) (s : State) (records : R) :
     V2.Parking.Action → Option (parking.Plan R)
@@ -55,7 +59,7 @@ theorem begin {R : Type} (limit now : Nat) (t : Turn) (session : shutdown.Sessio
     (loaded : path.isSome = !t.held.terminal.resident) (records : R) :
     run limit now t session path records =
       ok ((beginTurn t now).map (plan path t.held records) fun next => Parking.schedule limit next.schedule) := by
-  simp only [run, permission limit t.stopping t.gate session seen, beginTurn]
+  simp only [run, permission limit t.stopping t.gate session seen, beginTurn, perform]
   cases permit t.stopping t.gate t.request with
   | skip => simp [plan, Parking.plan]
   | erase => simp [plan]
@@ -63,6 +67,53 @@ theorem begin {R : Type} (limit now : Nat) (t : Turn) (session : shutdown.Sessio
     simp [Parking.beginSave, start, loaded]
     cases t.held.managed <;> cases t.held.terminal.resident <;> simp [V2.Parking.beginSave, plan]
     split <;> rfl
+
+def postLock {R : Type} (limit now : Nat) (t : Turn) (session : shutdown.Session)
+    (path : Option os.Path) (records : R) (held : Std.U64) (lookup : ShutdownCheck.Lookup) := do
+  let admit ← match t.request with
+    | .shutdown => gate limit t.stopping t.gate.schedule session .shutdown
+    | mode => do
+      let changedOnly ← match mode with
+        | .force => parking.changed_only
+        | _ => ok true
+      let target ← parking.park_if ShutdownCheck.get (Parking.schedule limit t.gate.schedule)
+        t.stopping changedOnly session.session.removed session.session.id held lookup
+      ok (if target.isSome then Gate.enter else Gate.skip)
+  perform limit now t path records admit
+
+def handles (lookup : ShutdownCheck.Lookup) (id : String) := (lookup id).map UScalar.val
+
+theorem rechecked {R : Type} (limit now : Nat) (t : Turn) (session : shutdown.Session)
+    (seen : Life.terminal session.session = t.gate.terminal) (id : session.session.id = t.gate.key.id)
+    (path : Option os.Path) (records : R) (held : Std.U64) (same : held.val = t.gate.key.handle)
+    (lookup : ShutdownCheck.Lookup) :
+    postLock limit now t session path records held lookup =
+      if t.stale (handles lookup) then ok (some parking.Plan.Skip, Parking.schedule limit t.held.schedule)
+      else run limit now t session path records := by
+  have mark : session.session.removed = t.gate.terminal.removed := congrArg V2.Lifecycle.Terminal.removed seen
+  have registered : (lookup t.gate.key.id).map UScalar.val = some t.gate.key.handle ↔
+      lookup t.gate.key.id = some held := by
+    rw [← same]
+    cases lookup t.gate.key.id <;> simp
+    exact ⟨fun h => UScalar.eq_of_val_eq h, congrArg UScalar.val⟩
+  cases request : t.request with
+  | shutdown => simp [postLock, run, Turn.stale, request]
+  | force | due =>
+    simp [postLock, run, Turn.stale, request, handles, gate, mark, id, parking.changed_only, Parking.admission,
+      Parking.parkIf, V2.Shutdown.parkTarget, V2.Shutdown.stale, registered]
+    split_ifs <;> simp_all [perform]
+
+theorem observed {R : Type} (limit now : Nat) (t : Turn) (session : shutdown.Session)
+    (seen : Life.terminal session.session = t.gate.terminal) (id : session.session.id = t.gate.key.id)
+    (path : Option os.Path) (loaded : path.isSome = !t.held.terminal.resident) (records : R)
+    (held : Std.U64) (same : held.val = t.gate.key.handle) (lookup : ShutdownCheck.Lookup) :
+    postLock limit now t session path records held lookup =
+      ok ((postLookup t now (handles lookup)).map (plan path t.held records)
+        fun next => Parking.schedule limit next.schedule) := by
+  rw [rechecked limit now t session seen id path records held same,
+      begin limit now t session seen path loaded records]
+  unfold postLookup
+  split <;> rfl
 
 private theorem text (s : String) (fits : s.toByteArray.size ≤ Std.U32.max) :
     os.text (toStr s fits) = s := by

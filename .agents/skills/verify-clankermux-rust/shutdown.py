@@ -1,10 +1,7 @@
 from hashlib import sha256
 from pathlib import Path
 
-
-def replace(source, old, new):
-    left, right = source.split(old)
-    return left + new + right
+from park_if import identity, project, replace
 
 
 registry, runner = [Path(name + ".rs").read_bytes().decode() for name in ("registry", "runner")]
@@ -27,9 +24,7 @@ predicate = item(commands, "done.wait_for(", ").await;").removeprefix("done.wait
 timeout = item(commands, "tokio::time::timeout(", ", async {")
 gate = item(registry, "    pub(crate) fn is_stopping(", "\n    }")
 routine_source = item(registry, "    async fn park_if(", "\n    }")
-routine = routine_source.split("        let _one_at_a_time = park_lock.lock().await;")[1]
-routine = replace(routine, "session.lock().unwrap().unparked.is_some()", "dirty")
-routine = replace(routine, "self.park_locked(session).await;", "return true;")
+routine, recheck = project(routine_source, "self.is_stopping()", "!dirty")
 child = item(runner, "        let stop = self.", ";")
 worker = item(stop, "            let registry = self.clone();", "\n        }")
 gone = item(worker, "(s.id.clone(), ", ")\n").removeprefix("(s.id.clone(), ")
@@ -64,7 +59,7 @@ program = """
 use std::collections::LinkedList;
 use proto::ClosedReason;
 use std::time::Duration;
-""" + duration + """
+""" + duration + identity + """
 
 #[derive(Clone,Copy)]
 enum Target { Launches, Commands, Attachments, Server, Connections, Lock }
@@ -116,7 +111,11 @@ impl Registry {
     }
     fn routine(&self, changed:bool, dirty:bool) -> bool {
 """ + routine + """
-        false
+        true
+    }
+    fn park_if(&self, changed: bool, dirty: bool, marked: bool, key: String,
+        session: &u64, lookup: impl FnOnce(&String) -> Result<u64, ()>) -> Option<u64> {
+""" + recheck + """
     }
     fn child(&self) -> bool {
 """ + child + """;
@@ -172,6 +171,6 @@ context = "\0".join((
     item(registry, "        let registry = Arc::new(Registry {", "        for loaded in"),
 ))
 digest = sha256(context.encode()).hexdigest()
-if digest != "85a1ca597a173e02cfb566cd5ac1afb177507b4d1af2aa0cb09b4ba811da24be":
+if digest != "120f356fb50eefd0170e18e2146fbca2aa8fd0545fceb1c432231af4969bf830":
     raise SystemExit("Review shutdown locks, snapshots, task and timeout scopes: " + digest)
 Path("shutdown.rs").write_text(program)

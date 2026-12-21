@@ -109,7 +109,7 @@ theorem calls (c : gate.Connection) (r : Admission.Request) (bound : Admission.b
     rw [listedAtEntry, ← bad.1]
     exact ⟨rfl, List.Mem.head _⟩
   | dispatched params key call out sent =>
-    obtain ⟨_, _, rfl, _, admitted, _, _, routed⟩ := reflected
+    obtain ⟨_, _, rfl, _, admitted, _, _, _, routed⟩ := reflected
     have title := ((permitted _ _ _ _).mp admitted).2.1
     have same := Option.some.inj (((V2.Method.parse_iff _ _).mpr title.symm).symm.trans known)
     rw [listedAtEntry, routed, ← same]
@@ -134,7 +134,7 @@ theorem issued {T : Type} (c : gate.Connection) (r : Admission.Request)
   | unknown raw e sent =>
     simp [reflects, entry, fieldIssue, known, parsed] at reflected
   | dispatched raw key actual out sent =>
-    obtain ⟨_, rfl, rfl, rfl, _, ⟨p, h, hp⟩, seen, model⟩ := reflected
+    obtain ⟨_, rfl, rfl, rfl, _, ⟨p, h, hp⟩, _, seen, model⟩ := reflected
     obtain ⟨tag, _, body⟩ := listed
     subst m
     rw [Field.parse, h] at parsed

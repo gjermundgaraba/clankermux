@@ -64,6 +64,7 @@ def reflects (c : gate.Connection) (r : Admission.Request) (d : Decoded)
     accepted c r ∧ raw = some r.params ∧ key = r.id ∧ sent = attempted r.id out ∧
       entry true r.method (fieldIssue d r.method) = .call (method call) ∧
       (∃ p, (field d (method call)).answer = .Ok p ∧ call = (field d (method call)).select p) ∧
+      gate.invoke none c.subscribed r.id call a = ok out ∧
       out.2.1 = invoked c.subscribed r.id a call ∧
       read r.id out = V2.Dispatch.invoke r.id.val (method call) c.subscribed a.installed (reports a call)
 
@@ -93,7 +94,7 @@ theorem path (c : gate.Connection) (r : Admission.Request) (bound : Admission.bo
       obtain ⟨out, next, obs, model⟩ := branches c.subscribed r.id call (handler call)
       simp only
       rw [next, bind_ok, rejected, bind_ok]
-      refine ⟨_, rfl, allowed, rfl, rfl, ?_, tag, body, obs, model⟩
+      refine ⟨_, rfl, allowed, rfl, rfl, ?_, tag, body, next, obs, model⟩
       unfold attempted status
       cases out.1 <;> rfl
 end Operation

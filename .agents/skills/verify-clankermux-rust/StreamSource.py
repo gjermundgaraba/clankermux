@@ -20,7 +20,7 @@ blank = field(r"fn blank\(.*?^    }")
 output = field(r"fn output\(.*?^    }")
 terminal = span(registry, r"    fn terminal\(\n.*?^    }")
 context = terminal, blank, output
-if sha256("\0".join(context).encode()).hexdigest() != "2c7be09a888ee6b2ffa4c027b8f85eede410da8bb53ba61af7ae062d85c85eeb":
+if sha256("\0".join(context).encode()).hexdigest() != "be6dced2e5c8df18c50e92477e85df18618a9e750508bdfdb00d19447230bc62":
     raise SystemExit("Review live stream initialization, output control flow and omitted terminal effects")
 
 Path("source.rs").write_text(
@@ -33,7 +33,8 @@ pub struct Live {
     + "}\n"
     + span(session, r"pub enum Body \{.*?^}")
     + "struct Session {\n"
-    + field(r"exited_at: [^\n]+\n    pub exit: [^\n]+")
+    + field(r"exited_at: [^\n]+")
+    + field(r"exit: [^\n]+")
     + field(r"body: Body,")
     + """}
 fn create(limits: &Limits) -> Session {
@@ -50,7 +51,8 @@ impl Session {
     fn blank(_: &Limits, body: Body) -> Session {
         Session {
 """
-    + span(blank, r"            exited_at: [^\n]+\n            exit: [^\n]+")
+    + span(blank, r"            exited_at: [^\n]+")
+    + span(blank, r"            exit: [^\n]+")
     + span(blank, r"            body,")
     + """        }
     }

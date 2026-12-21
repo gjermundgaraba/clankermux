@@ -20,7 +20,7 @@ source = one(control, r"^pub fn dispatch\(.*?^}\n")
 caller = one(connection, r"^    fn request\(&mut self, .*?^    }\n")
 schema = one(catalog, r"^macro_rules! methods \{.*?^methods! \{.*?^}\n")
 digest = sha256((source + caller + schema).encode()).hexdigest()
-if digest != "dd724767a5e65a06bc9bbdf3fc6f574ea2cf0a5dcbe74d6677d1b795792cbddb":
+if digest != "683d4d3aa56cc41029075c45204abd8a5f9d9bd8313c49b9ea21f40ac5695c10":
     raise SystemExit("Review method selection, dispatch operands and outer rejection: " + digest)
 
 typed = re.findall(r'^    (\w+) "(\w+)" \w+ \w+ \((\w+)\) -> (\w+),$', schema, re.M)
@@ -60,6 +60,7 @@ enum Argument {
 
 enum Progression<T> {
     Reply(i64, T),
+    RawReply(i64, T),
     Empty(i64),
     Page(i64),
     Registered(i64, bool),
@@ -124,7 +125,11 @@ body = swap(body,'None => writer.reply(id, catalog),', 'None => observe(record, 
 body = swap(body, one(body, r'let method = catalog\s+\.describe\(&name\)'), 'let method = answer.description')
 body = swap(body,'format!("no method {name}")', 'answer.method_error')
 body = swap(body,'Some(name) => {','Some(name) => { observe(record, None, Call::Describe(proto::catalog::DescribeParams { method: Some(name) }), ());')
-body = swap(body, 'read::read(registry, p)?.as_ref()', 'using(record, None, Call::Read(p), Argument::Borrowed, answer.typed)?')
+read = Path("server-read.rs").read_text()
+if one(read, r"^pub fn read\(.*?\) -> ([^\n]+) \{") != "Result<Arc<Box<serde_json::value::RawValue>>, Fail>":
+    raise SystemExit("Review Read result and borrowed raw reply coercion")
+body = swap(body, 'Call::Read(p) => writer.reply_raw(id, read::read(registry, p)?.as_ref())',
+            'Call::Read(p) => Progression::RawReply(id, using(record, None, Call::Read(p), Argument::Borrowed, answer.typed)?)')
 body = swap(body, 'writer.reply(id, out);', 'Progression::Reply(id, out)')
 body = swap(body, 'writer.reply(id, method);', 'Progression::Reply(id, method)')
 body = re.sub(r'^(        Call::\w+\(p\) => )writer\.reply\(id,', r'\1Progression::Reply(id,', body, flags=re.M)

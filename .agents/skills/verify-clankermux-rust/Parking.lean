@@ -125,6 +125,19 @@ theorem admission (limit : Nat) (s : V2.Parking.Schedule) (stopping changedOnly 
       ok (V2.Parking.admit stopping changedOnly s) := by
   rcases s with ⟨_ | c, _⟩ <;> cases stopping <;> cases changedOnly <;> rfl
 
+theorem parkIf (limit : Nat) (s : V2.Parking.Schedule) (stopping changed marked : Bool)
+    (id : String) (held : Std.U64) (lookup : ShutdownCheck.Lookup) :
+    parking.park_if ShutdownCheck.get (schedule limit s) stopping changed marked id held lookup =
+      ok (V2.Shutdown.parkTarget (V2.Parking.admit stopping changed s) marked held (lookup id)) := by
+  rcases s with ⟨_ | c, _⟩ <;> cases stopping <;> cases changed <;> cases marked <;>
+    simp [parking.park_if, schedule, ShutdownCheck.get, V2.Shutdown.parkTarget, V2.Shutdown.stale,
+      V2.Parking.admit, Shutdown.routineSave, core.option.Option.is_none,
+      park_if.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once,
+      alloc.string.String.Insts.CoreCloneClone.clone] <;>
+    cases lookup id <;>
+    simp [apply_ite ok, core.result.Result.is_ok_and, Arc.ptr_eq,
+      park_if.closure_1.Insts.CoreOpsFunctionFnOnceTupleU64Bool.call_once]
+
 theorem detach (session : entry.activation.Session) (limit : Nat) (s : V2.Parking.Schedule)
     (stopping : Bool) :
     (do
@@ -391,6 +404,15 @@ theorem running :
     simp [Fits, V2.Parking.touch, V2.Parking.defaults, V2.Parking.second, V2.Parking.clean]
   simp [defaults, start, touch, poll _ _ _ _ _ room]
   exact ⟨rfl, rfl⟩
+
+theorem marked :
+    let dirty := V2.Parking.touch V2.Parking.clean 3
+    let call := parking.park_if ShutdownCheck.get (schedule 10 dirty) false true true "s" 88#u64
+    call (fun key => if key = "s" then some 88#u64 else none) = ok (some 88#u64) ∧
+    call (fun _ => some 89#u64) = ok none ∧ call (fun _ => none) = ok none ∧
+    parking.park_if ShutdownCheck.get (schedule 10 dirty) false true false "s" 88#u64
+      (fun _ => none) = ok (some 88#u64) := by
+  simp [parkIf, V2.Shutdown.parkTarget, V2.Shutdown.stale, V2.Parking.admit, Shutdown.routineSave, V2.Parking.touch]
 
 theorem backwardClock :
     parking.captured ⟨3#u64⟩ (.Ok (some (42#u64, 19#u64))) (-1)#i64 (.Err 7#u64) false =

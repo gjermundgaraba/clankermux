@@ -50,11 +50,32 @@ theorem reply (w : Writer) (id : Std.I64) {T : Type} (payload : T)
       if size ≤ w.max_frame.val then .Ok (.Reply, 0#u32, ⟨id, payload⟩)
       else .Err (false, .Error, 0#u32, ⟨some id, .LimitExceeded, details w error "reply exceeds max_frame"⟩)) := by
   obtain ⟨n, sub, value⟩ := records w.reply size encoded
-  simp only [Writer.impl.reply, sub, bind_ok, core.convert.IntoFrom.into, Rendezvous.bytesRoundtrip]
-  have same : n > w.max_frame ↔ size > w.max_frame.val := by rw [← value];rfl
-  by_cases large : size > w.max_frame.val
-  · simp [same, large, Writer.reject, errorFrame w _ _ _ _ (fail large)]
-  · simp [same, large, Nat.le_of_not_gt large]
+  simp [Writer.impl.reply, Writer.send_reply, sub, core.convert.IntoFrom.into, Rendezvous.bytesRoundtrip, value]
+  by_cases large : w.max_frame.val < size
+  · simp [large, Nat.not_le.mpr large, Writer.reject, errorFrame w _ _ _ _ (fail large)]
+  · simp [large, Nat.le_of_not_gt large]
+
+def reserve (len : Nat) (wide : Bool) :=
+  if wide then max (len + (V2.headerLen + 37)) 128 else 128
+
+theorem rawReply (w : Writer) (id : Std.I64) {T : Type} (payload : T) (len : Std.Usize) (wide : Bool)
+    (room : wide → UScalar.inBounds .Usize (len.val + (V2.headerLen + 37))) :
+    ∃ cap : Std.Usize, cap.val = reserve len.val wide ∧
+      w.reply_raw id payload len wide = (do
+        let out ← Writer.impl.reply w id payload
+        ok (cap, out)) := by
+  cases wide with
+  | false => exact ⟨128#usize, rfl, rfl⟩
+  | true =>
+    obtain ⟨extra, overhead, cost⟩ := checkedSum gate.proto.frame.HEADER_LEN 37#usize
+      (show UScalar.inBounds .Usize (V2.headerLen + 37) by simp [V2.headerLen]; scalar_tac)
+      (by simp [gate.proto.frame.HEADER_LEN, V2.headerLen])
+    obtain ⟨n, added, size⟩ := checkedSum len extra (room rfl) (by rw [cost])
+    refine ⟨core.cmp.impls.OrdUsize.max n 128#usize, ?_, ?_⟩
+    · simp only [reserve, ↓reduceIte, ← size, core.cmp.impls.OrdUsize.max]
+      split <;> scalar_tac
+    · simp only [Writer.reply_raw, Writer.reply_raw.MAX_OVERHEAD, overhead, added, bind_ok,
+        lift, Writer.impl.reply, ↓reduceIte]
 
 abbrev Failure := Bool × gate.proto.frame.FrameType × Std.U32 × gate.proto.message.ErrorMessage
 abbrev Attempt (T : Type) := core.result.Result

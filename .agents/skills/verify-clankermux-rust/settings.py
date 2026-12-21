@@ -40,7 +40,7 @@ context = [
     replace(defaults, base, ""), replace(serve, changes, ""), replace(size, units, suffix),
 ]
 digest = sha256("\0".join(context).encode()).hexdigest()
-if digest != "ed43bf0cdfb0061359e80ee0e55b27fdbe41120130b87ca7483b163473c3892c":
+if digest != "071fbe46bb0030c160306d9a2c1c01a73cef51abe4a901ad4e2478ba1ef2ed7f":
     raise SystemExit("Review CLI binding, size parser scope and registry setup: " + digest)
 
 package = 'env!("CARGO_PKG_VERSION").into()'

@@ -74,7 +74,7 @@ guard(source, [
     (attached, records), (field, after(b"    pub body: Body,")), (running, gone), cursor.span(1),
     (cells, find), (found, smallest), (smallest, apply), (apply, resize), (resize, policy),
     (policy, profile), (queue, queued), (wake, take), (decision, notify),
-], "0dc9194af4f91845784e7ea514ed3baa956998e4f6494984c85cba5902ebd3df", "the live cursor, size policy and recorded viewports in session.rs")
+], "30ea21dacadefb274c54d5d3558b89be201f433fdf74822645d7ad81ee628516", "the live cursor, size policy and recorded viewports in session.rs")
 
 validation = control.index(b"\n") + 1
 lookup = at(b"    let session = registry.get(", control)

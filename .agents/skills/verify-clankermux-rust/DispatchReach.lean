@@ -44,12 +44,12 @@ theorem now (c : gate.Connection) (r : Admission.Request) (d : gate.Decoded)
     obtain ⟨_, _, same, _⟩ := allowed
     cases same; rfl
   | dispatched raw key selected out sent =>
-    obtain ⟨_, _, _, same, _, _, _, actual⟩ := allowed
+    obtain ⟨_, _, _, same, _, _, _, _, actual⟩ := allowed
     have id := congrArg V2.Dispatch.Outcome.id actual
     change (read r.id out).id = r.id.val at id
     cases same
     rcases out with ⟨step, seen, subscribed⟩
-    rcases step with ((_ | _ | _ | _ | _) | _)
+    rcases step with ((_ | _ | _ | _ | _ | _) | _)
     all_goals simp [immediate, attempted, value, receipt, returned, read, report] at id ⊢
     all_goals exact id
 
@@ -66,7 +66,7 @@ theorem visible (c : gate.Connection) (r : Admission.Request) (d : gate.Decoded)
   cases p with
   | denied | unknown => exact ⟨rfl, rfl⟩
   | dispatched raw key x out sent =>
-    obtain ⟨_, _, _, _, _, _, same, routed⟩ := allowed
+    obtain ⟨_, _, _, _, _, _, _, same, routed⟩ := allowed
     have observed (readOnly : (method x).kind = .read) :
         effect (.dispatched raw key x out sent) = some x := by
       rw [effect, same]

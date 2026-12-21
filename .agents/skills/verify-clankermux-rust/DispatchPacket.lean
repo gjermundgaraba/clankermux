@@ -18,7 +18,7 @@ def immediate : Path T → Option (Offer (T := T))
   | .dispatched _ _ _ out sent =>
     match out.1 with
     | .Err _ => sent.map fun (id, e) => (id, origin out.2.1, .Err e)
-    | .Ok (.Reply id t) => some (id, .handler, .Ok (some t))
+    | .Ok (.Reply id t) | .Ok (.RawReply id t) => some (id, .handler, .Ok (some t))
     | .Ok (.Empty id) => some (id, .handler, .Ok none)
     | _ => none
 

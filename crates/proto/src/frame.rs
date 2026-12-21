@@ -192,7 +192,16 @@ pub fn encode_json_frame<T: serde::Serialize>(
     channel: u32,
     body: &T,
 ) -> Vec<u8> {
-    let mut frame = Vec::with_capacity(128);
+    encode_json_frame_with_capacity(frame_type, channel, body, 128)
+}
+
+pub fn encode_json_frame_with_capacity<T: serde::Serialize>(
+    frame_type: FrameType,
+    channel: u32,
+    body: &T,
+    capacity: usize,
+) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(capacity);
     frame.resize(HEADER_LEN, 0);
     serde_json::to_writer(&mut frame, body).expect("serializable");
     let length = u32::try_from(frame.len() - HEADER_LEN).expect("frame payload longer than u32");

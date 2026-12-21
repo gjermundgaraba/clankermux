@@ -1,7 +1,7 @@
 (
   cd "$repo"
   cargo rustc --lib --locked --ignore-rust-version -p proto --features serde_json/raw_value \
-    --message-format=json -- -Zalways-encode-mir >"$out/codec.json"
+    --message-format=json -- -Zalways-encode-mir -Cmetadata="$proto_hash-raw" >"$out/codec.json"
   cd "$out"
   jq -r 'select(.reason == "compiler-message") | .message.rendered' codec.json > codec.compiler
   if [[ -s codec.compiler ]]; then cat codec.compiler >&2; exit 1; fi

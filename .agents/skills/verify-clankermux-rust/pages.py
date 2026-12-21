@@ -70,7 +70,8 @@ pub struct Live {
 """
 out += part("session", "pub struct Parked {", "    pub snapshot_path:") + "}\n"
 out += part("session", "pub enum Body {", "    pub(crate) managed:")
-out += part("session", "    pub id: String,", "    pub wake:")
+out += part("session", "    pub id: String,", "    pub wake:",
+            ("    pub(crate) exit_publication: Option<Arc<Mutex<()>>>,\n", ""))
 out += part("session", "    pub text_limit:", "    pub records_limit:")
 out += part("session", "    pub attached: Vec<Attachment>,", "    pub events: Vec<Event>,")
 out += part("session", "    pub body: Body,", "    pub fn blank(")
@@ -157,6 +158,6 @@ for name in files:
         context.update(sources[name][offset:start].encode())
         offset = end
     context.update(sources[name][offset:].encode())
-if context.hexdigest() != "3ebef33e548d6469877aacf8d8c73628f8c8447f98d5439157053cba75dca2cb":
+if context.hexdigest() != "1d8df734577ab7c94edeac0556546982847676f1537c8b08556b26bab4a42ad2":
     raise SystemExit("Review registry, runner, session and control context for pages and metadata edits")
 Path("pages.rs").write_text(out)

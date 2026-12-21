@@ -2,6 +2,8 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
+import park_if
+
 
 sources = tuple(
     Path(f"{name}.rs").read_text() for name in ("registry", "session", "attach", "control")
@@ -46,9 +48,8 @@ changed_only = span(registry, r"^        self.park_if\(session, ([^\n]+)\).await
 period = span(registry, r"^                    let running = session.lock.*?^                    \}",
               ("session.lock().unwrap().status()", "status"),
               ("registry.park(&session).await;", "return true;"))
-recheck = span(registry, r"^        if !?self.is_stopping\(\) && \(!?changed .*?^        \}",
-               ("self.is_stopping()", "stopping"), ("session.lock().unwrap()", "s"),
-               ("self.park_locked(session).await;", "return true;"))
+routine = span(registry, r"^    async fn park_if\(.*?\n(?=    \})")
+recheck, gate = park_if.project(routine, "stopping", "s.unparked.is_none()")
 label = span(control, r"^        s.label = p.label;\n        \(s.to_proto\(false\), ([^\n]+)\)")
 ack = span(control, r"^        let changed = !?ids[^\n]+")
 edit = span(registry, r"^    pub\(crate\) fn edit_metadata.*?^        let mut s = session.lock\(\).unwrap\(\);\n(.*?^        let park_now = [^\n]+)",
@@ -95,8 +96,8 @@ for src, slices in regions.items():
             context.update(src[end:start].encode() + b"\0")
             end = stop
     context.update(src[end:].encode() + b"\0")
-if context.hexdigest() != "96e0f9e1a3d293eb8a488582cb087eec38243e0f5a09f0e4dec2e0ff8f4c44da":
-    raise SystemExit("Review save timing, capture and metadata callers and projections")
+if context.hexdigest() != "fcfd621c9c0f6cb62a3a309ca3af1f78d6ece2f0e4390122fbb4ec90b1d062a4":
+    raise SystemExit("Review save timing, capture and metadata callers and projections: " + context.hexdigest())
 
 Path("parking.rs").write_text(f"""
 use std::time::Duration;
@@ -149,7 +150,13 @@ fn periodic(status: Status) -> bool {{
 
 fn admit(s: &Session, stopping: bool, changed: bool) -> bool {{
 {recheck}
-    false
+    true
+}}
+
+{park_if.identity}
+fn park_if(s: &Session, stopping: bool, changed: bool, marked: bool, key: String,
+    session: &u64, lookup: impl FnOnce(&String) -> Result<u64, ()>) -> Option<u64> {{
+{gate}
 }}
 
 fn label_changed() -> bool {{ {label} }}

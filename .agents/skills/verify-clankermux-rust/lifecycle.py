@@ -49,7 +49,7 @@ callers = (
         .replace(run, "").replace(retire, "").replace(stop, ""),
     result,
 )
-expected = "a00c2b244a079d41ecdaf2eb914348b7d03a6903b19f929ff0c1dc79302acc94"
+expected = "88b4ed7b5b396921d3404c5210ac44d2c705ff0d820937584090e8b9e13441d0"
 if sha256("\0".join(callers).encode()).hexdigest() != expected:
     raise SystemExit("Review session fields, effect assumptions, task boundaries and registry lock scopes")
 
@@ -214,15 +214,18 @@ pub fn ended(s: &mut Session, session: Shared, exit: Exit, stamp: String, draine
     stopping: bool, out: &mut Trace<Event>) {
 """ + ended.replace("s.end(exit)", "s.end(exit, stamp)")
     .replace("let events = s.take_events();\n        drop(s);\n        self.emit_all(events);", "out.emit(Event::Drained(drained));")
+    .replace("        drop(publishing);\n        let _admission = remove.then(|| self.launches.token());\n", "")
     .replace("self.emit(", "out.emit(")
     .replace("self.is_stopping()", "stopping")
     .replace("park::remove(&self.sessions_dir(), &id);", "out.emit(Event::Erase(id.clone()));")
-    .replace("self.remove_after_grace(id);", "out.emit(Event::Defer(id));")
+    .replace("self.remove_after_grace(id, None);", "out.emit(Event::Defer(id));")
     .replace("let registry = self.clone();\n            let session = session.clone();\n            tokio::spawn(async move { registry.park(&session).await });", "out.emit(Event::Save(session));") + """
 use proto::ClosedReason;
 pub fn remove_now(state: &mut State, id: String, out: &mut Trace<Removal>) {
 """ + remove.replace("self.retire(id)", "retire(state, &id)")
+    .replace("let saving = {", "{")
     .replace("let mut s = session.lock().unwrap();", "")
+    .replace("            s.park_lock.clone()\n        };\n        if saving.try_lock().is_err() {\n            self.launches\n                .spawn_on(async move { drop(saving.lock().await) }, &self.runtime);\n        }", "        }")
     .replace("s.removed = true;", "out.emit(Removal::Mark(session, true));")
     .replace("s.close_attachments(ClosedReason::Removed);", "out.emit(Removal::Close(session, ClosedReason::Removed));")
     .replace("s.wake.notify_waiters();", "out.emit(Removal::Wake(session));")

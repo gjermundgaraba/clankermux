@@ -145,11 +145,15 @@ The Chromium test simulates composition and checks that the text stays visible. 
 
 On unscoped connections, `client.onSessions(listener)` reports every session on the server at each change: a session created, exited or removed, and a `session_changed`, which the server sends when a session's label, size, size policy, attachments, title, working directory or attention changes. A listener added once the list is known gets it at once. `attachments` is the list of open attachments in the order they opened, each `{channel, client: {name, version}, read_only, viewport?: {cols, rows}, since, last_input?}`: `channel` is unique on the server, `client` the connecting page or program's own name, `viewport` its latest size report, `last_input` when it last typed (input alone sends no `session_changed`). `size` is `{policy, owner?}`, `owner` being the channel whose report sets the size under `latest`. The title is the program's (OSC 0 or 2), the working directory the one it reports (OSC 7, as a path), each empty until set, and both cleared by a full reset. A status line takes them from the session its terminal shows; the `session` of a `connected` link is the one `ATTACHED` described, and does not follow these changes.
 
+You can call `remove` as soon as `wait(id, {exited: true})` reports exit, without waiting for a listener. For a session started on this server incarnation, the server numbers `session_exited` before `session_removed`. Once the worker applies `session_removed`, no later live or replayed event in that incarnation adds the ID back. Older servers can send these events in reverse order.
+
 A session's `attention`, when present, is the program status record that most wants the user (`{state, kind?, app?, msg?, record}`: `blocked`, then an unseen `error`, then an unseen `done`, then `working`), so a badge needs no request per session; a `session_changed` follows each change of it.
 
 ## `onEvent`
 
 On unscoped connections, `client.onEvent(listener)` reports [server events](https://github.com/gjermundgaraba/clankermux/blob/main/PROTOCOL.md#events) across all sessions in `seq` order.
+
+You may see removal without exit if you joined late, missed events in a gap or the server loaded the session at startup.
 
 The worker sets its replay cursor to `latest` on the first subscription and on a gap. As it starts handling each event, the worker records its `seq` before posting the event to the page. This is the last event the worker counts as applied, whether or not a listener has run.
 
