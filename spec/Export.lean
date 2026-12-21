@@ -1,5 +1,6 @@
 import V2.Wire
 import V2.Access
+import V2.Program
 import V2.Listener
 import V2.Finality
 import V2.SessionJson
@@ -74,9 +75,11 @@ def access : Json :=
     ("name", m.name), ("class", m.kind.name), ("access", m.minAccess.name)]
   let allowedNames := Method.all.filter (fun m => Access.scopedMethod m.name)
   let keeps := ErrorCode.all.filter ErrorCode.keepsAttachment
+  let ackable := ProgramState.all.filter Program.ackable
   Json.mkObj [
     ("scoped", toJson (allowedNames.map Method.name)),
     ("methods", toJson methods), ("errors", toJson (ErrorCode.all.map ErrorCode.name)),
+    ("ackable", toJson (ackable.map Payload.programName)),
     ("keepsAttachment", toJson (keeps.map ErrorCode.name))]
 
 def pairRule (id source : String) (columns : String × String) (rows : List (String × String)) : Json :=

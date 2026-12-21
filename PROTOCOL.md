@@ -125,6 +125,7 @@ server produced them. The exception is a wait: a `follow`, a `wait`, or a `send`
 `wait`, holds its id until the wait ends, while the requests after it are
 processed and answered.
 
+The Params and Result columns summarize the schemas returned by `describe`.
 The Errors column lists the codes advertised by `describe`. The server can
 also reject a request before dispatch or substitute an error for a large
 reply. See [known omissions](spec/coverage/connection.md).
