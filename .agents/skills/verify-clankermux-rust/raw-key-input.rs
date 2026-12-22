@@ -32,6 +32,7 @@ impl<T> Terminal<T> {
 
 struct Expect {
     strings: bool,
+    passthrough: bool,
     seen: Option<Vec<u8>>,
 }
 
@@ -42,7 +43,11 @@ impl Expect {
 
     fn filter(&mut self, input: &[u8]) -> Vec<u8> {
         assert!(self.seen.replace(input.to_vec()).is_none());
-        Vec::new()
+        if self.passthrough {
+            input.to_vec()
+        } else {
+            Vec::new()
+        }
     }
 }
 

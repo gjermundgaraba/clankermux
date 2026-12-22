@@ -1541,8 +1541,8 @@ unit. These are native choices, not new wire rules.
   supply CSI R for one complete callback sequence and the input
   ESC [ 1 ; 2 R. Filtering empties the queue on both sides of the
   cutoff. [Reply recognition](#native-reply-signatures) supplies the shapes.
-  Engine behavior, clock readings, stdin boundaries, shortcut handling
-  and INPUT framing remain outside.
+  [Shortcut routing](#native-detach-shortcut) follows the filter. Engine
+  behavior, clock readings, stdin boundaries and framing remain outside.
 - Keep the scanner separate so other callers can use the same
   translation without importing the reply handler. Extracting
   `crate::scan` directly from `outer_vt.rs` fails on early returns in
@@ -1642,7 +1642,9 @@ conservation or deadline rules.
   Assume successful allocation and a queue length that fits `usize`.
 - `twoReads` supplies the append between calls. Neither the proof nor
   the probe checks the stdin append, the choice of read versus timeout,
-  the no-terminal branch, scheduling, shortcuts or INPUT delivery.
+  the no-terminal branch, scheduling or delivery. The separate
+  [shortcut probe](#native-detach-shortcut) runs the caller with and
+  without a terminal.
 
 [Compare](verify-prefix.rs) all 9,378 [vectors](KeyPrefixVectors.lean)
 with raw and projected Rust. Check each with an absent or existing
@@ -1654,6 +1656,96 @@ invert flush or reset an existing deadline. Require guard rejection,
 then review just the changed digest there, re-extract and require
 independent proof and comparison failures. Corrupt either dispatch
 target in the LLBC and require diagnostic rejection. Restore and repeat.
+
+### Kitty keyboard input
+
+For the native detach shortcut, [kitty_key and kitty_release](../../../crates/client/src/vt.rs)
+parse the bytes between ESC [ and u. Try these cases:
+
+| Body | Result |
+| --- | --- |
+| 92;197:2 | Code 92, Ctrl. Subtract one from 197 and discard both lock bits. |
+| 100::68;; | Code 100, no modifiers. The second field is empty. |
+| 100;:3 | Release. An empty modifier leaves the event field intact. |
+| 100;: | Invalid. An empty event is not an absent event. |
+| +4294967295;0 | Maximum u32, no modifiers. A leading plus is valid. |
+
+[parsed and classified](KeyEventProof.lean) relate the translated
+parser and both public functions to [the byte rules](../../../spec/V2/KeyEvent.lean)
+for any slice. Check [the models](KeyEvent/FunsExternal.lean) against
+the standard library. The whole body must be UTF-8, even ignored text.
+After validation the two ASCII separators cannot divide a multibyte
+character. The [Gate model](Gate/FunsExternal.lean) and the rule share
+[decimal accumulation](../../../spec/V2/Settings.lean). Both rely on
+Lean's UTF-8 and byte splitting operations. They do not prove Rust's
+library implementations. Check the optional plus, the u32 limit and
+byte equality for the two literal prefix and suffix patterns.
+
+For the raw diagnostic, extract kitty_key and kitty_release from
+outer_vt.rs without the split wrapper. Aeneas stops at
+core/src/str/pattern.rs:99 with “Unimplemented”. [The adapter](outer.py)
+wraps the three split calls in a local `Parts` iterator. The separator
+arguments, `next` calls and their order stay in the translated parser.
+The adapter trusts `split` to produce the fields in order, including
+empty fields, and `next` to return one and advance or report exhaustion.
+[Compare both Rust versions](verify-events.rs) with the
+[13,648 examples](KeyEventVectors.lean), including each byte value
+at every position in three sequences. In a disposable copy, change
+the release value, retain a lock bit or change the default event.
+Check guard rejection, refresh only the reviewed digest, then require
+independent proof and comparison failures. Restore and rerun.
+
+### Native detach shortcut
+
+Check the [end of Shell::keys](../../../crates/clankermux/src/attach.rs)
+against [the shortcut rules](../../../spec/V2/KeyRoute.lean).
+The caller rescans the filtered bytes using the **first** observation
+of whether to scan strings. It consumes a plain run one byte at a time,
+a whole control sequence, or all remaining bytes for an incomplete
+sequence. That differs from the filter, which takes a whole plain run.
+
+With `01` configured, `01 64` returns `Detach([])`. `01 65` returns
+`Send` with both bytes (all hex).
+
+Try a raw 1C prefix and Kitty ESC [ 92 ; 5 u, its Ctrl+backslash
+equivalent. The first prefix arms. A release joins the buffered bytes.
+While armed, an unmodified d returns the earlier output with `Detach`.
+The shortcut and the rest of that batch stay out of the output. For
+example, `61 1C 78 1C 64 62` returns `Detach([61,1C,78])`. Check these
+three complete batches against the literal results in `examples`. A second
+prefix instead replaces the held bytes in the output. Any other key
+follows the held prefix and releases.
+
+[walk and process](KeyRouteProof.lean) use the translated scan and
+Kitty functions through [three calls](KeyRoute/FunsExternal.lean).
+Assume successful allocation and room in `usize` for the armed bytes
+plus the bytes supplied to the loop. Releases can accumulate across
+calls.
+
+The proof starts with the bytes supplied to the shortcut loop and ends
+with the returned action, output bytes and buffered prefix. The compiled
+probes check the caller handoffs with a substitute filter or without a
+terminal. The [INPUT proof](CliLinkProof.lean) takes the returned
+bytes as given. The handoff between these proofs is open.
+
+The full caller with a substitute terminal stops at the match on
+the optional terminal before filter (“Unimplemented” on built MIR).
+The [adapter](outer.py) projects the state fields used after that match
+and supplies the resulting bytes. Use built MIR: the default and
+optimized attempts reject nested borrows. Keys and Scan are renamed
+to avoid duplicate discriminant instances with CliLink and Outer.
+Compare the guarded excerpt and its arguments with the caller. The
+extraction does not prove the wrapper or the selection of a ready event.
+
+[Compare both versions](verify-route.rs) on the
+[6,680 shortcut cases](KeyRouteVectors.lean). The raw caller runs with an
+identity filter and, for the non-string mode, without a terminal.
+The separate [deadline check](verify-prefix.rs) uses a filter that
+returns nothing. In disposable copies turn a whole plain run into
+one key, invert the repeat check or detach on e instead of d. Require
+the guard to reject each edit. After reviewing the digest in the copy,
+re-extract and require independent proof and comparison failures.
+Restore and rerun.
 
 ### Native CLI retry and reporting
 

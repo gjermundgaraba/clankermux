@@ -131,3 +131,40 @@ shape = replace(shape, "for &b in seq[2..].iter().skip_while(|b| b.is_ascii_digi
                 let b = seq[i];
                 i += 1;""")
 Path("key_shape.rs").write_text(shape)
+
+kitty = "pub fn kitty_key" + vt.split("pub fn kitty_key")[1].split("#[cfg(test)]")[0]
+event = replace(kitty, "body.split(", "split(body, ")
+event = replace(event, "fields.next()?.split(", "split(fields.next()?, ")
+event = replace(event, "mods.split(", "split(mods, ")
+Path("key_event.rs").write_text(event + """
+struct Parts<'a>(std::str::Split<'a, char>);
+
+fn split(s: &str, sep: char) -> Parts<'_> {
+    Parts(s.split(sep))
+}
+
+impl<'a> Parts<'a> {
+    fn next(&mut self) -> Option<&'a str> {
+        self.0.next()
+    }
+}
+""")
+
+route_vt = vt.split("pub fn complete_prefix")[0] + kitty
+Path("route_vt.rs").write_text(route_vt.replace("Scan", "RouteSpan"))
+shortcuts = methods.split("    fn keys(")[0]
+loop = "        let mut out =" + methods.split("        let mut out =")[1]
+route = """#[path = "route_vt.rs"] mod vt;
+use vt::Scan;
+
+struct Options {
+    detach_key: u8,
+}
+
+pub struct Shell {
+    opts: Options,
+    armed: Option<Vec<u8>>,
+}
+""" + controller + "pub " + keys + "impl Shell {\n" + shortcuts + """    pub fn route(&mut self, bytes: Vec<u8>, strings: bool) -> Keys {
+""" + loop
+Path("key_route.rs").write_text(route.replace("Scan", "RouteSpan").replace("Keys", "KeyAction"))

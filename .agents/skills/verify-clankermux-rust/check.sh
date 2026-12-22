@@ -223,7 +223,7 @@ translate() {
   if [[ $model == Packet ]]; then options=(-namespace Packed); fi
   if [[ $model == OptimizedWire ]]; then options=(-namespace Optimized); fi
   if [[ $model == History ]]; then options=(-namespace Saved); fi
-  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct || $model == Palette || $model == ClientStep || $model == Terminate || $model == Outer || $model == KeyScan || $model == KeyShape ]]; then options=(-loops-to-rec); fi
+  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct || $model == Palette || $model == ClientStep || $model == Terminate || $model == Outer || $model == KeyScan || $model == KeyShape || $model == KeyRoute ]]; then options=(-loops-to-rec); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${options[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
@@ -2107,6 +2107,28 @@ audit KeyPrefixProof V2.Client.KeyPrefix.{bounded,widths,fits,lossless,firstWait
 audit KeyDrainProof KeyDrainProof.{collectAll,drainBytes,allBytes,drainInput,twoReads,receive}
 rustc --edition 2024 -Dwarnings verify-prefix.rs
 lean -DwarningAsError=true --run KeyPrefixVectors.lean | ./verify-prefix
+
+cp -R "$skill/KeyEvent" .
+cp "$skill"/{KeyEventProof.lean,KeyEventVectors.lean,verify-events.rs} .
+extract KeyEvent --start-from crate::kitty_key --start-from crate::kitty_release \
+  --opaque crate::Parts --opaque crate::split --opaque crate::_::next -- \
+  --crate-type lib --edition 2024 -Dwarnings key_event.rs
+translate KeyEvent TypesExternal Types FunsExternal Funs
+audit KeyEventProof V2.Client.KeyEvent.{examples,disjoint} \
+  KeyEventProof.{fieldAt,number,introducer,terminator,maskValue,parsed,classified}
+rustc --edition 2024 -Dwarnings verify-events.rs
+lean -DwarningAsError=true --run KeyEventVectors.lean | ./verify-events
+
+cp -R "$skill/KeyRoute" .
+cp "$skill"/{KeyRouteProof.lean,KeyRouteVectors.lean,verify-route.rs} .
+extract KeyRoute --start-from crate::Shell::route --opaque crate::vt::scan \
+  --opaque crate::vt::kitty_key --opaque crate::vt::kitty_release --mir built -- \
+  --crate-type lib --edition 2024 -Dwarnings key_route.rs
+translate KeyRoute Types FunsExternal Funs
+audit KeyRouteProof V2.Client.KeyRoute.{advances,examples} \
+  KeyRouteProof.{codepoint,observed,armed,walk,process}
+rustc --edition 2024 -Dwarnings verify-route.rs
+lean -DwarningAsError=true --run KeyRouteVectors.lean | ./verify-route
 
 for source in "$skill"/*.lean; do
   file=${source##*/}
