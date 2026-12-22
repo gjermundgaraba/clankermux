@@ -223,7 +223,7 @@ translate() {
   if [[ $model == Packet ]]; then options=(-namespace Packed); fi
   if [[ $model == OptimizedWire ]]; then options=(-namespace Optimized); fi
   if [[ $model == History ]]; then options=(-namespace Saved); fi
-  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct || $model == Palette || $model == ClientStep || $model == Terminate || $model == Outer || $model == KeyScan ]]; then options=(-loops-to-rec); fi
+  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct || $model == Palette || $model == ClientStep || $model == Terminate || $model == Outer || $model == KeyScan || $model == KeyShape ]]; then options=(-loops-to-rec); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${options[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
@@ -369,7 +369,8 @@ audit() {
           $claim == V2.AttachmentEnd.grace || $claim == V2.AttachmentEnd.alreadyRemoved ||
           $claim == V2.AttachmentEnd.rejoin ||
           $claim == V2.Client.Termination.winner || $claim == V2.Client.Termination.once ||
-          $claim == V2.Client.KeyScan.noPending ||
+          $claim == V2.Client.KeyScan.noPending || $claim == V2.Client.KeyShape.signatures ||
+          $claim == V2.Client.KeyPrefix.firstWait ||
           $claim == V2.Client.Pump.finished || $claim == V2.Client.Greeting.accepts || $claim == V2.Client.Greeting.notChecked ||
           $claim == V2.Client.CliLink.difference || $claim == V2.Client.CliLink.inactive || $claim == V2.Client.CliLink.again ||
           $claim == V2.Client.CliLink.phases || $claim == V2.Client.CliLink.ceiling || $claim == V2.Client.Settlement.missing ||
@@ -1992,13 +1993,30 @@ audit OuterProof V2.Client.Outer.{once,delayed} \
 
 cp -R "$skill/KeyScan" .
 cp "$skill"/{KeyScanProof.lean,KeyScanJoin.lean,KeyScanVectors.lean,verify-scan.rs} .
-extract KeyScan --start-from crate::scan -- \
+extract KeyScan --start-from crate::Shell::split -- \
   --crate-type lib --edition 2024 -Dwarnings key_scan.rs
-translate KeyScan Types FunsExternal Funs
+translate KeyScan TypesExternal Types FunsExternal Funs
 audit KeyScanProof V2.Client.KeyScan.{progress,boundaries} KeyScanProof.{csiLoop,stringLoop,plain,classify}
-audit KeyScanJoin V2.Client.KeyScan.{conserve,noPending,unique} KeyScanProof.{sensorCall,scanned,filterInput,learned,cursorAnswer,typedFirst}
+audit KeyScanJoin V2.Client.KeyScan.{conserve,noPending,unique} KeyScanProof.{sensorCall,scanned,filterInput,learned,cursorAnswer}
 rustc --edition 2024 -Dwarnings verify-scan.rs
 lean -DwarningAsError=true --run KeyScanVectors.lean | ./verify-scan
+
+cp -R "$skill/KeyShape" .
+cp "$skill"/{KeyShapeProof.lean,KeyShapeVectors.lean,verify-shape.rs} .
+extract KeyShape --start-from crate::shape -- \
+  --crate-type lib --edition 2024 -Dwarnings key_shape.rs
+translate KeyShape Types FunsExternal Funs
+audit KeyShapeProof V2.Client.KeyShape.signatures \
+  KeyShapeProof.{intermediates,number,skip,tag,recognizeShape,observed,partition,filtering,arming,cursor,typedFirst}
+rustc --edition 2024 -Dwarnings verify-shape.rs
+lean -DwarningAsError=true --run KeyShapeVectors.lean | ./verify-shape
+
+cp "$skill"/{KeyPrefixProof.lean,KeyDrainProof.lean,KeyPrefixVectors.lean,raw-key-input.rs,verify-prefix.rs} .
+audit KeyPrefixProof V2.Client.KeyPrefix.{bounded,widths,fits,lossless,firstWait,flushAll} \
+  KeyPrefixProof.{search,withheld,walk,complete}
+audit KeyDrainProof KeyDrainProof.{collectAll,drainBytes,allBytes,drainInput,twoReads,receive}
+rustc --edition 2024 -Dwarnings verify-prefix.rs
+lean -DwarningAsError=true --run KeyPrefixVectors.lean | ./verify-prefix
 
 for source in "$skill"/*.lean; do
   file=${source##*/}

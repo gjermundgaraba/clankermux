@@ -50,4 +50,84 @@ scan = replace(scan, "            for (i,", "            let mut found = KeySpan
 scan = replace(scan, "            let mut i = 2;", "            let mut found = KeySpan::Incomplete;\n            let mut i = 2;")
 scan = replace(scan, "for (i, &b) in buf.iter().enumerate().skip(2) {", "let mut i = 2;\n            while i < buf.len() {\n                let b = buf[i];")
 scan = replace(scan, "0x20..=0x3f => {}", "0x20..=0x3f => { i += 1; }")
-Path("key_scan.rs").write_text(scan)
+head = "pub fn complete_prefix" + vt.split("pub fn complete_prefix")[1].split("#[derive")[0]
+head = head.replace("Scan", "KeySpan")
+before, rest = head.split("    let Some(start) = bytes\n        .iter()\n        .rposition(|&b| ")
+predicate, after = rest.split(")\n", 1)
+head = before + f"""    let mut pos = bytes.len();
+    let mut result = None;
+    while pos > 0 {{
+        pos -= 1;
+        let b = bytes[pos];
+        if {predicate} {{
+            result = Some(pos);
+            break;
+        }}
+    }}
+    let Some(start) = result
+""" + after
+
+cli = Path("cli-attach.rs").read_bytes().decode()
+if sha256(cli.encode()).hexdigest() != "eca84525df48da45d56a15f0f33d1676e749aaff60bb384af3d8e430bf88c845":
+    raise SystemExit("Review native key input, drain and timer")
+drain = "        let complete =" + cli.split("        let complete =")[1].split("        let bytes = match term")[0]
+drain = replace(drain, "vt::complete_prefix", "complete_prefix")
+drain = replace(drain, "Instant::now()", "now")
+timeout = "const KEY_TIMEOUT:" + cli.split("const KEY_TIMEOUT:")[1].split(";", 1)[0] + ";"
+Path("key_scan.rs").write_text(scan + head + f"""
+use std::time::{{Duration, Instant}};
+{timeout}
+
+pub struct Shell {{
+    pending: Vec<u8>,
+    keys_at: Option<Instant>,
+}}
+
+impl Shell {{
+    pub fn split(&mut self, flush: bool, strings: bool, now: Instant) -> Vec<u8> {{
+{drain}        bytes
+    }}
+}}
+""")
+controller = "fn kitty_ctrl_codepoint" + cli.split("fn kitty_ctrl_codepoint")[1].split("fn clip_window")[0]
+keys = "enum Keys" + cli.split("enum Keys")[1].split("impl Shell")[0]
+methods = "    fn is_prefix" + cli.split("    fn is_prefix")[1].split("\ntype Connecting")[0]
+Path("raw-keys.rs").write_text(timeout + "\n" + controller + keys + "impl Shell {\n" + methods)
+
+shape = "pub enum Shape" + vt.split("pub enum Shape")[1].split("/// A kitty")[0]
+shape = shape.replace("Shape", "Signature")
+shape = shape.split("impl Signature")[0] + "pub fn shape" + shape.split("pub fn shape")[1]
+before, csi = shape.split("            let intermediates = rest")
+pred, after = csi.split("                .collect();", 1)
+test = pred.split(".filter(|b| ")[1].strip()[:-1]
+shape = before + "            let intermediates = middle(rest);" + after + f"""
+fn middle(rest: &[u8]) -> Vec<u8> {{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {{
+        let b = &rest[i];
+        i += 1;
+        if {test} {{ out.push(*b); }}
+    }}
+    out
+}}
+"""
+shape = replace(shape, """let number = seq[2..]
+                .iter()
+                .copied()
+                .take_while(u8::is_ascii_digit)
+                .collect();""", """let mut number = Vec::new();
+            let mut i = 2;
+            while i < seq.len() {
+                let b = seq[i];
+                i += 1;
+                if !b.is_ascii_digit() { break; }
+                number.push(b);
+            }""")
+shape = replace(shape, "for &b in seq[2..].iter().skip_while(|b| b.is_ascii_digit()) {",
+                """let mut i = 2;
+            while i < seq.len() && seq[i].is_ascii_digit() { i += 1; }
+            while i < seq.len() {
+                let b = seq[i];
+                i += 1;""")
+Path("key_shape.rs").write_text(shape)
