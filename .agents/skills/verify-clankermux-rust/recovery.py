@@ -3,8 +3,12 @@ from pathlib import Path
 
 park = Path("park.rs").read_text()
 sys = Path("ghostty-sys.rs").read_text()
-build = Path("ghostty-build.rs").read_text()
-lib = Path("ghostty-lib.rs").read_text()
+build = Path("ghostty-build.rs").read_bytes()
+lib = Path("ghostty-lib.rs").read_bytes()
+if sha256(build).hexdigest() != "82a8122936b7ee4a6e74ddd5a9e6456d37eece242b9fe84f0bef846c20d62ca2":
+    raise SystemExit("Review LIB_VERSION, GHOSTTY_VT_VERSION and Zig version arguments in ghostty-vt-sys/build.rs")
+if sha256(lib).hexdigest() != "32c4e82373053a6e576ea78944a8325612d5c693508b7272da9d23d26ce6a8e8":
+    raise SystemExit("Review the ENGINE re-export in ghostty-vt/src/lib.rs against the recovery projection")
 
 
 def split(text, marker):
@@ -17,9 +21,6 @@ def replace(text, old, new):
     return new.join(split(text, old))
 
 
-split(lib, "pub use ghostty_vt_sys::ENGINE;")
-_, setup = split(build, "fn main() {")
-version_input, _ = split(setup, "    let out = PathBuf::from(")
 before, rest = split(park, "pub fn load(sessions: &Path)")
 loop, rest = split(rest, "fn load_session(session_dir: &Path)")
 selection, rest = split(rest, "fn complete(dir: &Path)")
@@ -41,9 +42,9 @@ err1 = err1.split("));")[0]
 err2 = err2.split("));")[0]
 sys_context, engine = split(sys, "pub const ENGINE")
 
-context = (imports, derives, omitted, writers, after, err1, err2, version_input, sys_context)
-if sha256("\0".join(context).encode()).hexdigest() != "297aebd5504054e41a98846180ad2f6f79eddc465744674499cb9af56736b05a":
-    raise SystemExit("Review recovery callers, file fields, error reporting, engine version and I/O before updating the digest")
+context = (imports, derives, omitted, writers, after, err1, err2, sys_context)
+if sha256("\0".join(context).encode()).hexdigest() != "9c00e493c38205f7b3f9942518cbfad3985c94d32be66828ec18a3bf58c3a257":
+    raise SystemExit("Review recovery callers, file fields, error reporting, ENGINE context and I/O before updating the digest")
 
 turn = replace(turn, "let _ = fs::remove_dir_all(&session_dir);", "attempts.push(session_dir.clone());")
 turn = replace(turn, 'tracing::warn!(path = %session_dir.display(), error = %err, "park directory skipped");',

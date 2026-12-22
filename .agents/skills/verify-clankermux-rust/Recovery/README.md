@@ -57,11 +57,14 @@ not inodes. Metadata follows links. Removal of another path may affect the selec
 through aliasing, so do not infer content preservation from unequal names. Each directory
 has stable observations per name. File types and JSON outcomes are independent inputs;
 absence of a readable, parsed header includes I/O and codec failures. No assumption
-about later snapshot content. The adapter guards the build script’s [version input and environment
-assignment](../../../../crates/ghostty-vt-sys/build.rs) and the
-[re-export](../../../../crates/ghostty-vt/src/lib.rs). Check both guards by changing the
-version filename and the re-export separately. Supply the trimmed vendored LIB_VERSION at
-extraction. Cargo, the build environment and the linked binary remain trusted.
+about later snapshot content.
+
+The adapter pins the entire [build script](../../../../crates/ghostty-vt-sys/build.rs) and
+[crate root](../../../../crates/ghostty-vt/src/lib.rs). Check the guards by changing the
+Zig version argument and the `ENGINE` re-export separately. Recovery checks the projected
+[`sys::ENGINE`](../../../../crates/ghostty-vt-sys/src/lib.rs) using the supplied `LIB_VERSION`;
+the [native test](../../../../crates/ghostty-vt/src/tests.rs) compares the public `ENGINE`
+with the linked build. Cargo, the build environment and the linked binary remain trusted.
 
 Trust allocation, enumeration, the standard library and the pinned translations.
 `Bounds` requires per-directory entry counts and component byte lengths to fit usize.
