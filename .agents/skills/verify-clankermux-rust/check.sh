@@ -76,6 +76,9 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/budget.py"
   python3 "$skill/accept.py"
   python3 "$skill/inbox.py"
+  python3 "$skill/arrival.py"
+  python3 "$skill/settle.py"
+  python3 "$skill/cli_link.py"
   python3 "$skill/terminate.py"
   python3 "$skill/client_step.py"
   python3 "$skill/session.py"
@@ -264,6 +267,7 @@ audit() {
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
           $claim == TerminateProof.reasonFields ||
           $claim == V2.Client.WebMount.independent || $claim == V2.Client.WebMount.markers || $claim == V2.Client.WebMount.Observed.missing ||
+          $claim == V2.Client.Arrival.addressed || $claim == V2.Client.Settlement.delivered ||
           $claim == V2.Client.Outbox.race || $claim == V2.Client.Outgoing.cleanup ||
           $claim == V2.Client.Handshake.zero ||
           $claim == V2.Client.Handshake.resume ||
@@ -360,6 +364,9 @@ audit() {
           $claim == V2.AttachmentEnd.grace || $claim == V2.AttachmentEnd.alreadyRemoved ||
           $claim == V2.AttachmentEnd.rejoin ||
           $claim == V2.Client.Termination.winner || $claim == V2.Client.Termination.once ||
+          $claim == V2.Client.CliLink.difference || $claim == V2.Client.CliLink.inactive || $claim == V2.Client.CliLink.again ||
+          $claim == V2.Client.CliLink.phases || $claim == V2.Client.CliLink.ceiling || $claim == V2.Client.Settlement.missing ||
+          $claim == V2.Client.Arrival.dropped || $claim == V2.Client.Arrival.localLoss || $claim == ArrivalProof.eventFields ||
           $claim == V2.Client.CloseOffer.attempted || $claim == V2.Client.Outbox.canceled || $claim == V2.Client.Outgoing.available ||
           $claim == V2.Client.Handshake.restart || $claim == V2.Client.Handshake.eligible ||
           $claim == Handshake.projection || $claim == Handshake.updated || $claim == Handshake.wire ||
@@ -405,7 +412,8 @@ audit() {
           $claim == Carrier.certFiles || $claim == Carrier.outbound || $claim == Carrier.transport ||
           $claim == V2.Refresh.reset || $claim == V2.Refresh.caughtUp || $claim == V2.Refresh.rescan ||
           $claim == V2.Client.Termination.attempted || $claim == TerminateProof.count || $claim == TerminateProof.tableFields ||
-          $claim == WeakProof.accepted || $claim == V2.Client.Outbox.pressure || $claim == Outgoing.observation ||
+          $claim == CliLinkProof.retry || $claim == V2.Client.Settlement.parsed ||
+          $claim == ArrivalProof.limit || $claim == WeakProof.accepted || $claim == V2.Client.Outbox.pressure || $claim == Outgoing.observation ||
           $claim == V2.Client.Scoped.replaced || $claim == V2.Client.WebMount.keeps ||
           $claim == V2.Client.Screen.early || $claim == V2.Client.Screen.split ||
           $claim == V2.Client.Screen.signal ||
@@ -1905,6 +1913,40 @@ audit TerminateProof V2.Client.Termination.{winner,once,attempted} \
 cp "$skill/WeakProof.lean" .
 audit WeakProof V2.Client.CloseOffer.{exact,attempted} \
   WeakProof.{upgraded,encoded,charged,accepted,close,result}
+
+cp -R "$skill/Arrival" .
+cp "$skill/ArrivalProof.lean" .
+extract Arrival --start-from crate::route --start-from crate::events --opaque crate::Pair --opaque crate::Decode \
+  --opaque crate::Remaining --opaque crate::Port --opaque crate::Posted --opaque crate::Log \
+  --opaque crate::Endpoint --opaque crate::_::complete --opaque crate::_::remove --opaque crate::_::post \
+  --opaque crate::_::reply --opaque crate::_::event --opaque crate::_::error --opaque crate::channel \
+  --opaque proto::message::Numbered --opaque proto::message::ErrorCode --opaque serde_json::value::Value \
+  --include proto::frame::HEADER_LEN -- --crate-type lib --edition 2024 -A dead_code -Dwarnings \
+  --extern "proto=$proto" --extern "serde_json=$json" "${args[@]}" arrival.rs
+translate Arrival TypesExternal Types FunsExternal Funs
+audit ArrivalProof V2.Client.Arrival.{ignored,once,addressed,dropped,localLoss} \
+  ArrivalProof.{dimensions,subscribe,stopped,other,reply,error,routedError,ignored,duplicate,event,replaced,eventFields,overflow} \
+  ArrivalProof.{callback,matched,failure,limit,exact}
+
+cp -R "$skill/Settle" .
+cp "$skill/SettlementProof.lean" .
+extract Settle --start-from crate::_::call --opaque crate::ErrorMessage --opaque crate::Receiver \
+  --opaque crate::Object --opaque crate::Initial --opaque crate::Connection --opaque crate::Value \
+  --opaque crate::Typed --opaque crate::_::begin --opaque crate::_::awaited --opaque crate::_::ended \
+  --opaque crate::_::typed -- --crate-type lib --edition 2024 -A dead_code -Dwarnings settle.rs
+translate Settle TypesExternal Types FunsExternal Funs
+audit SettlementProof V2.Client.Settlement.{delivered,missing,parsed} \
+  SettlementProof.{finish,request,decoded,call,received,rejected,noSender,submitted,early,physical}
+
+cp -R "$skill/CliLink" .
+cp "$skill/CliLinkProof.lean" .
+extract CliLink --start-from crate::delay --opaque core::time::Duration --start-from crate::next --start-from crate::retry --start-from crate::keyboard \
+  --start-from crate::resize --opaque crate::History --opaque proto::message::ErrorCode --opaque proto::message::Profile --opaque crate::Connecting --opaque crate::Receiver \
+  --opaque crate::_::send --opaque crate::_::send_json --opaque crate::_::paint --opaque crate::open \
+  -- --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" "${args[@]}" cli_link.rs
+translate CliLink TypesExternal Types FunsExternal Funs
+audit CliLinkProof V2.Client.CliLink.{difference,inactive,suppressed,again,ceiling,phases} \
+  CliLinkProof.{lost,reconnects,refused,connected,retry,detach,input,inputCount,resized,measured,report,viewportCount,opening,desync,rawInput,windowChange,delay,failedConnect,failedOpen}
 
 
 for source in "$skill"/*.lean; do
