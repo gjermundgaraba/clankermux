@@ -26,8 +26,10 @@ private theorem loopAll (xs : IntoIter Event) (p : Pending) :
     have more := loopAll tail (append p [e])
     have rest : tail.val = es := by simp [tail, iterOf]
     rw [rest] at more
-    simpa [Pending.emit_all_loop, Pending.emit_all_loop.body, nextSome xs h le,
-      Pending.emit, VecDeque.push_back, append, tail, h] using more
+    have step : Pending.emit_all_loop.body xs p = ok (.cont (tail, append p [e])) := by
+      cases e <;> simp [Pending.emit_all_loop.body, nextSome xs h le, Pending.emit,
+        VecDeque.push_back, append, tail]
+    simpa [Pending.emit_all_loop, step, append, h] using more
 termination_by xs.val.length
 decreasing_by simp [iterOf, h]
 
@@ -36,11 +38,20 @@ theorem emitAll (p : Pending) (v : alloc.vec.Vec Event) :
   rw [Pending.emit_all, intoIter, bind_ok]
   exact loopAll v p
 
+theorem finish (p : Pending) (tail : Option Event) :
+    Pending.finish p tail = ok (append p tail.toList) := by
+  cases tail <;> simp [Pending.finish, Pending.emit, VecDeque.push_back, append]
+
+theorem changed (change : Option proto.message.Session) :
+    Pending.changes change = ok (change.map .SessionChanged) := by
+  cases change <;> simp [Pending.changes, core.option.Option.map,
+    Pending.changes.closure.Insts.CoreOpsFunctionFnOnceTupleSessionEvent.call_once]
+
 theorem emitSession (p : Pending) (v : alloc.vec.Vec Event) (change : Option proto.message.Session) :
     ∃ out, Pending.emit_session p v change = ok out ∧
       out.items.map project = p.items.map project ++
         V2.Publication.changes (v.val.map project) (change.map Pages.project) := by
-  cases change <;> simp [Pending.emit_session, emitAll, Pending.emit, VecDeque.push_back,
+  cases change <;> simp [Pending.emit_session, changed, emitAll, finish,
     V2.Publication.changes, append, project]
 
 theorem created (p : Pending) (s : proto.message.Session) :
@@ -50,7 +61,7 @@ theorem created (p : Pending) (s : proto.message.Session) :
       Pending.command p none = ok p ∧
       p.items.map project = p.items.map project ++ V2.Publication.creation none := by
   refine ⟨append p [.SessionCreated s], ?_⟩
-  simp [Pending.register, Pages.sessionCopy, Pending.command, Pending.emit, VecDeque.push_back,
+  simp [Pending.register, Pages.sessionCopy, Pending.command, Pending.insert_entry, Pending.emit, VecDeque.push_back,
     append, V2.Publication.creation, project]
 
 abbrev Edges := VecDeque Edge alloc.alloc.Global
@@ -64,7 +75,7 @@ theorem critical (p : Pending) (key : Std.U64) (v : alloc.vec.Vec Event) (s : pr
     p.critical key v s =
       ok ((s.id, auto, some key, sectionEdges key auto), append p (v.val ++ [.SessionExited s])) := by
   cases h : s.on_exit <;>
-    simp [Pending.critical, emitAll, Pending.emit, VecDequeTGlobal.new, VecDeque.push_back,
+    simp [Pending.critical, emitAll, finish, VecDequeTGlobal.new, VecDeque.push_back,
       alloc.string.String.Insts.CoreCloneClone.clone, core.clone.impls.CloneU64.clone, lift, append,
       OnExit.Insts.CoreCmpPartialEqOnExit.eq, OnExit.read_discriminant, Pages.project,
       Pages.onExit, V2.Publication.removeOnExit, sectionEdges, h]
@@ -129,16 +140,41 @@ def ending : End → V2.Publication.End
     | .Stopping => .stopping
     | .Detached => .detached)
 
+theorem finished (t : journal.publication.Task) (v : alloc.vec.Vec Event)
+    (s : proto.message.Session) (cause : End) :
+    ∃ next, t.finished cause v s = ok next ∧ next.id = t.id ∧
+      next.registry.items.map project = t.registry.items.map project ++ v.val.map project ++
+        V2.Publication.close (Pages.project s) t.id.val (ending cause) ∧
+      Task.closed ⟨append t.registry v.val, t.id⟩ cause s = ok next := by
+  have text : entry.journal.literal (toStr "disconnected") = ok "disconnected" := Journal.diagnostic _ _
+  have codes (c : ErrorCode) : error_text c = ok (error c).name := by cases c <;> rfl
+  rcases cause with _ | (⟨_ | _ | _ | _, msg⟩ | ⟨code, msg⟩) <;>
+    simp [Task.closed, Task.finished, emitAll, finish, changed, append,
+      Pages.sessionCopy, core.bool.Bool.then_some, Pending.emit, VecDeque.push_back,
+      alloc.string.String.Insts.CoreCloneClone.clone, closed_text, codes, text, project,
+      V2.Publication.close, ending, V2.Publication.End.reason, V2.AttachmentEnd.Reason.name, Pages.project]
+
 theorem closing (t : journal.publication.Task) (s : proto.message.Session) (cause : End) :
     ∃ next, t.closed cause s = ok next ∧ next.id = t.id ∧
       next.registry.items.map project = t.registry.items.map project ++
         V2.Publication.close (Pages.project s) t.id.val (ending cause) := by
-  have text : entry.journal.literal (toStr "disconnected") = ok "disconnected" := Journal.diagnostic _ _
-  have codes (c : ErrorCode) : error_text c = ok (error c).name := by cases c <;> rfl
-  rcases cause with _ | (⟨_ | _ | _ | _, msg⟩ | ⟨code, msg⟩) <;>
-    simp [journal.publication.Task.closed, Pending.emit, VecDeque.push_back,
-      alloc.string.String.Insts.CoreCloneClone.clone, closed_text, codes, text, project,
-      V2.Publication.close, ending, V2.Publication.End.reason, V2.AttachmentEnd.Reason.name, Pages.project]
+  obtain ⟨next, _, id, events, close⟩ := finished t (.new _) s cause
+  exact ⟨next, by simpa [append] using close, id, by simpa using events⟩
+
+theorem Example.closeBatch (s : proto.message.Session) (bound : 2 ≤ Std.Usize.max) :
+    let batch : alloc.vec.Vec Event := .from [.Bell s.id, .SessionChanged s] bound
+    let before := [.bell s.id, .sessionChanged (Pages.project s)]
+    ∃ lost removed,
+      Task.finished ⟨⟨[], 0⟩, 7#u64⟩ .Disconnected batch s = ok lost ∧
+      Task.finished ⟨⟨[], 0⟩, 7#u64⟩ (.Frame (.Closed ⟨.Removed, none⟩)) batch s = ok removed ∧
+      lost.registry.items.map project = before ++
+        [.attachmentClosed s.id 7 "disconnected", .sessionChanged (Pages.project s)] ∧
+      removed.registry.items.map project = before ++ [.attachmentClosed s.id 7 "removed"] := by
+  intro batch before
+  obtain ⟨lost, ran, _, shown, _⟩ := finished ⟨⟨[], 0⟩, 7#u64⟩ batch s .Disconnected
+  obtain ⟨removed, went, _, seen, _⟩ :=
+    finished ⟨⟨[], 0⟩, 7#u64⟩ batch s (.Frame (.Closed ⟨.Removed, none⟩))
+  exact ⟨lost, removed, ran, went, shown, seen⟩
 
 def summary (a : Announced) : V2.Publication.Announcement :=
   ⟨a.title, a.pwd, a.attention.map Pages.attention, a.command.map Pages.command⟩

@@ -1,6 +1,7 @@
 from hashlib import sha256
 from pathlib import Path
 
+import slots
 from park_if import identity, project, replace
 
 
@@ -18,7 +19,7 @@ duration = item(registry, "const STOP_GRACE:", ";") + ";\n" + item(runner, "cons
 
 snapshot = item(registry, "    fn sessions(&self)", "\n    }")
 selector = item(snapshot, ".filter_map(", ")").removeprefix(".filter_map(")
-entry = item(runner, "pub(super) enum Entry {", "impl Registry {")
+entry = slots.entry(runner)
 choose = item(commands, "match entry {", ")\n            .collect();")
 predicate = item(commands, "done.wait_for(", ").await;").removeprefix("done.wait_for(")
 timeout = item(commands, "tokio::time::timeout(", ", async {")
@@ -169,8 +170,9 @@ context = "\0".join((
     item(registry, "    pub fn create(", "    fn prepare("),
     replace(item(runner, "    pub(crate) fn run(", "    pub(super) fn retire("), child, "@token"),
     item(registry, "        let registry = Arc::new(Registry {", "        for loaded in"),
+    *slots.storage(registry, runner),
 ))
 digest = sha256(context.encode()).hexdigest()
-if digest != "120f356fb50eefd0170e18e2146fbca2aa8fd0545fceb1c432231af4969bf830":
+if digest != "4a52218812ca9de60f37a2b9c6d4045102dd3cef5aad810c5ec0ef414be316c1":
     raise SystemExit("Review shutdown locks, snapshots, task and timeout scopes: " + digest)
 Path("shutdown.rs").write_text(program)

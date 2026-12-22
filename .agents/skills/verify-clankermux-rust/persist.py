@@ -28,7 +28,7 @@ rewrite = section(park, "    let dir = snapshot")
 remove = section(park, "pub fn remove(")
 context = [session.replace(capture, ""), lib.replace(root, ""), registry.replace(lock, "").replace(unlock, "").replace(sessions, ""),
            park.replace(names, "").replace(write, "").replace(rewrite, "").replace(remove, "")]
-if sha256("\0".join(context).encode()).hexdigest() != "9646e24173c9c816e3e5dae5b882ecabc60e92ed3cd6ee53d02efd5e8beff6c2":
+if sha256("\0".join(context).encode()).hexdigest() != "cf8509a230729db66c09839be6788d4593fadfbfdadde77f1f89603f96f092b6":
     raise SystemExit("Review state configuration, lock lifetime, park calls and file layout")
 
 

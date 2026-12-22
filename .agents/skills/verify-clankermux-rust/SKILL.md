@@ -832,6 +832,138 @@ Both bells are synthetic inputs to publication. The examples use a parked sessio
 
 In a disposable copy, replace the greeting incarnation with the version, count the refused replay send as successful, use the pre-event cut for both LIST orders or require a successful receiver in the live token premise. Require each proof to fail. Run the [event tests](../../../crates/server/tests/events.rs) separately.
 
+### Session summary order
+
+A subscriber can see the new label in a page before the older change
+gets a number. Check that the older offer then carries the new label,
+including on replay. The [rule](../../../spec/V2/Summary.lean) compares
+positions in one terminal's history, not timestamps or field values.
+Repeats and a later edit back to the first value are both legal.
+
+Follow one ID through a finite prefix. Use a fresh identity per screen,
+no reuse in the incarnation, successful locks and allocation, and no
+outside mutation or injection through the embedding API. Match actual
+critical sections, not the order in which requests started.
+
+1. [Check the producers](ExitProducers.py) from the repository root.
+   Compare every `announce`, `changes`, `drain` and `publish_with` with
+   its caller and the enclosing locks. Only Changed uses a queued
+   position. Exited is a direct tail. A label has a direct Changed
+   tail; ACK uses the queue. The close callback sends the ending,
+   pending errors and the close event before any direct change. It may
+   interleave with other batches but must not add summary offers to its
+   own batch. The lexical checks do not prove ownership, exclude all
+   indirect calls or cover arbitrary macros. For resize and the
+   viewport timer, [session.py](session.py) checks the omitted lock
+   and publication boundaries around the translated decisions.
+   Refresh only the scratch digests, then try unlocking and relocking
+   between `to_proto` and `changes`, or publishing before unlock.
+   Require the corresponding boundary check to stop both edits.
+2. [Check the drain](SummaryDrain.py) against [the session](../../../crates/server/src/session.rs).
+   Compare the extracted loop, counters and callback with
+   [capture, publishWith and label](SummaryDrainProof.lean). The adapter
+   records raw events and summary calls separately. It passes the
+   original ID, position and payload, not the row later selected for
+   publication. Check `change().cloned()` after unlocking and before
+   publication. A replaced or rejected change must not change the reply.
+   Require room for all reserved positions in u64. Overflow is a failure,
+   not a wraparound case.
+3. [Supply the history](OrderTrace.lean) at each locked sample, including
+   silent edits. Give successive captures distinct, increasing cuts even
+   inside a single critical section. Cut zero is the initial sample.
+   [Capture](OrderBatch.lean) matches the counter, queued changes and
+   direct tail to those samples. The cut at release includes exactly
+   the positions issued so far. Use a zero-summary batch for a silent
+   advance. This correspondence and the absence of a second consumer
+   are inputs, not conclusions about scheduling. Check the actual
+   `Drain` move and handle lifetime. [The ledger](OrderLedger.lean)
+   allows interleaved batches and indefinitely stalled heads, not
+   reordering inside a batch.
+4. Compare [order.py](order.py) and [its map model](Order/FunsExternal.lean)
+   with `Slot`, `insert_entry`, `publish_summary` and
+   [retire](../../../crates/server/src/registry/runner.rs). Aeneas cannot
+   translate the mutable borrow through `and_then` and `filter` here.
+   Check the replacement branches and writeback at the same ID. Model
+   `Arc::ptr_eq` by equality of handle numbers, the completion watch by
+   its sampled value and the held state lock by exclusive access. Check
+   that nothing intervenes between selection and the one recorded call
+   to `publish`. Birth inserts and numbers Created under that lock;
+   restore and pipe-only commands do not publish a birth. A stale
+   Changed gets no number. A missing exit handle is a failure, not
+   another suppression path.
+5. Check [the slot proof](OrderSlot.lean) and [its use](OrderState.lean).
+   The number consumed need not be the highest position seen. Clearing
+   a floor at equality is safe because distinct consumed positions
+   in that prefix exhaust it. If a position stalls, the floor can
+   remain. A later page at the same high position still replaces the
+   row: output may have advanced without another Changed.
+6. [pages.py](pages.py) produces both the handle-only page and a mutable
+   visit. Direct translation of the mutable range fails on the borrow
+   and loop exits. Check both stops in `visit.rs`, the slot projection,
+   codec and backward writes in [the visit model](Visit/FunsExternal.lean).
+   [returned](PagesVisit.lean) lifts the one-entry visit over a sorted,
+   ID-matched table. Check the unchanged suffix and skipped commands,
+   not just the returned rows. Only included rows call `observe`.
+   [page](OrderConnection.lean) threads the new slot into subsequent
+   steps. Use the [page bounds](#session-pages-and-metadata) and the
+   actual counter and session from the same lock. Each terminal is
+   sampled separately. A refused reply can still advance a floor.
+7. [Run](OrderRun.lean) checks the translated calls on one slot.
+   Match the [journal operations](SummaryJoin.lean) to the same
+   ID, maps, page rows, offer cuts and selected payloads. `Pairs` is
+   this matching premise, not a proof that independent runs agree.
+   [reader](OrderConnection.lean) derives the row order; it does not
+   take ordered observations as input. For exit also supply the raw
+   [gate schedule](ExitSchedule.lean). Match each stopped-state
+   observation to the same session and [post-exit steps](ExitSeal.lean).
+   [ExitSeal.py](ExitSeal.py) tracks only ID, status, exit, timestamp,
+   policy and cursor. Inspect the explicit branches for `is_some_and`,
+   the viewer, record and timer stand-ins, and the stream-changing
+   operations that must be unreachable after exit. Check completion
+   after PTY draining and no second end. [ExitChoice](ExitChoice.lean)
+   rechecks the selected exit and removal order. A queued change can
+   show exited status before the final marker. It need not have the
+   final cursor.
+8. [Follow a writer](SummaryQueue.lean) from a successful first
+   subscription decision. Keep the [journal bounds](#event-replay),
+   one encoder, one physical key per connection and one queue for
+   replies, replay and live offers. Match writer tokens and admission
+   to the same `Traffic` run. Check `fifoLabels` and `reading`: a
+   prefix of written items admits a corresponding prefix of accepted
+   packets. Labels identify calls, not unique byte strings. Supply
+   faithful packet decoding and the prefix the reader processed.
+   Resume from the last applied event in the same incarnation before
+   requesting new pages. LIST does not move that cursor. Earlier
+   replay, independent replies, ATTACHED, raw transition history,
+   client reconciliation across a gap and eventual delivery are outside
+   the claim.
+
+Check [overtaken](OrderExample.lean) with a delayed exit batch, a later
+label, retirement and a stale change. Compare both payload sequences.
+In [joined](SummaryExample.lean), key 7 reads only the page. A later
+LIST to 8 fails, 7 gets a repeat page, then refuses a synthetic bell.
+Key 9 resumes at zero. Check that it receives the newer label again,
+not the original change. The parked session is a page fixture, not a
+bell producer. The example supplies small encoded frames.
+
+Challenge one result at a time in fresh scratch directories. Check
+source guards first. Where a reviewed digest changes, update only the
+scratch input pin. Retranslate and rebuild the affected modules with
+warnings fatal. A source stop, failed translation or stale import is
+not a failed theorem. Also mutate the adapter and the external model
+separately. Restore and rerun the positive checks.
+
+| Edit | Check |
+| --- | --- |
+| Skip the direct position, count a bell or run the callback after the tail | `SummaryDrain.capture`, `publishWith` |
+| Return no direct change from `change` | `SummaryDrain.change`, `label` |
+| Stop refreshing an existing floor or change the selection comparison to strict | `OrderSlot.page`, `substitute` |
+| Keep a consumed head or reuse the last issued position | `OrderLedger.pop`, `grant` |
+| Compare a handle to itself in the adapter or discard map writeback in the model | `OrderMap.reject`, `upsert` |
+| Move observation before the byte test or drop it from the visit model | `Pages.Visit.step` |
+| Release the gate before publishing or remove the stopped-session check during resize | `Publication.critical`, `ExitSeal.frame` |
+| Forget a repeated page, shift replay or pair an offer with the original payload | `SummaryQueue` and `Pairs.rows` |
+
 ### Subscription clients
 
 The [CLI](../../../crates/clankermux/src/main.rs) prints the page results, then events. It does not apply the events to the list. The [worker](../../../web/packages/clankermux/src/client/worker.ts) updates a map and remembers a cursor. Do not use the worker model as a proof of the CLI or vice versa.
@@ -2652,13 +2784,13 @@ Compare [list and inspect](../../../PROTOCOL.md#control) with [the page model](.
 | Audited claim | What it checks |
 | --- | --- |
 | `Pages.session`, `attachments`, `history`, `truncate` | [Session projection](PagesObservation.lean) selects live or parked fields, truncates title and path at the longest fitting UTF-8 prefix, preserves attachment order, copies attention and includes resolved records only on request. The live cursor agrees with a reachable stream history. |
-| `Pages.get`, `inspect`, `label` | [Dispatch](PagesDispatch.lean) distinguishes missing terminals and returns full records for inspect. Label checks bytes before lookup, then stopping. Success changes only the label in the edit callback and attempts a change event before replying with the same record-free view. |
+| `Pages.get`, `inspect`, `label` | [Dispatch](PagesDispatch.lean) distinguishes missing terminals and returns full records for inspect. Label checks bytes before lookup, then stopping. Success changes only the label in the edit callback and offers a change before replying with the original record-free capture. Selection can substitute a newer row in the event. |
 | `Pages.loopPage`, `pageOf`, `list`, `subscribe` | [Page selection](Pages.lean) starts strictly after the supplied key. It takes the longest prefix within the count and byte rules. With no replay parameters, [subscription](PagesDispatch.lean) uses this same first page and the journal cut, even on a repeat. |
 | `V2.Pages.membership`, `ascending`, `resume`, `advance` | For ordered, distinct keys matching terminal IDs and positive count, a continuation names the last emitted ID. If terminal IDs stay fixed across requests, the next candidates are exactly the remaining IDs and strictly fewer, even if session fields change. |
 | `V2.Pages.firstException`, `envelope`, `defaultItem`, `Pages.defaultList` | [Sizing](../../../spec/V2/PagesBudget.lean) charges compact session bytes plus one, reserving 4 KiB for the reply. The first item bypasses the byte budget, not the count. An oversized single item may still lead to an error. |
 | `Pages.defaultList`, `defaultSubscribe` | Given the item and envelope bounds, the compact [list and fresh subscription replies](../../../spec/V2/BudgetJoin.lean) selected by dispatch fit the default frame. Compare [page members](../../../spec/V2/PageJson.lean) with and without a cursor. |
 
-Inspect [the adapter](pages.py) against [membership](../../../crates/server/src/registry/runner.rs), [registry](../../../crates/server/src/registry.rs), [session](../../../crates/server/src/session.rs) and [control](../../../crates/server/src/control.rs). Review the omitted context before refreshing the digest. The adapter owns range keys and expands method pointers into closures to avoid unsupported lifetime relations. It moves the shared-handle clone into terminal selection and gathers handles before the loop. The [index model](Model/FunsExternal.lean) supplies ordered map lookup and range and runs the extracted filter callback. This assumes key order agrees with Rust, stable membership, pure selection, identity-preserving handle clones and successful locks and allocation. Gathering handles does not read sessions.
+Inspect [the adapter](pages.py) against [membership](../../../crates/server/src/registry/runner.rs), [registry](../../../crates/server/src/registry.rs), [session](../../../crates/server/src/session.rs) and [control](../../../crates/server/src/control.rs). Review the omitted context before refreshing the digest. The adapter owns range keys and expands method pointers into closures to avoid unsupported lifetime relations. The handle-only projection erases [slot writes](#session-summary-order). It moves the shared-handle clone into terminal selection and gathers handles before the loop. The [index model](Model/FunsExternal.lean) supplies ordered map lookup and range and runs the extracted filter callback. This assumes key order agrees with Rust, stable membership, pure selection, identity-preserving handle clones and successful locks and allocation. Gathering handles does not read sessions.
 
 The adapter requires the exact `pwd_path(&live.term.pwd())` call and supplies the normalized result. The other inputs supply screen values, current command, resolved records and selected attention. Check their producers separately. The shared Aeneas string conversion uses a 32-bit byte bound on title and path before truncation. Live ring lengths must fit usize and stream offsets u64. The edit callback returns its session by value. The trace observes its result, the explicit emit and reply calls, not dirty tracking, pending events, parking, publication or delivery. For the stopping branch, compare the extracted `internal` in pages.rs with registry.rs. The adapter specializes the display argument to `&str` and uses `into()` for the diagnostic. [The shared error projection](PagesView.lean) maps the returned code to [`LabelError.code`](../../../spec/V2/Pages.lean). The proof ignores diagnostic text.
 
@@ -2680,8 +2812,8 @@ This test alone cannot force the race.
 
 - [ExitOrder](../../../spec/V2/ExitOrder.lean) distinguishes launched and startup terminals. Check the number sequence, the unique exit before the first successful take, the separate removal offer, and absence after folding the removal and subsequent events. It does not update old page rows that a client never reconciles.
 - [ExitProducers](ExitProducers.py) inventories lexical sites in the daemon and CLI, including event vectors, gate writes and retirement. Inspect `create`, `register` and `run`: each new screen gets one completion task after registration. Plain commands retire without a screen. Verify the same session, exit operand, ID and no second completion. The ID allocator must not reuse an issued or loaded key. [ExitBatch.created and ExitBatch.managed](ExitSchedule.lean) join registration with the [translated completion paths](OutputLog.lean), including unsuccessful log publication. Each completed terminal task calls the end handler exactly once for that screen and result. A plain command has no terminal dispatch. Recheck the guarded spawn sites, capture bindings and single invocation on normal completion. Supply the observed PTY polls and log outcomes. Site counts do not resolve aliases, macros or scheduler behavior.
-- [ExitBatch.source](ExitSchedule.lean) connects [the end snapshot](ExitSnapshot.lean) to [the publisher](PublicationSources.lean). Match the lifecycle drain handle to the observed vector, the PTY result and the held post-seal session fields. A drain can include changes, never another lifecycle transition for that ID. Check `emit_all` and every final `emit` in journal.rs. Each offer has its own registry critical section. [The projection](publication.py) records calls and guard boundaries; inspect the state guards of `emit` and `retire` before updating their digests.
-- [ExitSchedule](ExitSchedule.lean) allows ordinary offers between drain elements, publication and retirement. Match the locked status, installed handle, lookup, timer and per-offer map observations to one terminal. Assume fresh mutex identity, faithful Arc clones, successful locks, program order and mutex exclusion. A wait on the held gate cannot return. [AttachmentEnd](AttachmentEnd.lean) checks transmission through direct and deferred requests. [ExitDelivery](ExitDelivery.lean) checks two contenders, both startup statuses, the successful take and journal segments across arbitrary subscription cuts. Instantiate the schedule with the sealed snapshot from `ExitBatch.source`. The single end handoff matches the installation count and the exit result in every numbered exit for that ID. The same snapshot must finish the drain. [A segment](ExitJournal.lean) requires prior receipts whose numbered events match the preceding offers and whose encoded frames equal the journal history from the start cut, not just its length. Supply the current subscribers and encoder under the existing bounds. [The raw publisher](PublicationTrace.lean) still accepts a late exit if a caller violates the schedule.
+- [ExitBatch.source](ExitSchedule.lean) connects [the end snapshot](ExitSnapshot.lean) to [the publisher](PublicationSources.lean). Match the lifecycle drain handle to the observed vector, the PTY result and the held post-seal session fields. A drain can include changes, never another lifecycle transition for that ID. Check `emit_all` and `finish` in journal.rs. These record candidates before [summary selection](#session-summary-order), not necessarily the final rows. Each offer has its own registry critical section. [The projection](publication.py) records calls and guard boundaries; inspect the state guards of `emit` and `retire` before updating their digests.
+- [ExitSchedule](ExitSchedule.lean) allows ordinary offers between drain elements, publication and retirement. Match the locked status, installed handle, lookup, timer and per-offer map observations to one terminal. Assume fresh mutex identity, faithful Arc clones, successful locks, program order and mutex exclusion. A wait on the held gate cannot return. [AttachmentEnd](AttachmentEnd.lean) checks transmission through direct and deferred requests. [ExitDelivery](ExitDelivery.lean) checks two contenders, both startup statuses, the successful take and journal segments for **raw** candidates. Use [ExitChoice.delivery](ExitChoice.lean) for the selected journal. Only without overtaking does the exit have to carry the entire sealed row. Instantiate the schedule with the sealed snapshot from `ExitBatch.source`. The single end handoff matches the installation count and the exit result for that ID. The same snapshot must finish the raw drain. [A segment](ExitJournal.lean) requires prior receipts whose numbered events match the preceding offers and whose encoded frames equal the journal history from the start cut, not just its length. Supply the current subscribers and encoder under the existing bounds. [The raw publisher](PublicationTrace.lean) still accepts a late exit if a caller violates the schedule.
 - In disposable copies, refresh the relevant source digests and challenge duplicate ends, extra producers, replacing clone by take, a missing gate on either branch or timer, and swapping release and exit. Distinguish refusal to extract from a changed Lean result. An early release must break `critical`; substituting a pre-seal cursor must break the snapshot proof or witness. Confirm that stale changes are suppressed but late attachment closes remain possible.
 
 The schedule covers protocol callers in the shipped server. It is not a proof of arbitrary library users injecting events, of OS delivery, or of a globally consistent session page.
@@ -2694,7 +2826,7 @@ Check [the event contract](../../../PROTOCOL.md#events) against [typed offers](.
 | --- | --- |
 | [Retirement](PublicationRetirement.lean): `retirement`, `lateChange`, [`suppress`](Publication.lean) | Retiring a standalone or managed terminal blocks even a stale viewport change. An unsaved completion can leave a command entry but not a terminal. No number, writer attempt or retention change while absent. |
 | `variant`, `discriminator`, `coverage`, `envelope` | All 13 Rust constructors map to their own [event kind](../../../spec/V2/EventKind.lean). Check the constructor order against the shared list. Every kind has a Rust witness and the expected protocol spelling. This checks the typed projection, not serde or the fields and reasons of status changes. |
-| `commit`, `fanOut` | The gate checks only session changes. An accepted event gets the next number on channel zero. Every subscriber gets one send attempt with the same bytes used for retention. Only successful writers remain, in order. Use the journal bounds above. |
+| `commit`, `fanOut` | This journal gate checks only changes. Check [prior slot selection](#session-summary-order) separately. An accepted event gets the next number on channel zero. Every subscriber gets one send attempt with the same bytes used for retention. Only successful writers remain, in order. Use the journal bounds above. |
 | `subscribeLive`, `firstLive`, `refusedReplay` | Reply and attempted replay precede registration and the next fan-out. Check an empty subscription with a rejected first live write, and a replay refused after its first accepted frame. |
 | [Sources](PublicationSources.lean) | Check pending-event order, visible and hidden launches, exit and removal decisions, server attachment handles and closure reasons. Announcement compares title, pwd, attention and current command. It doesn't announce input time alone. |
 | [Effects](PublicationEffects.lean) | Check ordered callbacks and an arbitrary list of pending notices. Each command mark precedes its event with the same offset. Check bell intervals against the last emitted bell, truncate both notification fields and request one final announcement if changed. |

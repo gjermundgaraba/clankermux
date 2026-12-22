@@ -55,7 +55,8 @@ ordered(fn, block, retain, stop, decode,
         viewport, lookup, "let hello = self.hello.as_ref()", engine, invoke)
 ordered(full, "let resume = open", "let id = NEXT_ID.fetch_add(", "let mut s = session.lock()",
         limit, "if resume.is_some_and(", "s.attached.push(", "s.events.push(opened);",
-        apply, "(s.take_events(), s.to_proto(false))", "registry.emit_session(",
+        apply, "let changed = s.to_proto(false);\n        s.changes(session, Some(changed))\n    };",
+        "events.publish(registry);",
         "let task = Task {", "Ok(Handle {")
 
 take_previous = ok(block, "self.channels.remove(&channel)", "previous")

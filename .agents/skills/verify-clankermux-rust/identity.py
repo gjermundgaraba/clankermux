@@ -2,7 +2,7 @@ from hashlib import sha256
 from pathlib import Path
 
 source = Path("registry.rs").read_bytes()
-if sha256(source).hexdigest() != "a981570b936339a034e18d77469a2bc7682b96fd4fcb5f8fd6ac330caf37a3a3":
+if sha256(source).hexdigest() != "420ac205c7fc3d28a82809cde3a3193a1463193ffbf79efbbb59b23a5234c6cb":
     raise SystemExit("Review both UUID sources, terminal construction and restored session insertion")
 
 registry = source.decode()
@@ -57,5 +57,5 @@ fn terminal(launch: Launch) -> Terminal {
 
 fn install(file: ParkFile, sessions: &mut BTreeMap<String, runner::Entry>) {
 """ + info + "\n" + load.replace("let mut session", "let session") + """        };
-""" + insert.replace(store, "session") + """}
+""" + insert.replace("Slot::new(" + store + ")", "session") + """}
 """)

@@ -60,7 +60,7 @@ theorem removal (state : lifecycle.State) (id : Str) (sessions : Nat → closing
 
 open entry pages in
 theorem edit {T E : Type}
-    (f : core.ops.function.FnOnce E Session ((T × Bool) × Session)) (env : E)
+    (f : core.ops.function.FnOnce E Session ((T × Bool × Option entry.proto.message.Session) × Session)) (env : E)
     (r : Registry) (w : Writer) (key : String) :
     ∃ code text,
       (do let stopping ← closed; Registry.edit_metadata f {r with stopping} w key env) =
@@ -90,7 +90,7 @@ theorem label (r : entry.pages.Registry)
   have cmp : cap.val < p.label.utf8ByteSize ↔ r.config.limits.label.val < p.label.utf8ByteSize := by omega
   have n : UScalar.inBounds .Usize p.label.utf8ByteSize := by scalar_tac
   obtain ⟨code, text, guarded, result⟩ := edit
-    pages.label.closure.Insts.CoreOpsFunctionFnOnceTupleSessionPairPairSessionBoolSession
+    pages.label.closure.Insts.CoreOpsFunctionFnOnceTupleSessionPairTupleTupleBoolOptionSessionSession
     p.label r w p.session
   rw [observed, bind_ok] at guarded
   by_cases over : r.config.limits.label.val < p.label.utf8ByteSize

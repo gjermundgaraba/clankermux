@@ -2,9 +2,12 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
+import slots
+
 registry = Path("registry.rs").read_text()
 runner = Path("runner.rs").read_text()
 log = Path("log.rs").read_text()
+session = Path("session.rs").read_text()
 
 
 def section(source, start, stop):
@@ -46,7 +49,8 @@ read = project(read, [
     ("]).await", "], trace)"),
     ("let mut s = session.lock().unwrap();", "let s = session;"),
     ("]);", "], trace);"),
-    ("registry.emit_all(events);", "trace.emit_all(events);"),
+    ("s.drain(session, None)", "s.take_events()"),
+    ("events.publish(registry);", "trace.emit_all(events);"),
     ("file.flush().await", "file.flush(trace)"),
     ("tokio::task::yield_now().await", "trace.yield_now()"),
 ])
@@ -129,8 +133,8 @@ output = project(output, [
 
 after = section(runner, "            let mut result = output.wait(", "\n        });")
 created = section(registry, "            let result = runner::Output::Terminal(", "\n        });")
-screen = section(runner, "        let screen = match &output", "        self.state.lock()")
-managed = project(screen + after, [
+screen = section(runner, "        let (screen, initial) = match &output", "        self.insert_entry(")
+managed = project(slots.screen(screen) + after, [
     ("term.session.lock().unwrap().managed = true;", "term.session.managed(joined);"),
     ("Some(term.session.clone())", "Some(term.session)"),
     ("output.wait(&registry, child, Some(log), Some(stop)).await",
@@ -160,10 +164,12 @@ context = (
     run_context.replace(screen, "").replace(after, ""),
     create_context.replace(created, ""),
     section(registry, "fn keep_log(", "\n}"),
-    section(Path("session.rs").read_text(), "pub fn blocking<T>", "\n}"),
+    section(session, "pub fn blocking<T>", "\n}"),
+    *slots.storage(registry, runner),
+    *slots.publication(session, registry),
 )
 digest = sha256("\0".join(context).encode()).hexdigest()
-if digest != "777f3b2b53f7db773ae704bf023093740f991828e12b1b95d4eed71bc6a476d7":
+if digest != "ab21a485619af32c7bf1560653656d23de0303fbd929953f1bcf612ee3e4d0f8":
     raise SystemExit(f"Review async output boundaries, launch paths and marker fields {digest}")
 completion = "\n".join(line for line in fields.splitlines() if not line.strip().startswith("#[serde("))
 support = """

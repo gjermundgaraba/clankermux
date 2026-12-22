@@ -1,6 +1,8 @@
 from hashlib import sha256
 from pathlib import Path
 
+import slots
+
 ranges = []
 registry, runner, lib, pty, session = [
     Path(name + ".rs").read_bytes().decode()
@@ -68,7 +70,7 @@ route = replace(route, ")\n                .map_err(|e| spawn_error(&launch.argv
 run = section(runner, "        let dir = self\n            .config\n            .log_dir", "        let id = launch",
               "pub(crate) fn run(")
 create = section(registry, "        let (launch, _admission) =", "        let log = self")
-screen = section(runner, "        let screen = match &output", "        self.state.lock()")
+screen = slots.screen(section(runner, "        let (screen, initial) = match &output", "        self.insert_entry("))
 screen = replace(screen, "term.session.lock().unwrap().managed", "managed")
 login_defaults = section(lib, "        log_dir: ", "        version: env!")
 passwd = section(lib, "    let (shell, home) = passwd_entry()", "\n")
@@ -233,6 +235,6 @@ context = "\0".join((registry, runner, lib, pty, session))
 for selected in ranges:
     context = replace(context, selected, "")
 digest = sha256(context.encode()).hexdigest()
-if digest != "13990d7070d081564aea42128b5c8a70d8425fc647c853534a947bd78b07abd9":
+if digest != "1269d7488223e1477890da0c55c4f6eb36878ada59c1206801f9e0ed36116340":
     raise SystemExit("Review launch context, admission and PTY effects: " + digest)
 Path("launch.rs").write_text(source)

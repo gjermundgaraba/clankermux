@@ -15,10 +15,10 @@ def one(text, pattern):
     return match
 
 
-session = source("session", "6e5df467842609f681c154a319e4b3517e413e84fd9df05443bc30621f3e51f5")
-attach = source("attach", "abbd741f56e6f911a9cc0411a734472baedf64a430f678a5332c64f815b15097")
+session = source("session", "5938ed27660b6323b08f4ac7f937b884c21985370faf6997b301cc69bef96d96")
+attach = source("attach", "8533083d92b0ff0fab390debe6f3a1300248baf7d9193c50801f874376ea8f74")
 error = source("ghostty-error", "8c939eabdc07a52d16f7af5b68b7621cf575424c18d6b1b97e769ea0a4505554")
-registry = source("registry", "a981570b936339a034e18d77469a2bc7682b96fd4fcb5f8fd6ac330caf37a3a3")
+registry = source("registry", "420ac205c7fc3d28a82809cde3a3193a1463193ffbf79efbbb59b23a5234c6cb")
 scrollback, continuation = one(registry, r"^    term\.set_scrollback_max_bytes\((.*?)\)\?;\n"
                                         r"    term\.set_continuation_max_bytes\((.*?)\)\?;$")
 boot = one(attach, r"^    async fn bootstrap\(.*?^    }$")

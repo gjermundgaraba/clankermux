@@ -1,6 +1,8 @@
 from pathlib import Path
 from hashlib import sha256
 
+import slots
+
 
 def split(s, m):
     if s.count(m) != 1:
@@ -20,10 +22,15 @@ r = Path("registry.rs").read_text()
 s = Path("session.rs").read_text()
 p = Path("park.rs").read_text()
 records = Path("records.rs").read_text()
+runner = Path("runner.rs").read_text()
 
 park = between(p, "pub struct ParkFile", "const SESSION_JSON")
 record = between(records, "pub struct Loaded", "fn transient(")
 body = between(s, "pub struct Parked", "    pub fn running(")
+drain = slots.section(s, "#[must_use]\npub(crate) struct Drain<'a> {", "pub struct Session {")
+body = replace(body, drain, "")
+body = replace(body, "    pub(crate) issued: u64,\n", "")
+body = replace(body, "            issued: 0,\n", "")
 body = replace(body, "    pub(crate) exit_publication: Option<Arc<Mutex<()>>>,\n", "")
 body = replace(body, "            exit_publication: None,\n", "")
 gone = between(s, "    pub fn gone(", "    pub fn live(")
@@ -36,8 +43,10 @@ context = (
     replace(replace(startup, visits, ""), guard, ""),
     between(s, "    pub fn to_proto(&self, with_records:", "    pub fn queue_input"),
     between(p, "pub struct Loaded", "const SESSION_JSON"),
+    drain,
+    *slots.storage(r, runner),
 )
-if sha256("\0".join(context).encode()).hexdigest() != "4d16b250e21c2dd7ea88ad55e859ddac05c9808d6ac1f3c9b8de3599723a8dff":
+if sha256("\0".join(context).encode()).hexdigest() != "f4e854859a273bae7783c221bc37a1fcdcfda64eac82dfa6109daa292c28a682":
     raise SystemExit("Check the registry startup order, loaded fields and summary caller before updating restore")
 
 restore = replace(restore, "fn restore(&self, loaded: park::Loaded)", """fn restore(
@@ -50,6 +59,7 @@ restore = replace(restore, "Records::load(", "load_records(")
 restore = replace(restore, "Commands::load(", "load_commands(")
 restore = replace(restore, "session.to_proto(", "publish(&session, ")
 restore = replace(restore, "self.state.lock().unwrap().sessions.insert(", "self.insert(")
+restore = replace(restore, "Slot::new(Arc::new(Mutex::new(session)))", "Arc::new(Mutex::new(session))")
 guard = replace(guard, "session.lock().unwrap()", "session")
 restore = replace(restore, "crate::session::announced", "crate::installed::announced")
 visits = replace(visits, "park::load(&registry.sessions_dir())", "selected")

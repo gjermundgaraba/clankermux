@@ -47,7 +47,7 @@ rules=(
   EventKind Publication PublicationEffects PublicationOffsets StatusEvents
   Recovery Restore Restart
   Withdrawal CloseSave
-  Refresh Subscriber RefreshView RefreshTrace RefreshReplay ExitOrder
+  Refresh Subscriber RefreshView RefreshTrace RefreshReplay ExitOrder Summary
   ErrorJson Discovery Writing Dispatch
   AutoAck
   CallErrors

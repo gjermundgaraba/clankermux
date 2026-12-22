@@ -28,6 +28,11 @@ reviewed = {
         ("startup::pick", "rev", slice_iter, "TraitDefault"),
     ],
     "Persist": [("persist::write", "flatten", "persist::os::ReadDir", "TraitDefault")],
+    "Sealed": [
+        ("sealed::Session::apply_report", "any", slice_iter, "TraitImpl"),
+        ("sealed::Session::ack", "map", slice_iter, "TraitDefault"),
+        ("sealed::Session::ack", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
+    ],
     "Status": [
         ("statuscheck::Records::resolved", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
         ("statuscheck::Records::attention", "filter_map", "alloc::collections::btree::map::Values", "TraitDefault"),

@@ -22,12 +22,14 @@ restore = registry[registry.index(b"    fn restore("):registry.index(b"    pub a
 load = restore[restore.index(b"        let records::Loaded"):restore.index(b"        let body =")]
 removed = restore[restore.index(b"        if !dropped.is_empty()"):restore.rindex(b"    }\n")]
 context = edit.replace(changes, b"").replace(reply, b"") + restore.replace(load, b"").replace(removed, b"")
-if sha256(context).hexdigest() != "01c5173eabce1965c9c1a60276a6c276105d8968deb6fbbf3959dec37140221b":
+if sha256(context).hexdigest() != "c7c4e1a1b1d98ddb9c707d114d963936bcd3bf92bf59da4a05f7a3dd76fc414e":
     raise SystemExit("Review control.rs ack and registry.rs restore around record edits")
 
 if changes.count(b"p.record_ids.as_deref()") != 1:
     raise SystemExit("Review AckParams.record_ids borrow")
-changes = changes.replace(b"p.record_ids.as_deref()", b"ids")
+if changes.count(b"(ids, changed, None)") != 1:
+    raise SystemExit("Review the ACK result and absence of a direct change")
+changes = changes.replace(b"p.record_ids.as_deref()", b"ids").replace(b"(ids, changed, None)", b"(ids, changed)")
 
 
 def lift(source, start, end, call, signature, result):

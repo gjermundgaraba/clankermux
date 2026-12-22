@@ -50,14 +50,15 @@ period = span(registry, r"^                    let running = session.lock.*?^   
               ("registry.park(&session).await;", "return true;"))
 routine = span(registry, r"^    async fn park_if\(.*?\n(?=    \})")
 recheck, gate = park_if.project(routine, "stopping", "s.unparked.is_none()")
-label = span(control, r"^        s.label = p.label;\n        \(s.to_proto\(false\), ([^\n]+)\)")
+label = span(control, r"^        s.label = p.label;\n        \(\(\), ([^,\n]+), Some\(s.to_proto\(false\)\)\)")
 ack = span(control, r"^        let changed = !?ids[^\n]+")
 edit = span(registry, r"^    pub\(crate\) fn edit_metadata.*?^        let mut s = session.lock\(\).unwrap\(\);\n(.*?^        let park_now = [^\n]+)",
             ("self.is_stopping()", "stopping"),
             ('return Err(internal("server stopping"));', "return (invoked, None);"),
-            ("let (result, changed) = edit(&mut s);", "invoked = true;\n        let (result, changed) = callback;"),
+            ("let (result, changed, summary) = edit(&mut s);", "invoked = true;\n        let (result, changed) = callback;"),
             ("s.gone()", "gone"), ("s.touch()", "s.touch(now)"), ("s.status()", "status"))
-dispatch = span(registry, r"^        if park_now \{.*?^        \}",
+dispatch = span(registry, r"^            if park_now \{.*?^            \}",
+                ("let session = session.clone();", ""),
                 ("let registry = self.clone();", ""),
                 ("tokio::spawn(async move { registry.park_if(&session, ", "return (invoked, Some((result, Some("),
                 (").await });", "))));"))
@@ -96,7 +97,7 @@ for src, slices in regions.items():
             context.update(src[end:start].encode() + b"\0")
             end = stop
     context.update(src[end:].encode() + b"\0")
-if context.hexdigest() != "fcfd621c9c0f6cb62a3a309ca3af1f78d6ece2f0e4390122fbb4ec90b1d062a4":
+if context.hexdigest() != "3def4236357acd95a38af904b0e9f07f8b7b380989bcc8a29bf263abcef247fc":
     raise SystemExit("Review save timing, capture and metadata callers and projections: " + context.hexdigest())
 
 Path("parking.rs").write_text(f"""

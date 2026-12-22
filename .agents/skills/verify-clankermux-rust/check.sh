@@ -108,7 +108,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/last.py"
   echo 'include!("last-replay.rs");' >>read.rs
   python3 "$skill/recovery.py"
-  python3 "$skill/restore.py"
+  python3 -B "$skill/restore.py"
   python3 "$skill/signals.py"
   python3 "$skill/child.py"
 )
@@ -245,7 +245,9 @@ audit() {
   for claim in "$@"; do
     echo "#print axioms $claim" >> "$file.lean"
     axioms="propext, Classical.choice, Quot.sound"
-    if [[ $claim == V2.Refresh.replay || $claim == V2.Refresh.applied ||
+    if [[ $claim == OrderLedger.empty || $claim == V2.Summary.restrict || $claim == V2.Summary.changed ||
+          $claim == V2.Summary.afterPage || $claim == V2.Summary.reversion ||
+          $claim == V2.Refresh.replay || $claim == V2.Refresh.applied ||
           $claim == V2.Queries.cleared || $claim == V2.Queries.replace || $claim == V2.Queries.omitted ||
           $claim == RGBProof.fields || $claim == PaletteProof.raw ||
           $claim == V2.Queries.noRead || $claim == QueryProof.fields ||
@@ -289,7 +291,13 @@ audit() {
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
       echo "'$claim' does not depend on any axioms" >> "$file.expected"
       continue
-    elif [[ $claim == V2.ExitOrder.absent || $claim == V2.ExitOrder.race || $claim == V2.ExitOrder.startup ||
+    elif [[ $claim == SummaryDrain.eventBijective || $claim == SummaryDrain.order ||
+          $claim == OrderMap.read || $claim == OrderMap.untouched || $claim == OrderLedger.grant ||
+          $claim == OrderState.Source.identifier || $claim == OrderState.Source.atStamp ||
+          $claim == OrderState.listed || $claim == OrderState.home || $claim == OrderState.Valid.initial ||
+          $claim == OrderState.Valid.grant || $claim == V2.Summary.selected || $claim == V2.Summary.exit ||
+          $claim == ExitSeal.captured || $claim == ExitChoice.choice || $claim == ExitChoice.substitute ||
+          $claim == V2.ExitOrder.absent || $claim == V2.ExitOrder.race || $claim == V2.ExitOrder.startup ||
           $claim == V2.Shutdown.blockedAdmission ||
           $claim == V2.Refresh.restart || $claim == V2.Refresh.resumed ||
           $claim == V2.Client.Scoped.decision || $claim == V2.Client.WebMount.sends || $claim == V2.Client.WebMount.sameDefaults || $claim == V2.Client.WebMount.before ||
@@ -406,7 +414,11 @@ audit() {
           $claim == V2.Client.retained || $claim == InboxProof.replyFields || $claim == InputProof.overflow || $claim == InputProof.notRunning ||
           $claim == InputProof.stateFields || $claim == InputProof.unitFields || $claim == InputProof.distinctCallbacks ]]; then
       axioms="propext"
-    elif [[ $claim == V2.Admission.precheck || $claim == V2.Admission.rejected ||
+    elif [[ $claim == SummaryDrain.numbered || $claim == SummaryDrain.positions ||
+          $claim == SummaryDrain.change || $claim == Pages.Visit.sameHandles ||
+          $claim == ExitChoice.valid || $claim == V2.Summary.Example.laterEdit ||
+          $claim == SummaryQueue.fifoLabels || $claim == SummaryQueue.reading || $claim == SummaryQueue.selectedKey ||
+          $claim == V2.Admission.precheck || $claim == V2.Admission.rejected ||
           $claim == V2.Admission.request || $claim == V2.Admission.automatic ||
           $claim == V2.Admission.expiry || $claim == V2.Admission.grace ||
           $claim == V2.Admission.overlap || $claim == V2.Admission.laterToken ||
@@ -577,7 +589,7 @@ translate SnapshotTransfer TypesExternal Types
 mkdir Life
 cp "$skill"/Life/*External.lean Life/
 cp "$skill"/Life.lean .
-python3 "$skill/lifecycle.py"
+python3 -B "$skill/lifecycle.py"
 extract Life \
   --start-from crate::ended --start-from crate::remove_now --opaque crate::Trace --opaque crate::_::emit \
   --start-from crate::_::get --start-from crate::register --start-from crate::register_command \
@@ -618,7 +630,7 @@ translate Marker TypesExternal Types
 mkdir Drain
 cp "$skill"/Drain/{TypesExternal,FunsExternal}.lean Drain/
 cp "$skill"/{Drain,OutputLog,StreamSourceProof}.lean .
-python3 "$skill/output.py"
+python3 -B "$skill/output.py"
 extract Drain --start-from crate::managed --start-from crate::created --include proto::message::_::clone \
   --opaque crate::env --include libc --include core::io::error::_::eq --include core::option::_::eq -- \
   --crate-name drain --crate-type lib --edition 2024 --extern "proto=$proto" --extern "libc=$(metadata libc tokio)" "${args[@]}" drain.rs
@@ -795,8 +807,48 @@ audit Publication V2.Publication.kindIndex V2.Publication.catalog V2.Publication
   Publication.fanOut Publication.commit Publication.suppress Publication.subscribeLive \
   Publication.Example.firstLive Publication.Example.refusedReplay
 audit PublicationSources Publication.emitAll Publication.emitSession Publication.created Publication.ended \
-  Publication.critical Publication.withdraw \
+  Publication.critical Publication.withdraw Publication.finish Publication.changed Publication.finished \
+  Publication.Example.closeBatch \
   Publication.opening Publication.closing Publication.announceStart Publication.fields Publication.announcement
+
+mkdir Order
+cp "$skill"/Order/{TypesExternal,FunsExternal}.lean Order/
+python3 -B "$skill/order.py"
+extract Order --start-from crate::_::new --start-from crate::_::publish_summary \
+  --start-from crate::_::insert_entry --start-from crate::_::retire \
+  --opaque proto::message::Session --opaque proto::message::_::clone --opaque crate::key \
+  --opaque crate::Map --opaque crate::_::get_mut --opaque crate::_::insert --opaque crate::_::remove -- \
+  --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" "${args[@]}" order.rs
+translate Order TypesExternal Types FunsExternal Funs
+
+mkdir Visit
+cp "$skill"/Visit/{TypesExternal,FunsExternal}.lean Visit/
+extract Visit --start-from crate::visit \
+  --opaque crate::Slot --opaque crate::Terminals --opaque crate::Capture --opaque crate::Codec \
+  --opaque crate::_::lock --opaque crate::_::observe --opaque crate::_::to_proto \
+  --opaque crate::serde_json::to_writer --opaque proto::message::Session -- \
+  --crate-name visit --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" visit.rs
+translate Visit TypesExternal Types FunsExternal Funs
+lean -DwarningAsError=true -o PagesVisit.olean PagesVisit.lean
+audit PagesVisitExample Pages.selection Pages.Visit.slotMut Pages.Visit.observe Pages.Visit.absent \
+  Pages.Visit.step Pages.Visit.agree Pages.Visit.written Pages.Visit.range Pages.Visit.sameHandles \
+  Pages.Visit.page Pages.Visit.lookup Pages.Visit.returned Pages.Visit.Example.ready \
+  Pages.Visit.Example.writeback Pages.Visit.Example.sampled Pages.Visit.Example.level
+
+mkdir SummaryDrain
+cp "$skill"/SummaryDrain/{TypesExternal,FunsExternal}.lean SummaryDrain/
+cp "$skill/SummaryDrainProof.lean" .
+python3 "$skill/SummaryDrain.py"
+extract SummaryDrain --start-from crate::_::changes --start-from crate::_::drain --start-from crate::_::change \
+  --start-from crate::_::publish --start-from crate::_::publish_with --start-from crate::edit \
+  --opaque proto::message::Session --opaque proto::message::Peer --opaque proto::message::StatusRecord \
+  --opaque proto::message::StatusReason --opaque proto::message::ProgressState \
+  --include core::option::_::map --include core::option::_::cloned -- \
+  --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" summary_drain.rs
+translate SummaryDrain TypesExternal Types FunsExternal Funs
+audit SummaryDrainProof SummaryDrain.{eventBijective,numbered,positions,order,capture,publishWith,publish,change,changes,label,successive,offer} \
+  SummaryDrain.Example.{renamed,exited,quiet,exhausted}
+
 audit PublicationEffects V2.Publication.notification V2.Publication.bellWindow \
   V2.Publication.reportBeforeAnnouncement Publication.callbacks Publication.coalesce \
   Publication.effectStep Publication.progressLimit Publication.flush
@@ -1307,7 +1359,7 @@ audit WriteProof V2.Input.total V2.Input.bound \
 mkdir Launch
 cp "$skill"/Launch/{TypesExternal,FunsExternal}.lean Launch/
 cp "$skill/Launch.lean" .
-python3 "$skill/launch.py"
+python3 -B "$skill/launch.py"
 extract Launch --start-from 'crate::_::run' --start-from 'crate::_::create' \
   --start-from crate::runner::screen --opaque crate::retain \
   --opaque crate::contains --start-from crate::terminal --start-from crate::spawn_error \
@@ -1639,6 +1691,44 @@ audit ExitSchedule ExitSchedule.{explicit,exclusion,refine,payload} ExitBatch.{c
 audit ExitDelivery ExitSchedule.{winner,delivery,startup,contenders}
 audit ExitAdmission ExitAdmission.{blocked,withdrawal,completion,automatic,busyWake}
 audit ExitSave ExitAdmission.{stale,saveCut}
+
+mkdir Sealed
+cp "$skill"/Sealed/{TypesExternal,FunsExternal}.lean Sealed/
+cp "$skill"/{ExitSeal,OrderActions,ExitChoice,ExitChoiceExample}.lean .
+python3 "$skill/ExitSeal.py"
+extract Sealed --opaque crate::Rows --start-from crate::open --start-from crate::resize \
+  --start-from crate::label --start-from crate::submit --start-from crate::timer \
+  --start-from crate::_::remove_attachment --start-from crate::_::ack \
+  --start-from crate::_::status --start-from crate::_::cursor \
+  --include core::option::_::or --include core::option::_::is_some_and \
+  --include core::option::_::clone --include core::tuple::_::ne \
+  --include proto::message::_::eq --include proto::message::_::clone -- \
+  --crate-name sealed --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" sealed.rs
+translate Sealed TypesExternal Types FunsExternal Funs
+audit ExitSeal ExitSeal.{observed,inactive,frame,history,captured}
+lean -DwarningAsError=true -o OrderActions.olean OrderActions.lean
+audit ExitChoice ExitChoice.{choice,substitute,valid,exited,order,observations,follows,resumed,delivery,ended,released}
+audit ExitChoiceExample ExitChoice.Example.{endings,loaded}
+
+cp "$skill"/Order{Slot,Map,Ledger,State,Batch,Run,Trace,Example,Connection}.lean .
+audit OrderSlot OrderSlot.{initial,page,substitute,advance}
+audit OrderMap OrderMap.{read,untouched,install,pipe,upsert,reject,retire}
+audit OrderLedger OrderLedger.{empty,grant,pop,raised,track,clearance}
+audit OrderState OrderState.{Source.identifier,Source.atStamp,listed,home} \
+  OrderState.Valid.{initial,grant,page,consume}
+audit OrderBatch OrderBatch.{capture,allocated,callback}
+audit OrderRun OrderState.{granted,retired,correct}
+audit OrderTrace OrderState.{samples,launch,Trace.refinement,Trace.follows} \
+  V2.Summary.{restrict,changed,selected,resume,continuation,removal,exit,afterPage,reversion} \
+  V2.Summary.Example.{overlap,pageOnly,laterEdit,stale,endRows,loaded}
+audit OrderExample OrderExample.{quiet,overtaken}
+cp "$skill"/Summary{Queue,Join,Example}.lean .
+audit SummaryQueue SummaryQueue.{Good.step,Stream.step,Stream.opened,Stream.applied,fifoLabels,reading,leading,offered,carries} \
+  SummaryQueue.{Applied.connect,Reader.applied,Reader.follows}
+audit SummaryJoin SummaryQueue.{Pairs.rows,Logged.step,Reader.logged,selectedKey,Logged.follows,Reader.selected}
+audit OrderConnection OrderState.{visited,page,reader}
+audit SummaryExample SummaryQueue.delivery SummaryQueue.Example.{ready,answer,send,pageStep,traced,joined}
+
 
 mkdir IdentityModel
 cp "$skill"/IdentityModel/{TypesExternal,FunsExternal}.lean IdentityModel/

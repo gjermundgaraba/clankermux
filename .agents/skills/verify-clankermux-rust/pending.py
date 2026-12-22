@@ -22,7 +22,7 @@ context = [
     one(r"^fn send\(.*?^fn wait\(.*?^}\n"),
 ]
 digest = sha256("\0".join(context).encode()).hexdigest()
-if digest != "a8808176cbb1efdebcb743f41d23645df9f1d2ae8d30be5259ce367833a9b28d":
+if digest != "77b1690ea1f12d682dfb5ba992712049096d140bd059b7670a4322b69adc4f7d":
     raise SystemExit("Review pending locks, dispatch, registration, PTY and wait projections: " + digest)
 
 

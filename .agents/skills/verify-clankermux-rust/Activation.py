@@ -103,11 +103,16 @@ impl Task {
 withdraw = select(attach, r"            s\.remove_attachment\([^\n]+\n            self\.ended\.store\([^\n]+")
 fields = select(session, r"        self\.attached\.retain\(\|a\| a\.id .*?^        }")
 run = select(attach, r"    async fn run\(mut self, resume: .*?^    }")
-steps = ["self.serve(resume).await", "let mut s = self.session.lock().unwrap();", withdraw,
-         "let last = s.attached", "(s.take_events(), s.to_proto(false), last)",
-         "self.registry.emit_all(events);", "if last {", "registry.park(&session).await",
-         "if let End::Frame(ending) = end", "self.close.close();", "self.close.try_recv()",
-         "self.registry.emit(Event::AttachmentClosed", "if !removed {"]
+steps = ["self.serve(resume).await",
+         "let removed = matches!(\n            &end,\n            End::Frame(Ending::Closed(Closed {\n"
+         "                reason: ClosedReason::Removed,",
+         "let session = self.session.clone();\n        let (events, id, last) = {",
+         "let mut s = self.session.lock().unwrap();", withdraw, "let last = s.attached",
+         "let changed = (!removed).then(|| s.to_proto(false));",
+         "(s.changes(&session, changed), s.id.clone(), last)\n        };",
+         "events.publish_with(&registry, || {", "if last {", "registry.park(&session).await",
+         "let reason = match &end {", "if let End::Frame(ending) = end", "self.close.close();", "self.close.try_recv()",
+         "self.registry.emit(Event::AttachmentClosed", "reason,\n            });\n        });"]
 for step in steps:
     if run.count(step) != 1:
         raise SystemExit(f"Review withdrawal in attach.rs around {step!r}")
@@ -124,5 +129,5 @@ fn fields(s: &mut crate::pages::Session, id: u64) {
 """ + fields.replace("self.", "s.") + """}
 
 fn summary(s: &crate::pages::Session) -> proto::Session {
-""" + select(attach, r"            \(s\.take_events\(\), (s\.to_proto\(false\)), last\)") + """}
+""" + select(attach, r"            let changed = \(!removed\)\.then\(\|\| (s\.to_proto\(false\))\);") + """}
 """)
