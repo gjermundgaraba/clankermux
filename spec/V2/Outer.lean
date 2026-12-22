@@ -43,6 +43,19 @@ def remember (time : Nat → Nat) (pos : Nat) (pending : Pending) : List UnitDat
     let next := match u.signature with | none => pending | some q => pending ++ [(q,time pos)]
     remember time (pos + u.bytes.length) next us
 
+theorem filteredSize (pending : Pending) (out : WireBytes) (parts : List UnitData) :
+    (filter pending out parts).2.length ≤ out.length + (parts.flatMap UnitData.bytes).length := by
+  induction parts generalizing pending out with
+  | nil => simp [filter]
+  | cons part rest ih =>
+    rw [filter]
+    split
+    · simpa [Nat.add_assoc] using ih pending (out ++ part.bytes)
+    · rename_i remaining _
+      have h := ih remaining out
+      simp at h ⊢
+      omega
+
 theorem once (q : Shape) (a b : Nat) (bytes : WireBytes) :
     filter [(q,a),(q,b)] [] [⟨bytes,some q⟩] = ([(q,b)],[]) ∧
     filter [(q,a)] [] [⟨bytes,some q⟩,⟨bytes,some q⟩] = ([],bytes) := by

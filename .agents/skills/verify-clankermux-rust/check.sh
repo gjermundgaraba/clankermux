@@ -69,6 +69,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
 (
   cd "$out"
   python3 "$skill/snapshot.py"
+  python3 "$skill/reader_budget.py"
   sha256sum *.rs proto/*.rs vectors/messages.json LIB_VERSION | tee -a sources
   python3 "$skill/gate.py"
   python3 "$skill/pending.py"
@@ -224,7 +225,7 @@ translate() {
   if [[ $model == Packet ]]; then options=(-namespace Packed); fi
   if [[ $model == OptimizedWire ]]; then options=(-namespace Optimized); fi
   if [[ $model == History ]]; then options=(-namespace Saved); fi
-  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct || $model == Palette || $model == ClientStep || $model == Terminate || $model == Outer || $model == KeyScan || $model == KeyShape || $model == KeyRoute ]]; then options=(-loops-to-rec); fi
+  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct || $model == Palette || $model == ClientStep || $model == Terminate || $model == Outer || $model == KeyScan || $model == KeyShape || $model == KeyRoute || $model == ActivityModel ]]; then options=(-loops-to-rec); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${options[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
@@ -286,6 +287,7 @@ audit() {
           $claim == V2.Queries.reported || $claim == V2.Queries.profileDefaults ||
           $claim == V2.StreamSource.exampleSignal || $claim == V2.Launch.parkable ||
           $claim == V2.Lifecycle.plain || $claim == V2.Lifecycle.created || $claim == V2.Lifecycle.hidden ||
+          $claim == V2.RestoreBudget.examples ||
           $claim == V2.Read.defaults || $claim == Rendezvous.sameFrame ||
           $claim == V2.Client.CliLink.takeover || $claim == V2.Client.CliLink.outcomes ||
           $claim == V2.Serve.tie || $claim == V2.Writer.interrupted || $claim == V2.Writer.Traffic.run ||
@@ -306,6 +308,7 @@ audit() {
           $claim == V2.Refresh.prefixApplied || $claim == ConsumerProof.fields ||
           $claim == SendProof.fields || $claim == V2.Dispatch.scheduling || $claim == Operation.selected ||
           $claim == WriterServeProof.distinctHandles || $claim == Slots.retained ||
+          $claim == V2.RestoreBudget.interleaved ||
           $claim == V2.Carrier.override || $claim == V2.Carrier.noCommand ||
           $claim == ActivationProof.actions || $claim == OpenProof.grow || $claim == V2.Activation.deferred ||
           $claim == V2.Opening.expired || $claim == V2.Opening.noReport ||
@@ -511,11 +514,13 @@ audit() {
           $claim == V2.Program.reportSorted || $claim == V2.Program.restoredLimit || $claim == ProgramProof.discarded ||
           $claim == Journal.nextNumbers || $claim == V2.Journal.longest ||
           $claim == V2.Journal.continuous || $claim == V2.Journal.replayBeforeLive ||
+          $claim == V2.RestoreBudget.unchanged ||
           $claim == Offer.endpoints ||
           $claim == V2.Client.Scoped.join || $claim == V2.Client.Scoped.unchanged || $claim == BatchWire.ready ||
           $claim == NativeBatch.roomFor ||
           $claim == SnapshotStepProof.readyStore || $claim == V2.Client.SnapshotStep.images ||
           $claim == V2.Client.SnapshotStep.retained || $claim == V2.Client.SnapshotStep.retainedHeader ||
+          $claim == V2.Client.Outer.filteredSize ||
           $claim == V2.Queries.floorHigh || $claim == V2.Client.Outer.once || $claim == V2.Client.Outer.delayed ||
           $claim == V2.Input.bound || $claim == WriteProof.receiptFields ]]; then
       axioms="propext, Quot.sound"
@@ -1941,6 +1946,26 @@ audit HeldPrefix HeldPrefix.{aligned,partition,prefixRun,prepare}
 audit HeldQueue HeldQueue.enqueue
 audit HeldReplay HeldReplay.{outcome,receive}
 
+cp -R "$skill/BudgetReader" .
+cp "$skill/ReaderBudget.lean" .
+extract BudgetReader --start-from crate::_::step_next --start-from crate::_::begin_scrollback_budget \
+  --start-from crate::_::restore_scrollback_budget --start-from crate::_::initial \
+  --start-from crate::_::adopted --start-from crate::_::drained \
+  --start-from crate::_::next_page --start-from crate::_::into_terminal \
+  --include ghostty_vt_sys::bindings::GHOSTTY_SUCCESS \
+  --include ghostty_vt_sys::bindings::GHOSTTY_OUT_OF_MEMORY \
+  --include ghostty_vt_sys::bindings::GHOSTTY_INVALID_VALUE \
+  --include ghostty_vt_sys::bindings::GHOSTTY_OUT_OF_SPACE \
+  --include ghostty_vt_sys::bindings::GHOSTTY_NO_VALUE \
+  --include ghostty_vt_sys::bindings::GHOSTTY_IO_ERROR \
+  --include ghostty_vt_sys::bindings::GHOSTTY_LIMIT_EXCEEDED \
+  --include ghostty_vt_sys::bindings::GHOSTTY_REJECTED -- \
+  --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern ghostty_vt_sys=libghostty_vt_sys.rlib reader.rs
+translate BudgetReader Types FunsExternal Funs
+audit ReaderBudget V2.RestoreBudget.{positive,unchanged,least,bounded,interleaved,examples} \
+  ReaderBudget.{codes,initial,beginBudget,releaseBudget,step,opened,chargedStep} \
+  ReaderBudget.{finishedBudget,page,transfer,once,decoded,completed,adopted,drained,setterFailed,sample}
+
 cp -R "$skill/Query" .
 cp "$skill"/{QueryProof.lean,QueryVectors.lean,verify-colors.rs} .
 python3 "$skill/query.py"
@@ -2087,7 +2112,7 @@ extract Outer --start-from crate::_::filter --start-from crate::_::expects_strin
   --opaque crate::Sensor --opaque crate::_::scan --opaque crate::_::shape --opaque crate::_::time --opaque std::time::Instant --opaque core::time::Duration \
   -- --crate-type lib --edition 2024 -A dead_code -Dwarnings outer.rs
 translate Outer TypesExternal Types FunsExternal Funs
-audit OuterProof V2.Client.Outer.{once,delayed} \
+audit OuterProof V2.Client.Outer.{once,delayed,filteredSize} \
   OuterProof.{arm,callbacks,expire,equal,position,expects,applyFilter,bypass,sending,learn,responses}
 
 cp -R "$skill/KeyScan" .
@@ -2129,7 +2154,7 @@ rustc --edition 2024 -Dwarnings verify-events.rs
 lean -DwarningAsError=true --run KeyEventVectors.lean | ./verify-events
 
 cp -R "$skill/KeyRoute" .
-cp "$skill"/{KeyRouteProof.lean,KeyRouteVectors.lean,verify-route.rs} .
+cp "$skill"/{KeyRouteProof.lean,KeyRouteJoin.lean,KeyRouteVectors.lean,verify-route.rs} .
 extract KeyRoute --start-from crate::Shell::route --opaque crate::vt::scan \
   --opaque crate::vt::kitty_key --opaque crate::vt::kitty_release --mir built -- \
   --crate-type lib --edition 2024 -Dwarnings key_route.rs
@@ -2138,6 +2163,26 @@ audit KeyRouteProof V2.Client.KeyRoute.{advances,examples} \
   KeyRouteProof.{codepoint,observed,armed,walk,process}
 rustc --edition 2024 -Dwarnings verify-route.rs
 lean -DwarningAsError=true --run KeyRouteVectors.lean | ./verify-route
+
+cp -R "$skill/ActivityModel" .
+cp "$skill"/{Activity*.lean,verify-activity.rs} .
+python3 "$skill/activity.py"
+extract ActivityModel --start-from crate::activity::_::typed --start-from crate::activity::_::feed \
+  --start-from crate::initial --opaque crate::vt::scan --opaque crate::vt::kitty_key --include crate::vt::_::eq -- \
+  --crate-type lib --edition 2024 -A dead_code -Dwarnings sizing.rs
+translate ActivityModel Types FunsExternal Funs
+audit ActivityProof V2.Client.Activity.{splitAtRead,params,ordinary,functionalRelease,kittyRelease,cursor,reaches,restart,pasteBody,response,strings,focus,ambiguity,paste,sgr,x10,ss3,examples} \
+  ActivityProof.{start,one,fold,batch}
+python3 "$skill/activity_parts.py"
+audit ActivityParts ActivityProof.original
+audit ActivityGuards ActivityProof.{tests,head,lengthEq,prefixGuards,singleGuards,pasteGuards,lastGuards,shortGuard,cut}
+audit ActivityKey ActivityProof.{keys,safe,typedBatch,partition,history,witnesses}
+audit ActivityJoin ActivityProof.{classifier,keyboardChoice}
+audit KeyRouteJoin KeyRouteProof.{offer,noTerminal,receive,lateCursor}
+rustc --edition 2024 -Dwarnings verify-activity.rs
+lean -DwarningAsError=true --run ActivityVectors.lean batches | ./verify-activity batches
+./verify-activity vectors > activity-cases
+lean -DwarningAsError=true --run ActivityVectors.lean | ./verify-activity
 
 for source in "$skill"/*.lean; do
   file=${source##*/}

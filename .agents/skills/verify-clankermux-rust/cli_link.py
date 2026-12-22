@@ -1,4 +1,3 @@
-from hashlib import sha256
 from pathlib import Path
 import re
 
@@ -14,9 +13,6 @@ def replace(source, before, after):
 
 
 cli = Path("cli-attach.rs").read_bytes().decode()
-activity = Path("cli-activity.rs").read_bytes()
-if sha256(activity).hexdigest() != "11bb6d194a9dee03e7bab1d0d53b688a0d1d31946a87b2d71bbfa6f5f923028a":
-    raise SystemExit("Review the supplied Activity::typed observation and rerun the split-input tests")
 client = Path("connection.rs").read_bytes().decode()
 errors = get(client, r"^pub enum Error \{.*?^}\n")
 errors = replace(errors, "Arc<io::Error>", "usize")

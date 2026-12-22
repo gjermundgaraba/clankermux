@@ -1654,9 +1654,9 @@ conservation or deadline rules.
   Assume successful allocation and a queue length that fits `usize`.
 - `twoReads` supplies the append between calls. Neither the proof nor
   the probe checks the stdin append, the choice of read versus timeout,
-  the no-terminal branch, scheduling or delivery. The separate
-  [shortcut probe](#native-detach-shortcut) runs the caller with and
-  without a terminal.
+  the no-terminal branch, scheduling or delivery. The
+  [shortcut proof](#native-detach-shortcut) joins the excerpts for either
+  branch. Its probe runs the caller with and without a terminal.
 
 [Compare](verify-prefix.rs) all 9,378 [vectors](KeyPrefixVectors.lean)
 with raw and projected Rust. Check each with an absent or existing
@@ -1734,11 +1734,33 @@ Assume successful allocation and room in `usize` for the armed bytes
 plus the bytes supplied to the loop. Releases can accumulate across
 calls.
 
-The proof starts with the bytes supplied to the shortcut loop and ends
-with the returned action, output bytes and buffered prefix. The compiled
-probes check the caller handoffs with a substitute filter or without a
-terminal. The [INPUT proof](CliLinkProof.lean) takes the returned
-bytes as given. The handoff between these proofs is open.
+[receive and noTerminal](KeyRouteJoin.lean) connect the drain to the
+shortcut loop. With a terminal, route the filtered bytes using the
+first string observation. Without one, use the drained bytes and disable
+strings. Because [filtering cannot add bytes](../../../spec/V2/Outer.lean),
+it suffices to bound the pending bytes before the drain plus any armed
+bytes. Keep the expectation queue bound and supply the clocks and flush
+choice.
+
+[offer](KeyRouteJoin.lean) gives the [keyboard branch](CliLinkProof.lean)
+the exact bytes from either return, including those before a detach.
+Detach stops even if a call fails. Empty output, read-only mode or a
+down link suppresses both claim and INPUT. The later CLOSE is separate.
+Otherwise expect channel 1 INPUT alone unless the peers negotiated
+`active-size` and the batch counts as typing. Then a
+claim for the current size comes first. Only a successful local claim
+leads to INPUT, which can still fail. See [batch](../../../spec/V2/CliLink.lean)
+for the four outcomes. [keyboardChoice](ActivityJoin.lean) replays the
+batches since reset and classifies the exact shortcut output. The proof
+stops at the local attempts, before delivery.
+
+[lateCursor](KeyRouteJoin.lean) follows `ESC [ 1 ; 2 R` at age two
+seconds or more through expiry, an unarmed shortcut loop and a single
+INPUT attempt. Use a writable connection and a fresh
+classifier. Modified F3 can produce the same bytes. The [protocol](../../../PROTOCOL.md#input-and-viewport)
+forbids forwarding an outer terminal reply as INPUT, so this trace violates
+the rule if the outer terminal sent it. The proof cannot infer the source
+from the bytes. It does not check clipboard access or the browser.
 
 The full caller with a substitute terminal stops at the match on
 the optional terminal before filter (“Unimplemented” on built MIR).
@@ -1831,11 +1853,27 @@ connection attempt and return value of the local `open()` call.
   Otherwise send unchanged INPUT on channel 1 unless a preceding claim
   fails. Claim once with the current size only when negotiated and
   `Activity::typed` says yes. The [adapter](CliLink/FunsExternal.lean)
-  supplies this answer as a function of the batch and the history of
-  batches passed to that classifier since reset. It records a classifier
-  call even on claim failure. The [classifier](../../../crates/clankermux/src/attach/activity.rs)
-  itself is **open**. Its hash requires review, not proof. Run its
-  split-report, SS3 and paste tests separately.
+  records every batch passed to the classifier since reset, even on
+  claim failure. [keyboardChoice](ActivityJoin.lean) replays that history
+  and uses the translated classifier's answer for the current batch.
+- [history](ActivityKey.lean) starts from the translated default and
+  checks **each** answer and the final state against the [byte rules](../../../spec/V2/Activity.lean).
+  For example, split `ESC O` from `M`: only the second batch counts.
+  Split a paste across reads: only the batch completing `ESC [ 200 ~`
+  counts until `ESC [ 201 ~` ends the paste. Check [the adapters](ActivityModel/FunsExternal.lean)
+  against `is_ascii_digit`, slice iteration and the separate translations
+  of [scan](KeyScanProof.lean) and [kitty_key](KeyEventProof.lean).
+- Aeneas rejects the borrowed paste delimiter and slice patterns in
+  [the classifier](../../../crates/clankermux/src/attach/activity.rs).
+  Review [the projection](activity.py) after any edit: a local array
+  replaces the delimiter and indexed guards replace the patterns.
+  The arm bodies still come from Rust. [The guard split](activity_parts.py)
+  checks equality with the translation by `rfl`. The source hash only
+  stops for review. [Compare both builds](verify-activity.rs) against
+  [Lean answers and state](ActivityVectors.lean) byte by byte and at
+  every two-way split. Try rejecting `ESC O M`, counting a Kitty
+  release or counting the paste body again. Change the rule, projection
+  and source separately; require a failing check in each case.
 - Supply independent VIEWPORT and INPUT send results. `inputCount` counts
   attempts (zero, one or two), not successful writes. `rawInput` passes
   both arguments to [the outgoing encoder](Outgoing.lean) in order, with
@@ -2487,6 +2525,60 @@ the Rust comparison separately. On PAGE followed by FINISH the probe's
 three-byte prefix shifts 11 and 21 to 14 and 24. Storing 24 loses the
 header at 14. Separately reset `next_record` to zero at READY. Require
 `readyStore` and the 20-byte probe to fail. Restore and rerun.
+
+### Snapshot reader scrollback
+
+Check the native [Decoder](../../../crates/ghostty-vt/src/snapshot.rs)
+against the [finite budget rule](../../../spec/V2/RestoreBudget.lean).
+The rule predicts a setter argument, not retained rows or physical memory.
+
+- Read [opened, decoded and completed](ReaderBudget.lean) together.
+  On a fresh decoder after adoption, a positive finite declaration
+  triggers a baseline sample and a request for `usize::MAX` (unlimited).
+  No declaration or zero skips both. Start counting only after success.
+  For each successful step add the positive part of after minus before,
+  saturating at `usize::MAX`. A rise needs room for one more count.
+- With no rise, restore the declaration. Otherwise request the larger of
+  that and baseline plus accumulated growth, capped at `usize::MAX - 1`.
+  A declaration of 11, baseline 10 and samples 3→5, 500→1, 1→4 give 15.
+  The jump to 500 contributes nothing. `interleaved` only cancels equal
+  shifts of both samples, not arbitrary changes in engine memory use.
+- `sample` follows the same decoder through adoption, a page and finish.
+  It supplies a baseline of 10, then 500→502, then a final pre-sample of
+  700. The requested limit rises from 11 to 12, not 700. This witnesses
+  a path through the projection, not a trace produced by Ghostty.
+- `page` distinguishes incomplete input, errors and finish. On the
+  decoder's NO_VALUE, `next_page` stores the cursor and finished flag
+  before propagating a restore error. `once` shows that restore consumes
+  the declaration even on failure. `drained` propagates that error after
+  the blocking loop; direct `into_terminal` ignores it. `transfer` also
+  checks that replacement stops handoff before restore.
+
+Review the [snapshot guard](snapshot.py) before the
+[budget projection](reader_budget.py). Check the constructor fields,
+READY after adoption, the loop before the `finish` tail, the raw decoder
+call and both sample sites. Check the three pinned
+[terminal methods](../../../crates/ghostty-vt/src/terminal.rs).
+Supply the actual step boundary, replacement test, installed handles,
+Ghostty result code and each call's getter or setter result. In particular
+supply fresh samples on each step after conversion to `usize`, not the
+previous step's final value. Rust pointer operations stay outside Lean.
+The eight [result patterns](../../../crates/ghostty-vt/src/error.rs) use
+equality guards because Lean cannot compile the generated signed patterns.
+The projection exposes state after consuming methods for inspection only.
+No proof of handle safety, engine behavior, loop progress, caller wiring
+or agreement with the browser follows. The [web decoder](../../../web/packages/clankermux/src/engine/decoder.ts)
+counts every returned page. With a declaration of 1, baseline 10 and
+one 5→5 page, web would ask for 10 and native for 1. Whether the engine
+produces such a trace is unchecked.
+
+In a scratch copy change `after.saturating_sub(before)` to
+`before.saturating_sub(after)`. Require the snapshot guard to stop, then
+review only that pin and re-extract. `ReaderBudget.step` must fail.
+Separately change the model cap to `ceiling - 2`; require `examples`
+and, with conflicting model laws isolated, `finishedBudget` to fail.
+Restore and rerun `check.sh` and
+`cargo test -p ghostty-vt snapshot::tests::`.
 
 ### Request dispatch
 
