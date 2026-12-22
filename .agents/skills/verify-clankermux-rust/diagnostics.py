@@ -11,6 +11,7 @@ overflowing = {"forward_overflowing", "backward_overflowing"}
 reviewed = {
     "KeyScan": [
         ("key_scan::scan", "position", slice_iter, "TraitImpl"),
+        ("key_scan::Shell::split", "collect", "alloc::vec::drain::Drain", "TraitDefault"),
     ],
     "Outer": [
         ("outer::Expect::expects_string", "any", deque, "TraitDefault"),
@@ -257,8 +258,6 @@ if charon:
 expected = reviewed.get(model, [])
 methods = {method for _, method, _, _ in expected}
 warnings = overflowing if model == "B64" else methods
-if model == "KeyScan":
-    warnings = set()
 if model == "Model":
     warnings = methods | overflowing
 log = re.sub(r"\x1b\[[0-9;]*m", "", Path(model + ".log").read_text())

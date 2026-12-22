@@ -1408,8 +1408,9 @@ unit. These are native choices, not new wire rules.
   needs the original queue length to fit usize. In `cursorAnswer`,
   supply CSI R for one complete callback sequence and the input
   ESC [ 1 ; 2 R. Filtering empties the queue on both sides of the
-  cutoff. Engine behavior, `shape` in general, clock readings, stdin
-  boundaries, shortcut handling and INPUT framing remain outside.
+  cutoff. [Reply recognition](#native-reply-signatures) supplies the shapes.
+  Engine behavior, clock readings, stdin boundaries, shortcut handling
+  and INPUT framing remain outside.
 - Keep the scanner separate so other callers can use the same
   translation without importing the reply handler. Extracting
   `crate::scan` directly from `outer_vt.rs` fails on early returns in
@@ -1426,6 +1427,101 @@ byte or wait for a fourth SS3 byte. Check the source guard first. After
 reviewing just that digest in the copy, re-extract. Require the affected
 proof and the separate comparison to fail. Also start the projected CSI
 index at three without changing the original. Restore and repeat.
+
+### Native reply signatures
+
+[The rule](../../../spec/V2/KeyShape.lean) identifies the expected
+reply, not its sender. For example, ESC P 1 + r 3 ST and ESC P 0 + r 4 ST
+share the DCS signature + r. A different status digit or payload does
+not distinguish them. A CSI signature keeps the initial private byte,
+the intermediate bytes and the final byte. OSC keeps the initial
+decimal digits. APC keeps the first byte after ESC _. SOS and PM have no
+signature. This describes local passthrough, not palette resolution.
+
+- [recognizeShape](KeyShapeProof.lean) compares the translated
+  [recognizer](../../../crates/client/src/vt.rs) with the rule for
+  every slice. Both dispatch on byte two without checking byte one.
+  The scanner decides which slices the client offers. Check the
+  [library models](KeyShape/FunsExternal.lean): `split_last` uses all
+  but the final byte as rest and ASCII digits run from 48 to 57.
+  Both projections use the translated `Option::filter`.
+- `observed` and `partition` pass the translated result into the
+  scanner join. `filtering` and `arming` use no external recognizer.
+  `cursor` and `typedFirst` use translated recognition for ESC [ 1 ; 2 R
+  and ESC [ 10 ; 5 R. Neither proves who sent the bytes. Keep the
+  previous clock and queue bounds.
+- Direct extraction fails on a higher-ranked lifetime for
+  u8::is_ascii_digit. A closure instead hits an internal Iterator
+  translation error. Aeneas cannot match the contexts with the
+  indexed CSI loop inline. Review the [projection](outer.py):
+  rename the enum, turn filter, take_while and skip_while into
+  indexed loops, and move the CSI collector to a helper. These
+  substitutions are trusted. [Compare both versions](verify-shape.rs)
+  against the [14,735 Lean cases](KeyShapeVectors.lean).
+
+In disposable copies exclude byte 47 from CSI intermediates, lower
+the DCS upper bound to 125 or read the APC kind at index one.
+Check the guard, then review the digest only in that copy. Invert either
+projected digit test. Require the affected proof and the comparison
+to fail independently. Restore and repeat.
+
+### Native key buffering
+
+[Two reads](KeyDrainProof.lean) at a fixed string mode illustrate the
+25 ms deadline. With `41 E2 82` the client drains A and holds `E2 82`.
+Append `AC 1B`: the client drains € and keeps ESC with the original
+deadline. A flush drains everything, including a lone ESC.
+
+What counts as incomplete depends on string mode at each read. If the
+last string expectation expires between reads, `ESC ] 1 1` followed by
+`x` can drain without an OSC terminator or a flush. The client now
+treats `ESC ]` as a two-byte sequence. This changes the cut, not the byte
+conservation or deadline rules.
+
+- [The rule](../../../spec/V2/KeyPrefix.lean) describes buffering,
+  not UTF-8 validation. Search backward for a byte outside 128–191.
+  Count the lead and its following bytes. Hold that suffix only if
+  the count is below the width. C0 and F7 can hold bytes. F8 cannot.
+  A run of continuation bytes without a lead holds nothing. A held
+  suffix ends processing even when a complete escape follows it.
+- [search and withheld](KeyPrefixProof.lean) check that rule for
+  every slice. The [projection](outer.py) lowers rposition to a
+  backward index, preserving the predicate. Trust the substitution.
+  Direct extraction of utf8_tail fails to match contexts at the
+  lead-width selection. `walk` and `complete` check the actual
+  [complete_prefix](../../../crates/client/src/vt.rs) loop with
+  both scanner modes, including checked slice and offset arithmetic.
+- [drainInput](KeyDrainProof.lean) checks the excerpt of
+  [Shell::keys](../../../crates/clankermux/src/attach.rs) between
+  mode selection and filtering. Supply flush, mode and now. Treat
+  the clock as nanoseconds. Assume adding 25 ms is representable
+  when the suffix is nonempty and no deadline exists. Only this branch
+  reads the clock for the deadline. Keep only `pending` and `keys_at`.
+  Compare the [range and drain models](KeyScan/FunsExternal.lean)
+  with `Vec::drain(..n)`. `collectAll` follows the translated collect
+  call using the model of `Drain::next`. Match both missing iterator
+  fields in KeyScan.log to the [checked dispatches](diagnostics.py)
+  for slice `position` (override) and Drain `collect` (default).
+- With a terminal present, `receive` joins the calls in their intended
+  order. Only [the compiled probe](verify-prefix.rs), not a proof,
+  checks that `Shell::keys` passes the mode from `expects_string` to
+  `complete_prefix` and the drained bytes to `filter`. The two expiry
+  checks can see different times. The timer uses a separate reading.
+  Assume successful allocation and a queue length that fits `usize`.
+- `twoReads` supplies the append between calls. Neither the proof nor
+  the probe checks the stdin append, the choice of read versus timeout,
+  the no-terminal branch, scheduling, shortcuts or INPUT delivery.
+
+[Compare](verify-prefix.rs) all 9,378 [vectors](KeyPrefixVectors.lean)
+with raw and projected Rust. Check each with an absent or existing
+deadline, flushing or not. The [raw caller](raw-key-input.rs) keeps
+`Shell::keys` intact. A substitute filter records the bytes and returns
+nothing, so this check stops before shortcut handling.
+In disposable copies change the F7 bound, release incomplete bytes,
+invert flush or reset an existing deadline. Require guard rejection,
+then review just the changed digest there, re-extract and require
+independent proof and comparison failures. Corrupt either dispatch
+target in the LLBC and require diagnostic rejection. Restore and repeat.
 
 ### Native CLI retry and reporting
 

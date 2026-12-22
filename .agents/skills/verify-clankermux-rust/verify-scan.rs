@@ -1,5 +1,6 @@
 #[allow(dead_code)]
 mod outer_vt;
+#[expect(dead_code)]
 mod key_scan;
 
 use key_scan::KeySpan;

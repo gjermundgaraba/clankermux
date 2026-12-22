@@ -131,26 +131,4 @@ theorem cursorAnswer (shape : ShapeOf) (now : Nat) (observed : Chunk)
   by_cases early : age < 2000000000 <;>
     simpa [filter,live,consume,early,bytes] using sent
 
-def engineReport : Chunk :=
-  Slice.from [27#u8,91#u8,49#u8,48#u8,59#u8,53#u8,82#u8] (by scalar_tac)
-
-def reports : ShapeOf := fun bytes =>
-  if bytes = cursorReport.val ∨ bytes = engineReport.val then
-    some (.Csi none (alloc.vec.Vec.new _) 82#u8)
-  else none
-
-theorem typedFirst :
-    let src := sensor reports (fun _ => 0)
-    ∃ armed swallowed spent forwarded final,
-      Expect.write_pty ⟨true,⟨[],0⟩⟩ engineReport src = ok armed ∧
-      Expect.filter armed cursorReport src 251000000 = ok (swallowed,spent) ∧
-      swallowed.val = [] ∧ OuterProof.pending spent = [] ∧
-      Expect.filter spent engineReport src 752000000 = ok (forwarded,final) ∧
-      forwarded.val = engineReport.val := by
-  obtain ⟨armed,call,_,atAge⟩ := cursorAnswer reports 0 engineReport rfl rfl rfl
-  obtain ⟨swallowed,spent,early,empty,none⟩ := atAge 251000000
-  obtain ⟨forwarded,late,same⟩ := OuterProof.bypass spent engineReport (sensor reports (fun _ => 0))
-    752000000 (by rw [empty]; rfl)
-  exact ⟨armed,swallowed,spent,forwarded,_,call,early,by simpa using none,empty,late,same⟩
-
 end KeyScanProof
