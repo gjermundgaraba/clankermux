@@ -1175,7 +1175,9 @@ native OPEN does not use the same size preflight. The server's
   ceiling. An already observed connection error wins over a local size
   diagnostic. Formatting is represented by its arguments.
 - `Outgoing.sent` uses [Writer.plain](Writer.lean). Allow usize room
-  for header plus admitted bytes. For channel zero the model parses
+  for header plus admitted bytes. The same bound applies to
+  `Outgoing.submit` and `OutboxProof.checked`. The UTF-8 method name
+  in `Outgoing.method` must fit in u32. For channel zero the model parses
   the packed frame and selects REQUEST on an established server with
   those limits. This does not check the JSON inside it.
 - [Begin](Begin.lean) records each call's ordered steps. Supply the
@@ -1207,7 +1209,8 @@ A full inbox gets one uncharged loss-frame attempt.
   empty body is determined by its length here.
 - [WeakProof.close](WeakProof.lean) links that call to the translated
   encoder and the [weak sender](../../../crates/client/src/queue.rs).
-  Check the 10-byte frame and 50-byte charge. Supply the result of
+  The refused OUTPUT payload plus its 10-byte header must fit in usize.
+  Check the 10-byte CLOSE frame and 50-byte charge. Supply the result of
   upgrading the weak handle, keeping its endpoint and semaphore
   identity. [The adapter](Inbox/FunsExternal.lean) specializes
   `ok_or` to the queued type. The generic sender then handles
@@ -1215,6 +1218,125 @@ A full inbox gets one uncharged loss-frame attempt.
 - Check failed upgrade, closed receiver, full queue and refused
   post. Each makes the route return Desync. A successful offer
   does not mean the writer sent CLOSE or the peer acted on it.
+
+### Native channel zero
+
+[Read route and events](../../../crates/client/src/connection.rs)
+alongside [the extraction](arrival.py). Start after locking the table.
+Check channel zero only. The other branch belongs to the
+[attachment queue](#native-attachment-queue). An ended connection
+ignores the frame. Supply each JSON result by type and original frame.
+Value and decode error keys stand for the entire result or diagnostic.
+
+- Follow [reply and error](ArrivalProof.lean) through the pending
+  table. Give each request id at most one entry. The callback receives
+  the result or the full numbered error. Check the id, physical endpoint
+  and attempted send even if nobody receives it. An unknown or repeated
+  id produces no callback. [Errors](../../../PROTOCOL.md#errors) says:
+  “On channel 0 with `id` it answers a request. On channel 0 without
+  `id` it precedes closing the connection.” The native route returns
+  Server for that second case. It does not itself close the connection.
+  `ArrivalProof.matched` joins the allocation in [begin](Begin.lean)
+  given the same entry is still present. It does not establish that a
+  server received, processed or answered this particular request.
+- [Install the event sender](Arrival/FunsExternal.lean) and return the
+  paired receiver key. Supply the permits of a fresh queue. Check the
+  replaced slot, not whether a previous receiver can still yield a
+  buffered event.
+  The 1 MiB queue charges the payload, the 10-byte header and the pinned
+  504-byte `Queued<Numbered>`. Allow usize room for header and payload.
+  With all permits free check 1,048,062 payload bytes and one more.
+- As for the [inbox](#native-attachment-queue), supply the closed bit,
+  permits and result of each post. A closed receiver clears the event
+  slot. Full returns Desync without clearing it in this turn. Check
+  [route cancellation](#native-route-cancellation) separately. These
+  proofs stop before the async reader acts on the return, scheduling,
+  receiver delivery or subscriber application.
+
+### Native request completion
+
+[Follow request, finish and call](../../../crates/client/src/connection.rs)
+through [the extraction](settle.py). A Reply selects a one-shot receiver
+by endpoint, not by the numeric request id.
+
+- [The adapter](Settle/FunsExternal.lean) calls the translated
+  `begin`. A local failure must return without waiting or decoding.
+  On success, supply the completed wait by physical receiver key.
+  A delivered result or server error wins over a later connection
+  error. If the sender disappeared, use the status of the connection
+  on which the caller invoked `finish`, falling back to Closed.
+- [SettlementProof.received and rejected](SettlementProof.lean)
+  join [channel-zero callbacks](#native-channel-zero) given the same
+  physical endpoint, an accepted send and the corresponding completed
+  wait. Use distinct keys across connections, including when their
+  numeric ids coincide. The calls to `begin` and `finish` in
+  `request` use the same connection. The standalone `finish` API
+  does not enforce this pairing.
+- For `call`, supply the decoder result by value key and requested
+  target type. The UTF-8 method name must fit in u32. For `submitted`,
+  the admitted REQUEST body plus its 10-byte header must fit in usize.
+  Check the exact method and error arguments for a failed
+  decode. The model does not format the diagnostic, parse JSON, run
+  callbacks, schedule waits or prove progress or reply delivery.
+
+### Native CLI retry and reporting
+
+Follow the [link and console branches](../../../crates/clankermux/src/attach.rs)
+one turn at a time. [Extract](cli_link.py) the non-frame arms,
+reconnect choices, size calculation and send conditions.
+Supply the selected arm, terminal size observation, filtered keys,
+connection attempt and return value of the local `open()` call.
+
+- A server or protocol error stops retries when the CLI loses the
+  connection or a connection attempt fails. Other losses start a
+  reconnect without replacing the attachment. Other failed attempts
+  carry the updated delay into the next turn. A Desync while handling
+  a frame instead selects `Fresh`.
+- The [protocol](../../../PROTOCOL.md#errors) leaves OPEN retries to the
+  client. In `recover`, `.reopening` means the local `open()` call on
+  a reconnected link. If the client cannot register the channel or
+  queue the OPEN, `open()` returns an error.
+  [CliLinkProof.failedOpen](CliLinkProof.lean) checks that the CLI
+  selects `Down` on that error. The initial OPEN is outside this loop.
+- [Connection::open](../../../crates/client/src/connection.rs) returns
+  success once it queues the OPEN, without waiting for a server reply.
+  No theorem links that OPEN to a later ERROR or proves delivery.
+  Given a parsed attachment-ending ERROR,
+  [ClientReply.applied](ClientReply.lean) checks that `too_slow` selects
+  `Fresh` and the other ending codes stop with `Failed`. See
+  [Native GAP, CLOSED and ERROR callbacks](#terminal-attachment-responses).
+- [cli_link.py](cli_link.py) matches the exact `Link::Down(reconnect(shell.opts.endpoint.clone()))`
+  expression on a local error. For `Fresh`, [client_step.py](client_step.py)
+  matches `Attachment::new()` followed by that same expression. These
+  source checks do not prove the reconnect runs. The proof checks the
+  initial delay separately.
+- Check the sleep argument in nanoseconds. A new reconnect starts
+  at 250 ms and doubles up to five seconds. Bound the previous delay
+  by five seconds for the multiplication. The initial delay satisfies
+  that bound and `failedConnect` proves every retry preserves it.
+  [CliLinkProof.turn](CliLinkProof.lean)
+  compares the whole loop body with the separate delay and retry
+  decisions. Read the carried delay outside the body’s scope. In a
+  disposable copy, cap `backoff` at 250 ms just before the sleep,
+  before the connect or after the match. Each edit should break the
+  turn proof independently of the source review guard. Do not infer
+  when the executor polls or whether a reconnect succeeds.
+- [CliLinkProof.measured](CliLinkProof.lean) checks the raw rows,
+  columns, pixel dimensions, 80×24 fallback and exact cell division.
+  The shell remembers the size and attempts a paint even when it
+  sends nothing. Record attempts at INPUT and VIEWPORT using
+  [the supplied connection](CliLink/FunsExternal.lean); a send
+  error does not change the branch. Pass the recorded arguments to
+  [the outgoing encoder](Outgoing.lean) given the same connection
+  state and a key for the entire viewport.
+- Writability and link state govern reports, not a focus check.
+  Compare the recorded report with [the activity rule](../../../PROTOCOL.md#size).
+  `V2.Client.CliLink.difference` contrasts the two when a connected,
+  writable attachment is not in use under `latest`. The CLI has no
+  activity input. It offers a viewport on OPEN and attempts a report
+  on a window change even in that case. The extraction does
+  not measure user presence, interpret keystrokes, check actual
+  painting or cover the browser.
 
 ### Native outgoing queue
 
@@ -1261,8 +1383,9 @@ A full outgoing queue requests cancellation. Check the
 - Start with the table observed after a successful lock. Supply
   [the entries](Terminate/TypesExternal.lean) in drain order.
   [The extraction](terminate.py) uses a vector for those entries,
-  one physical key per sender, pending endpoint and event receiver,
-  and a status slot for watch borrow and replacement. Check these
+  one physical key per channel sender, pending endpoint and event sender,
+  and a status slot for watch borrow and replacement. Clearing the
+  stored event sender does not destroy the caller’s receiver. Check these
   substitutions against `end_routes` before trusting a rerun.
 - [TerminateProof.drain](TerminateProof.lean) checks the translated
   loop, the fields it clears and the new status. Only Desync attempts

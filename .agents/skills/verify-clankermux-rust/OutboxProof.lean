@@ -57,9 +57,8 @@ theorem send (s : Connection) (b : Bytes) (seen : Log)
     simp [raw,dimensions.1,Connection.send_frame,Connection.ended,history,first,
       result,after,answer,project]
   | none =>
-    have tx := transmit s.tx b b.len 40#usize seen
-    have charge : b.len.val + (40#usize).val = claim b := by simp [claim]
-    rw [charge] at tx
+    have tx := queue s.tx b seen
+    simp only [dimensions.1,bind_ok] at tx
     simp [raw,dimensions.1,Connection.send_frame,Connection.ended,history,first,
       result,after,tx]
     cases verdict : decision s.tx b (claim b) with
@@ -148,9 +147,8 @@ theorem registered (s : Connection) (c : departure.Connection) (key : EgressErro
 theorem interrupted (s : Connection) (b : Bytes) (seen : Log)
     (first : s.first = none) (full : decision s.tx b (claim b) = .full) (missing : s.later = none) :
     (history s b).1 = .missingNotice ∧ raw s b seen = fail .panic := by
-  have tx := transmit s.tx b b.len 40#usize seen
-  have charge : b.len.val + (40#usize).val = claim b := by simp [claim]
-  rw [charge,full] at tx
+  have tx := queue s.tx b seen
+  simp only [dimensions.1,bind_ok,full] at tx
   simp [raw,dimensions.1,Connection.send_frame,Connection.ended,history,first,full,
     result,tx,reply,diagnostic,end_routes,missing,core.option.Option.expect,ofOption]
 
@@ -164,9 +162,8 @@ theorem full (s : Connection) (b : Bytes) (seen : Log)
     (reason : EgressError) (late : s.later = some reason) :
     raw s b seen =
       ok (.Err reason, ⟨[.Check s.routes,.End s.routes (.Desync V2.Client.Outbox.fullMessage),.Check s.routes],seen⟩) := by
-  have tx := InboxProof.transmit s.tx b b.len 40#usize seen
-  have charge : b.len.val + (40#usize).val = claim b := by simp [claim]
-  rw [charge,over] at tx
+  have tx := queue s.tx b seen
+  simp only [dimensions.1,bind_ok,over] at tx
   have noPost : InboxProof.posts s.tx b (claim b) seen = seen := by
     simp [decision,V2.Inbox.admit] at over
     simp [InboxProof.posts]

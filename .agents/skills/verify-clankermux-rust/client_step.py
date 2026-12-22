@@ -15,7 +15,8 @@ def replace(s, old, new):
 
 cli = Path("cli-attach.rs").read_bytes().decode()
 if sha256(cli.encode()).hexdigest() != "eca84525df48da45d56a15f0f33d1676e749aaff60bb384af3d8e430bf88c845":
-    raise SystemExit("Review Shell::apply, write_out and the continuation after LinkEvent::Frame")
+    raise SystemExit("Review Shell::apply, write_out, the continuation after LinkEvent::Frame, "
+                     "window and input handling, and the retry loop including the carried backoff")
 src = Path("attachment.rs").read_bytes().decode()
 held = Path("client.rs").read_text()
 handle = get(src, r"^    pub fn handle\(.*?^    }\n")
