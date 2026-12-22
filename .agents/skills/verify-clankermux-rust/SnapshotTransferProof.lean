@@ -21,7 +21,7 @@ private theorem pack {n : Nat} (x : BitVec n) (y : BitVec 8) :
     x ++ y = y.setWidth (n + 8) ||| (x.setWidth (n + 8) <<< 8) := by
   rw [BitVec.append_def, BitVec.shiftLeftZeroExtend_eq, BitVec.setWidth'_eq, BitVec.or_comm]
 
-private theorem header {xs : List Std.U8} {n : Nat} (h : n + 10 ≤ xs.length) :
+theorem wireHeader {xs : List Std.U8} {n : Nat} (h : n + 10 ≤ xs.length) :
     headerAt (octets xs) n = some ((tagAt xs n).val, (sizeAt xs n).val) := by
   have full : 10 ≤ (xs.drop n).length := by simp; omega
   unfold headerAt octets tagAt sizeAt
@@ -41,7 +41,7 @@ theorem scan (xs : List Std.U8) (n : Nat) :
   have len : (octets xs).length = xs.length := List.length_map _
   rw [len]
   by_cases h : n + 10 ≤ xs.length
-  · simp only [h, ↓reduceIte, header h, recordEnd, rule]
+  · simp only [h, ↓reduceIte, wireHeader h, recordEnd, rule]
     by_cases full : n + 10 + (sizeAt xs n).val ≤ xs.length
     · by_cases tag : (tagAt xs n).val = 5
       · simp only [tag, ↓reduceIte, full]
