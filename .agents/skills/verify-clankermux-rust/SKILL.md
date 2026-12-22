@@ -1219,6 +1219,72 @@ A full inbox gets one uncharged loss-frame attempt.
   post. Each makes the route return Desync. A successful offer
   does not mean the writer sent CLOSE or the peer acted on it.
 
+### Native HELLO and first frame
+
+[Extract](greeting.py) the HELLO builder, write and flush sequence,
+decoder poll and read branch of [handshake](../../../crates/client/src/connection.rs).
+Supply the package version for the build variable. The app name, version
+and any present engine must each fit `u32::MAX` UTF-8 bytes. `None`
+needs no engine bound. Check [the encoder inputs](GreetingProof.lean):
+HELLO, channel zero, version 2, the supplied peer and engine, and no
+capabilities. Supply the encoded bytes and completed I/O results.
+A failed write returns its local error without flushing.
+
+- [Poll the decoder](Decode.lean) at the default 1 MiB frame limit.
+  Give `usize` room for the ten-byte header and declared frame from
+  the cursor. For an incomplete frame, supply a completed read with
+  count within the buffer and room to append it. Zero means Closed.
+  A positive count extends the unread bytes by exactly that prefix,
+  not by the whole 64 KiB buffer. The cursor stays at zero after
+  compaction and refill, ready for another poll.
+- For a complete frame, [supply the typed JSON result](Greeting/FunsExternal.lean)
+  by payload. Only a successfully decoded ERROR is a server refusal.
+  Bad payloads, decoder errors and unexpected tags are local failures.
+  Check the diagnostic inputs, not their rendering.
+- Check the exact unread suffix and pass the same WELCOME value to
+  [the attachment](Handshake.lean). The server must send WELCOME on
+  [channel zero](../../../PROTOCOL.md#framing) with [version 2](../../../PROTOCOL.md#handshake).
+  `V2.Client.Greeting.notChecked` shows the native client accepts a
+  decoded WELCOME even on a nonzero channel or with another version.
+  The protocol does not require the client to reject either case.
+
+Changes to the split, task handoff or `Frame::json` stop extraction
+for review. This guard proves neither task startup nor JSON parsing.
+[The native cursor check](accept.py) also stops for review on any
+change to `connection.rs`, even outside these projections.
+Serialization, allocation, socket effects and peer receipt remain open.
+
+### Native reader and writer
+
+[Extract one turn](pump.py) of [read_loop or write_loop](../../../crates/client/src/connection.rs).
+Supply which arm won each `select!`: stop or read, stop or dequeue,
+then stop or send for a dequeued item. A change to any of the three
+selections stops extraction for review. The proof does not choose a
+winner, cover simultaneous readiness or prove biased polling order.
+
+- [Read](PumpProof.lean) the stop observation before polling the
+  decoder. Supply the negotiated frame limit. Record the exact header
+  and payload of a buffered frame and supply the route outcome by
+  frame. For a pending poll, supply the selected read as above.
+  A zero count is Closed, not a protocol error.
+- `PumpProof.pressure` uses the channel-zero router result for an
+  EVENT whose charge exceeds the open listener's remaining permits.
+  Supply the permit count, decoded event and room for header plus
+  payload. Desync leaves the listener present at router return.
+  Supply the table under the next lock: another call may have
+  replaced the listener or ended the connection. For a first winner
+  supply a [bounded loss-frame encoding](#native-route-cancellation).
+- [Write](Pump/FunsExternal.lean) from the dequeued bytes, not from
+  a successful enqueue. Client policy: a selected send flushes only
+  after a successful write. Neither stop selection nor queue closure
+  records a completed flush. Queue closure and completed I/O failures
+  yield terminal reasons. Check the exit code separately: it calls
+  `end_routes` before shutdown and ignores shutdown's result.
+
+The log covers completed branches only. A losing future could have
+written a prefix or begun flushing. Scheduling, queue delivery, permit
+lifetime, lock identity and transport effects remain open.
+
 ### Native channel zero
 
 [Read route and events](../../../crates/client/src/connection.rs)
