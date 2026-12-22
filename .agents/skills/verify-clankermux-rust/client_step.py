@@ -14,7 +14,7 @@ def replace(s, old, new):
 
 
 cli = Path("cli-attach.rs").read_bytes().decode()
-if sha256(cli.encode()).hexdigest() != "eca84525df48da45d56a15f0f33d1676e749aaff60bb384af3d8e430bf88c845":
+if sha256(cli.encode()).hexdigest() != "cd728bf876302897c22106430dd813c8c0b158fa897484612fbc659fe3f33348":
     raise SystemExit("Review Shell::apply, write_out, the continuation after LinkEvent::Frame, "
                      "window and input handling, and the retry loop including the carried backoff")
 src = Path("attachment.rs").read_bytes().decode()

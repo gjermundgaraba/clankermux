@@ -1705,6 +1705,30 @@ connection attempt and return value of the local `open()` call.
   error does not change the branch. Pass the recorded arguments to
   [the outgoing encoder](Outgoing.lean) given the same connection
   state and a key for the entire viewport.
+- [input and detach](CliLinkProof.lean) take the bytes returned by
+  `Shell::keys`. Both attempt INPUT on channel 1 exactly when the
+  bytes are nonempty and the link is up and writable. Only `detach`
+  stops the loop. In a disposable copy, change the detach flag to
+  false or suppress INPUT on detach. After both source checks stop,
+  review only the changed hashes, then extract again. Each edit
+  must break the keyboard proof.
+- The proof stops before the terminal reset and CLOSE. Run
+  [the PTY tests](../../../crates/clankermux/tests/cli.rs) for the
+  one-write case, a silent peer and an `input_overflow` before
+  CLOSED. After queuing CLOSE, a writable shortcut detach waits
+  up to 500 ms for EXITED or the end of the channel, even if
+  the last INPUT came from a prior read. A signal interrupts the
+  wait. The [router](../../../crates/client/src/connection.rs)
+  ends the channel on CLOSED, an attachment-ending ERROR or a
+  lost connection. A refused INPUT leaves it open. A matching
+  `CLOSED closed` shows that the server processed earlier frames,
+  not that the PTY write succeeded or the program read the bytes.
+  The last keys can still be lost on input overflow, a competing
+  close or timeout. If the CLI’s own 4 MiB receive queue overflows,
+  it stops waiting before CLOSED.
+- If only the 25 ms key timeout recognizes the shortcut (for example,
+  after a matched color reply and Alt+]), a pending stdin read can
+  take keys typed during the CLOSE wait.
 - Writability and link state govern reports, not a focus check.
   Compare the recorded report with [the activity rule](../../../PROTOCOL.md#size).
   `V2.Client.CliLink.difference` contrasts the two when a connected,

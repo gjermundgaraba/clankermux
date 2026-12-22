@@ -30,8 +30,9 @@ fn check(xs: &[u8], strings: bool, flush: bool, previous: Option<Instant>, end: 
         seen: None,
     });
     let now = Instant::now();
-    let Keys::Send(out) = shell.keys(flush, Some(&mut term)) else {
-        panic!()
+    let out = match shell.keys(flush, Some(&mut term)) {
+        Keys::Send(out) => out,
+        Keys::Detach(bytes) => panic!("unexpected detach after {bytes:?}"),
     };
     let later = Instant::now();
     assert!(out.is_empty());
