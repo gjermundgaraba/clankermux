@@ -1161,6 +1161,123 @@ it from a mutable loan at `?`.
   Rendering, decoder internals, VT contents and delivery remain outside
   this check.
 
+### Native requests and OPEN registration
+
+A native REQUEST can fail without offering a frame to the writer. A
+native OPEN does not use the same size preflight. The server's
+[connection rules](../../../PROTOCOL.md#framing) apply to both.
+
+- Compare [send and send_json](../../../crates/client/src/connection.rs)
+  with [the extraction](departure.py) and [Outgoing](Outgoing.lean).
+  Supply serialization by typed body, including physical parameter
+  identity. The REQUEST limit counts serialized payload bytes, not the
+  header. Check equality, one over, a smaller frame cap and the u32
+  ceiling. An already observed connection error wins over a local size
+  diagnostic. Formatting is represented by its arguments.
+- `Outgoing.sent` uses [Writer.plain](Writer.lean). Allow usize room
+  for header plus admitted bytes. For channel zero the model parses
+  the packed frame and selects REQUEST on an established server with
+  those limits. This does not check the JSON inside it.
+- [Begin](Begin.lean) records each call's ordered steps. Supply the
+  allocated id, distinct endpoint identities, the state observed under
+  the lock and the result of each `send_frame` call. Check the REQUEST
+  id and parameters passed to serialization. Compare `pendingTrace`
+  with the observed log: no insertion if already stopped, insertion
+  before serialization otherwise, and a removal attempt on local
+  failure. For OPEN check queue creation, occupied channels,
+  registration before the offer and return of the paired receiver.
+  [The stopped OPEN example](OutboxProof.lean) checks a free channel
+  after the connection ended. The client returns the same error
+  without looking up or registering the channel.
+- [The observer](Departure/FunsExternal.lean) uses exclusive access
+  only to log these calls. It does not implement atomics, uniqueness,
+  maps, locking, the non-REQUEST JSON encoder, writer behavior or
+  delivery. An insert or remove request says nothing about the contents
+  of a shared table after unlocking.
+
+### CLOSE after native attachment loss
+
+An OUTPUT refusal changes the route to Closing before the client
+tries to enqueue CLOSE. A closed inbox gets no extra terminal post.
+A full inbox gets one uncharged loss-frame attempt.
+
+- [Check the argument log](observe_route.rs) against the actual
+  [branch](../../../crates/client/src/connection.rs). It records the
+  frame kind, channel, payload length and queue byte count. Only an
+  empty body is determined by its length here.
+- [WeakProof.close](WeakProof.lean) links that call to the translated
+  encoder and the [weak sender](../../../crates/client/src/queue.rs).
+  Check the 10-byte frame and 50-byte charge. Supply the result of
+  upgrading the weak handle, keeping its endpoint and semaphore
+  identity. [The adapter](Inbox/FunsExternal.lean) specializes
+  `ok_or` to the queued type. The generic sender then handles
+  reservation and posting as for the [outbox](#native-outgoing-queue).
+- Check failed upgrade, closed receiver, full queue and refused
+  post. Each makes the route return Desync. A successful offer
+  does not mean the writer sent CLOSE or the peer acted on it.
+
+### Native outgoing queue
+
+The [outbox](../../../spec/V2/Outbox.lean) charges for the encoded
+frame, including its header. A local refusal need not mean that
+nothing happened. During serialization, other calls can enqueue
+frames. An OPEN can register a channel and then fail.
+
+- [Compare](inbox.py) the body of `Connection::send_frame` and
+  the generic queue methods with inbox.rs. Two extractions evaluate
+  the widths and check the same queue code with a width parameter.
+  [OutboxProof.dimensions](OutboxProof.lean) checks the pinned
+  target's 40-byte `Queued<Vec<u8>>` overhead and 4 MiB limit. The
+  [inbox](#native-attachment-queue) retains its separate 56-byte
+  overhead. Supply permits and post results as for that queue.
+- Check [OutboxProof.send](OutboxProof.lean) against the status reads
+  and the `end_routes` call. Use the same route key. Read the first
+  status before any queue attempt. A closed receiver, including a
+  failed post after reservation, reads status again and falls back to
+  Closed. Full requests cancellation and then reads status again. A
+  different terminal reason can win. Without that second notice the
+  extracted expect panics. This does not establish a reachable panic.
+- `OutboxProof.checked` and `registered` connect a single REQUEST or
+  OPEN offer to this queue using an error key. Supply distinct keys
+  for distinct errors. Require a terminal notice only if this offer
+  triggers cancellation. The missing-notice branch does not supply a
+  return value to the caller.
+  [The adapters](Inbox/FunsExternal.lean) observe lock results and
+  cancellation calls, not the map updates, watch behavior, permit
+  lifetime, scheduling or transport writes.
+- `OutboxProof.Example.boundary` applies `checked` with 100 free
+  permits. The 50- and 60-byte frames succeed without a terminal
+  notice. A refused post of the 50-byte frame returns Closed, also
+  without a notice. The 61-byte frame costs 101 and
+  returns the supplied Desync after cancellation. Requiring a notice
+  for every hypothetical full queue would exclude the first two calls.
+
+### Native route cancellation
+
+A full outgoing queue requests cancellation. Check the
+[locked turn](../../../crates/client/src/connection.rs) against
+[the model](../../../spec/V2/Termination.lean).
+
+- Start with the table observed after a successful lock. Supply
+  [the entries](Terminate/TypesExternal.lean) in drain order.
+  [The extraction](terminate.py) uses a vector for those entries,
+  one physical key per sender, pending endpoint and event receiver,
+  and a status slot for watch borrow and replacement. Check these
+  substitutions against `end_routes` before trusting a rerun.
+- [TerminateProof.drain](TerminateProof.lean) checks the translated
+  loop, the fields it clears and the new status. Only Desync attempts
+  a TooSlow frame, once per open channel. Closing channels get none.
+  [The adapter](Terminate/FunsExternal.lean) calls the translated
+  `loss_frame` and `Sender::end`. Supply the JSON bytes indexed by
+  message, a u32 length bound for both message and payload, and each
+  post result. A failed post still counts as an attempt.
+- `pressure` and `raced` connect [send_frame](#native-outgoing-queue)
+  to this turn. Use the table for the observed route key and read
+  the resulting notice. Another terminal reason can win before the
+  lock. A later cancellation leaves that reason and table intact.
+  The proof does not cover map iteration order, locks, wakeups,
+  delivery or peer observation.
+
 ### Native reconnect
 
 [The receiver](../../../crates/client/src/attachment.rs) keeps the old
