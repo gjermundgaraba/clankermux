@@ -27,6 +27,7 @@ fn check(xs: &[u8], strings: bool, flush: bool, previous: Option<Instant>, end: 
     };
     let mut term = Terminal(Expect {
         strings,
+        passthrough: false,
         seen: None,
     });
     let now = Instant::now();

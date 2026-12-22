@@ -36,7 +36,7 @@ rules=(
   Read Recent HistoryRows ReadText Utf8Code Utf8Tag Last Tail Buffered Recorded TailRules
   Connection ControlJson Channel Outgoing
   Carrier Listener Origin WebSocket Verdict
-  Detach Inbox ClientReply Receive Replay Screen WebMount Outbox Termination CloseOffer Arrival Settlement CliLink Greeting Pump Outer KeyScan KeyUnits KeyShape KeyPrefix
+  Detach Inbox ClientReply Receive Replay Screen WebMount Outbox Termination CloseOffer Arrival Settlement CliLink Greeting Pump Outer KeyScan KeyUnits KeyShape KeyPrefix KeyEvent KeyRoute
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
   SnapshotCapture
