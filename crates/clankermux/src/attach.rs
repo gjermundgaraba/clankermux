@@ -151,6 +151,7 @@ struct Shell {
 }
 
 enum Outcome {
+    Shortcut,
     Detached,
     Exited(Exit),
     Restored,
@@ -161,7 +162,7 @@ enum Outcome {
 impl Outcome {
     fn report(self) -> (String, i32) {
         match self {
-            Outcome::Detached => ("detached".to_string(), 0),
+            Outcome::Shortcut | Outcome::Detached => ("detached".to_string(), 0),
             Outcome::Exited(Exit::Code { code }) => (
                 format!("session exited with code {code}"),
                 i32::from(code != 0),
@@ -195,7 +196,7 @@ impl Outcome {
 
 enum Keys {
     Send(Vec<u8>),
-    Detach,
+    Detach(Vec<u8>),
 }
 
 impl Shell {
@@ -356,7 +357,7 @@ impl Shell {
                                 mods: 0,
                             })
                     {
-                        return Keys::Detach;
+                        return Keys::Detach(out);
                     }
                     if !self.is_prefix(unit) {
                         out.extend_from_slice(&prefix);
@@ -416,6 +417,43 @@ impl Link {
             },
         }
     }
+
+    async fn close(&mut self, mut interrupted: impl Future<Output = ()> + Unpin) {
+        let Link::Up { conn, frames } = self else {
+            return;
+        };
+        if conn.send(FrameType::Close, CHANNEL, &[]).is_err() {
+            return;
+        }
+        let deadline = tokio::time::sleep(Duration::from_millis(500));
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                biased;
+                () = &mut deadline => break,
+                () = &mut interrupted => break,
+                frame = frames.recv() => match frame.map(|f| f.header.frame_type) {
+                    None | Some(FrameType::Exited) => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+fn interrupts() -> std::io::Result<impl Future<Output = ()>> {
+    let mut term_signal = signal(SignalKind::terminate())?;
+    let mut int_signal = signal(SignalKind::interrupt())?;
+    let mut hup_signal = signal(SignalKind::hangup())?;
+    let mut quit_signal = signal(SignalKind::quit())?;
+    Ok(async move {
+        tokio::select! {
+            _ = term_signal.recv() => {},
+            _ = int_signal.recv() => {},
+            _ = hup_signal.recv() => {},
+            _ = quit_signal.recv() => {},
+        }
+    })
 }
 
 fn open(
@@ -448,10 +486,7 @@ pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
     let mut stdin = tokio::io::stdin();
     let mut buf = vec![0u8; 4096];
     let mut winch = signal(SignalKind::window_change())?;
-    let mut term_signal = signal(SignalKind::terminate())?;
-    let mut int_signal = signal(SignalKind::interrupt())?;
-    let mut hup_signal = signal(SignalKind::hangup())?;
-    let mut quit_signal = signal(SignalKind::quit())?;
+    let mut interrupted = std::pin::pin!(interrupts()?);
 
     let outcome = loop {
         let far = Instant::now() + Duration::from_secs(3600);
@@ -515,24 +550,26 @@ pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
                 shell.paint(attachment.term());
                 continue;
             },
-            _ = term_signal.recv() => break Outcome::Detached,
-            _ = int_signal.recv() => break Outcome::Detached,
-            _ = hup_signal.recv() => break Outcome::Detached,
-            _ = quit_signal.recv() => break Outcome::Detached,
+            () = &mut interrupted => break Outcome::Detached,
         };
-        match keys {
-            Keys::Detach => break Outcome::Detached,
-            Keys::Send(bytes) => {
-                if let (false, false, Link::Up { conn, .. }) =
-                    (bytes.is_empty(), shell.opts.read_only, &link)
-                {
-                    let _ = conn.send(FrameType::Input, CHANNEL, &bytes);
-                }
-            }
+        let (bytes, detach) = match keys {
+            Keys::Send(bytes) => (bytes, false),
+            Keys::Detach(bytes) => (bytes, true),
+        };
+        if let (false, false, Link::Up { conn, .. }) =
+            (bytes.is_empty(), shell.opts.read_only, &link)
+        {
+            let _ = conn.send(FrameType::Input, CHANNEL, &bytes);
+        }
+        if detach {
+            break Outcome::Shortcut;
         }
     };
     write_out(&[&RESET_MODES.concat(), SHOW_CURSOR].concat());
     drop(raw);
+    if matches!(outcome, Outcome::Shortcut) && !shell.opts.read_only {
+        link.close(interrupted).await;
+    }
     let (message, code) = outcome.report();
     eprintln!("\r\n[clankermux: {message}]");
     Ok(code)
@@ -563,7 +600,26 @@ mod tests {
         shell.pending.extend_from_slice(bytes);
         match shell.keys(false, None) {
             Keys::Send(out) => Some(out),
-            Keys::Detach => None,
+            Keys::Detach(_) => None,
+        }
+    }
+
+    #[test]
+    fn detaching_preserves_the_same_bytes_at_each_read_boundary() {
+        let before = b"text\x1cx";
+        for shortcut in [b"\x1cd".as_slice(), b"\x1b[92;5u\x1b[92;5:3u\x1b[100u"] {
+            let input = [before, shortcut, b"after"].concat();
+            for split in 0..before.len() + shortcut.len() {
+                let mut shell = shell(28);
+                let mut sent = feed(&mut shell, &input[..split]).unwrap();
+                shell.pending.extend_from_slice(&input[split..]);
+                match shell.keys(false, None) {
+                    Keys::Detach(bytes) => sent.extend(bytes),
+                    Keys::Send(_) => panic!("expected detach at {split}"),
+                }
+                assert_eq!(sent, before, "split at {split}");
+                assert!(shell.armed.is_none());
+            }
         }
     }
 

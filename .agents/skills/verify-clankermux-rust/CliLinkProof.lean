@@ -53,16 +53,24 @@ def record (l : Link) (a : Attempt) :=
   | .Up c r => Link.Up {c with calls := c.calls ++ [a]} r
   | .Down _ => l
 
-theorem detach (s : Shell) (l : Link) : keyboard s l .Detach = ok (true,l) := rfl
+private theorem keyBatch (s : Shell) (l : Link) (b : alloc.vec.Vec Std.U8) (stop : Bool) :
+    keyboard s l (if stop then .Detach b else .Send b) =
+      ok (stop,if send (up l) s.opts.read_only b.val.length
+        then record l (.Input .Input 1#u32 b) else l) := by
+  have same : b.deref = b.slice := by apply Slice.ext;simp [alloc.vec.Vec.deref];rfl
+  cases stop <;> cases l <;> cases h : s.opts.read_only <;>
+    simp [keyboard,h,up,send,writable,alloc.vec.Vec.is_empty,Connection.send,Connection.post,CHANNEL,record,same]
+  all_goals split <;> simp_all
 
 theorem input (s : Shell) (l : Link) (b : alloc.vec.Vec Std.U8) :
     keyboard s l (.Send b) = ok (false,if send (up l) s.opts.read_only b.val.length
-      then record l (.Input .Input 1#u32 b) else l) := by
-  cases l <;> cases h : s.opts.read_only <;>
-    simp [keyboard,h,up,send,writable,alloc.vec.Vec.is_empty,Connection.send,Connection.post,CHANNEL,record]
-  split <;> simp_all
-  have same : b.deref = b.slice := by apply Slice.ext;simp [alloc.vec.Vec.deref];rfl
-  rw [same]
+      then record l (.Input .Input 1#u32 b) else l) :=
+  keyBatch s l b false
+
+theorem detach (s : Shell) (l : Link) (b : alloc.vec.Vec Std.U8) :
+    keyboard s l (.Detach b) = ok (true,if send (up l) s.opts.read_only b.val.length
+      then record l (.Input .Input 1#u32 b) else l) :=
+  keyBatch s l b true
 
 def attempts : Link → Nat
   | .Up c _ => c.calls.length
