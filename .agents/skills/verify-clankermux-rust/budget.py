@@ -3,6 +3,9 @@ from pathlib import Path
 import re
 
 source = Path("server-connection.rs").read_text()
+root = Path("proto/lib.rs").read_bytes()
+if sha256(root).hexdigest() != "1a2077242c440018700c8683d31f9523107d3032edd9286b49eabc2690a2384d":
+    raise SystemExit("Review the binary and JSON frame encoder re-exports in proto/src/lib.rs against the writer calls")
 frame = Path("proto/frame.rs").read_text()
 encoders = frame[frame.index("pub fn encode_json_frame<"):frame.index("pub fn parse_frame(")]
 if sha256(encoders.encode()).hexdigest() != "4ddabd139c1e6cade8ec94ac8188c6859986f0821895a957efe2ffa15cc2943e":
