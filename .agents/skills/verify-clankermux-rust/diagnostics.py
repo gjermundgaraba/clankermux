@@ -9,6 +9,14 @@ deque = "alloc::collections::vec_deque::iter::Iter"
 slice_iter = "core::slice::iter::Iter"
 overflowing = {"forward_overflowing", "backward_overflowing"}
 reviewed = {
+    "KeyScan": [
+        ("key_scan::scan", "position", slice_iter, "TraitImpl"),
+    ],
+    "Outer": [
+        ("outer::Expect::expects_string", "any", deque, "TraitDefault"),
+        ("outer::Expect::filter", "any", deque, "TraitDefault"),
+        ("outer::_::filter::_::call_once", "position", deque, "TraitDefault"),
+    ],
     "Direct": [
         ("direct::payload", "map", slice_iter, "TraitDefault"),
         ("direct::payload", "collect", "core::iter::adapters::map::Map", "TraitDefault"),
@@ -249,6 +257,8 @@ if charon:
 expected = reviewed.get(model, [])
 methods = {method for _, method, _, _ in expected}
 warnings = overflowing if model == "B64" else methods
+if model == "KeyScan":
+    warnings = set()
 if model == "Model":
     warnings = methods | overflowing
 log = re.sub(r"\x1b\[[0-9;]*m", "", Path(model + ".log").read_text())
