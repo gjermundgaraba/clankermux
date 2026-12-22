@@ -1285,22 +1285,31 @@ Follow the [link and console branches](../../../crates/clankermux/src/attach.rs)
 one turn at a time. [Extract](cli_link.py) the non-frame arms,
 reconnect choices, size calculation and send conditions.
 Supply the selected arm, terminal size observation, filtered keys,
-connection attempt and result of reopening.
+connection attempt and return value of the local `open()` call.
 
-- Losing the connection to a protocol or server error stops the
-  client. Other losses start a reconnect without replacing the
-  attachment. Contrast a Desync from handling a frame: the
-  [frame continuation](client_step.py) takes the fresh path.
-  [Errors](../../../PROTOCOL.md#errors) leaves retries to the client:
-  “The attachment rule below concerns an open attachment, not whether
-  a client should retry a failed `OPEN`.” Check the CLI policy here:
-  at reconnect, a server or protocol error stops further attempts.
-  Other connection failures carry the updated backoff into the next turn.
-  Any failed OPEN on a reconnected link selects `Down`. The adapter
-  requires the exact `Link::Down(reconnect(shell.opts.endpoint.clone()))`
-  call in that arm. Review this call as a fresh start: the proof checks
-  the choice and the initial delay separately, not the future that
-  connects them. Initial OPEN failure is outside this loop.
+- A server or protocol error stops retries when the CLI loses the
+  connection or a connection attempt fails. Other losses start a
+  reconnect without replacing the attachment. Other failed attempts
+  carry the updated delay into the next turn. A Desync while handling
+  a frame instead selects `Fresh`.
+- The [protocol](../../../PROTOCOL.md#errors) leaves OPEN retries to the
+  client. In `recover`, `.reopening` means the local `open()` call on
+  a reconnected link. If the client cannot register the channel or
+  queue the OPEN, `open()` returns an error.
+  [CliLinkProof.failedOpen](CliLinkProof.lean) checks that the CLI
+  selects `Down` on that error. The initial OPEN is outside this loop.
+- [Connection::open](../../../crates/client/src/connection.rs) returns
+  success once it queues the OPEN, without waiting for a server reply.
+  No theorem links that OPEN to a later ERROR or proves delivery.
+  Given a parsed attachment-ending ERROR,
+  [ClientReply.applied](ClientReply.lean) checks that `too_slow` selects
+  `Fresh` and the other ending codes stop with `Failed`. See
+  [Native GAP, CLOSED and ERROR callbacks](#terminal-attachment-responses).
+- [cli_link.py](cli_link.py) matches the exact `Link::Down(reconnect(shell.opts.endpoint.clone()))`
+  expression on a local error. For `Fresh`, [client_step.py](client_step.py)
+  matches `Attachment::new()` followed by that same expression. These
+  source checks do not prove the reconnect runs. The proof checks the
+  initial delay separately.
 - Check the sleep argument in nanoseconds. A new reconnect starts
   at 250 ms and doubles up to five seconds. Bound the previous delay
   by five seconds for the multiplication. The initial delay satisfies
