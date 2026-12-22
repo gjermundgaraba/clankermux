@@ -361,12 +361,14 @@
     "session": {"type": "string"},
     "after": {"$ref": "#/$defs/CursorParams"}},
    "additionalProperties": false},
+  "ViewportIntent": {"type": "string", "enum": ["follow", "claim"]},
   "Viewport":
   {"type": "object",
    "required": ["cols", "rows"],
    "properties":
    {"rows": {"type": "integer", "minimum": 0, "maximum": 65535, "format": "uint16"},
     "profile": {"$ref": "#/$defs/Profile"},
+    "intent": {"$ref": "#/$defs/ViewportIntent"},
     "cols": {"type": "integer", "minimum": 0, "maximum": 65535, "format": "uint16"},
     "cell_width": {"type": "integer", "minimum": 0, "format": "uint32"},
     "cell_height": {"type": "integer", "minimum": 0, "format": "uint32"}},

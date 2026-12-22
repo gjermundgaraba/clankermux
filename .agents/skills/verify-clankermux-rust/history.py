@@ -61,7 +61,7 @@ arms = span(session, "                Notice::PromptStart(prompt) =>", "        
 event = span(session, "            let event = match notice {", "                Notice::Report(")
 push = span(session, "            };\n            self.events.push(event);", "        }")
 guard(session, [*fields, *live, effects, body, notices, handlers, limit, prompt, mark, arms, event, push],
-      "e58245f88847fae123f9aab0dfdbe414849408cc2c65bb5d35abb45b215d00ab", "session notices")
+      "e1cf6de97c4fe99124a5f70dbbcc23f057d079a26d65d42b8f1697e828a705bb", "session notices")
 
 Path("shell.rs").write_text(
     "mod ghostty_vt {\n" + kinds + "}\n"

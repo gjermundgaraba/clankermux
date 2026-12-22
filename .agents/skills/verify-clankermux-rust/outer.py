@@ -68,7 +68,7 @@ head = before + f"""    let mut pos = bytes.len();
 """ + after
 
 cli = Path("cli-attach.rs").read_bytes().decode()
-if sha256(cli.encode()).hexdigest() != "cd728bf876302897c22106430dd813c8c0b158fa897484612fbc659fe3f33348":
+if sha256(cli.encode()).hexdigest() != "76d5c37b4d134f4c136a5de4ddd8231c5084d14196d500cd955a6b4a55d2a77d":
     raise SystemExit("Review native key input, drain and timer")
 drain = "        let complete =" + cli.split("        let complete =")[1].split("        let bytes = match term")[0]
 drain = replace(drain, "vt::complete_prefix", "complete_prefix")

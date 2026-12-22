@@ -13,7 +13,7 @@ def size (s : proto.message.Size) : resize_order.proto.message.Size :=
   ⟨s.cols, s.rows, s.cell_width, s.cell_height⟩
 
 def call (r : proto.message.Viewport) : resize_order.proto.message.Viewport × resize_order.Source :=
-  (⟨size r.size, r.profile⟩, .Resize)
+  (⟨size r.size, r.intent, r.profile⟩, .Resize)
 
 def initial (cur : proto.message.Size) (a b : Bool) : resize_order.Calls :=
   ⟨none, false, none, size cur, a, b⟩
@@ -149,7 +149,7 @@ section Timer
 open entry.size
 
 def pushed (p : Pending) : resize_order.Pending :=
-  ⟨⟨size p.report.size, p.report.profile⟩, p.from, p.recorded⟩
+  ⟨⟨size p.report.size, p.report.intent, p.report.profile⟩, p.from, p.recorded⟩
 
 theorem arm (s : V2.Size.State) (l : Live) (id : Std.U64) (a : Option Attachment)
     (v : proto.message.Viewport) (left right : List V2.Size.Viewer)
@@ -187,6 +187,7 @@ theorem tick (s : Session) (l : Live) (p : Pending) (h : l.pending = some p)
     let expected : resize_order.proto.message.Viewport :=
       { size := { cols := p.report.size.cols, rows := p.report.size.rows,
                   cell_width := p.report.size.cell_width, cell_height := p.report.size.cell_height }
+        intent := p.report.intent
         profile := p.report.profile }
     ∃ rest changed out,
       wake l = ok (some p, rest) ∧ rest.timer_running = false ∧
@@ -226,7 +227,7 @@ private def initialSize : proto.message.Size := ⟨80#u16, 24#u16, none, none⟩
 
 private def fixed : entry.size.Session :=
   ⟨⟨initialSize, none, none, false, false⟩, none, .Live ⟨none, false⟩,
-    .from [⟨1#u64, some ⟨65#u16, 30#u16⟩⟩] (by scalar_tac), .Fixed, none⟩
+    .from [⟨1#u64, some ⟨65#u16, 30#u16⟩, false⟩] (by scalar_tac), .Fixed, none⟩
 
 private def engine (stream : entry.stream.Stream) (failure : Bool) : entry.resize.Live :=
   ⟨⟨⟨80#u16, 24#u16, none, none⟩, 80#u16, 24#u16, failure, none⟩, stream, none⟩

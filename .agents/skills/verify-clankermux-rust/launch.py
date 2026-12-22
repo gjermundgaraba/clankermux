@@ -235,6 +235,6 @@ context = "\0".join((registry, runner, lib, pty, session))
 for selected in ranges:
     context = replace(context, selected, "")
 digest = sha256(context.encode()).hexdigest()
-if digest != "1269d7488223e1477890da0c55c4f6eb36878ada59c1206801f9e0ed36116340":
+if digest != "7a21af0d777a8f349be860a3669399930194d8b0449e96209fc801ae5e00a86e":
     raise SystemExit("Review launch context, admission and PTY effects: " + digest)
 Path("launch.rs").write_text(source)

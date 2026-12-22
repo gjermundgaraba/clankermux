@@ -35,7 +35,7 @@ guard, = re.findall(r"^        if resume\.is_some_and\(.*?^        }$", source, 
 retained, = re.findall(r"^        let retained = .*?;$", source, re.M | re.S)
 context = (source.replace(budget, "", 1).replace(pull, "", 1)
            .replace(projection, "", 1).replace(guard, "", 1).replace(retained, "", 1))
-if sha256(context.encode()).hexdigest() != "3458c75c5b5fc76a3131995dfd61f2f75d40a76a0f25b7abb5501ebe3207b074":
+if sha256(context.encode()).hexdigest() != "f87a6f6b5e13cb6c28043f11ab70eb2705f963a4e8d24cf9bae6fe84177d6f97":
     raise SystemExit("Review attach.rs outside the budget, OPEN, resume_session and pull projections")
 Path("reconnect.rs").write_text(
     """use crate::{Stream, Task};

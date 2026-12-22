@@ -23,6 +23,7 @@ pub async fn markers(server: &testkit::Server, conn: &Connection) {
                 assert!(session.apply_report(
                     Viewport {
                         size,
+                        intent: None,
                         profile: None
                     },
                     server::session::Source::Resize

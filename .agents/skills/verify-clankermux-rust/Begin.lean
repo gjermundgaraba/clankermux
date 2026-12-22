@@ -59,15 +59,15 @@ theorem claimed (s : Connection) (ch : Std.U32) (a : departure.proto.message.Ope
   simp at first
   cases result : s.env.sent (opened s ch a) <;> simp [registration,first,second,result]
 
-theorem login (s : Connection) (shell : client_step.Login) {H : Type} (a : client_step.Attachment H)
+theorem login (auto : Bool) (s : Connection) (shell : client_step.Login) {H : Type} (a : client_step.Attachment H)
     (h : client_step.Handler H) (d : core.default.Default H) (conn : client_step.Connection)
     (available : register (s.env.atLock.map UScalar.val) (s.env.occupied 1#u32) = .claim) :
-    ∃ n r, client_step.login h d shell a conn =
-        ok ((1#u32,Handshake.cli shell a),Handshake.put a conn.welcome n) ∧
-      s.open 1#u32 (Handshake.cli shell a) = ok (r,after s (openTrace s 1#u32 (Handshake.cli shell a))) ∧
-      (r = .Ok s.env.inbox ↔ s.env.sent (opened s 1#u32 (Handshake.cli shell a)) = none) := by
-  obtain ⟨n,submitted,_⟩ := Handshake.submitted h d shell a conn
-  obtain ⟨r,call,result⟩ := claimed s _ (Handshake.cli shell a) available
+    ∃ n r, client_step.login h d auto shell a conn =
+        ok ((1#u32,Handshake.cli auto conn.welcome shell a),Handshake.put a conn.welcome n) ∧
+      s.open 1#u32 (Handshake.cli auto conn.welcome shell a) = ok (r,after s (openTrace s 1#u32 (Handshake.cli auto conn.welcome shell a))) ∧
+      (r = .Ok s.env.inbox ↔ s.env.sent (opened s 1#u32 (Handshake.cli auto conn.welcome shell a)) = none) := by
+  obtain ⟨n,submitted,_⟩ := Handshake.submitted h d auto shell a conn
+  obtain ⟨r,call,result⟩ := claimed s _ (Handshake.cli auto conn.welcome shell a) available
   exact ⟨n,r,submitted,call,result⟩
 
 def allocated (s : Connection) : List Observed :=

@@ -42,6 +42,26 @@ private theorem edited (label next : String) (s : String → sealed.Session) (se
     ExitSeal.Step (s label) (s next) :=
   .label (p := ⟨"t", next⟩) (by simp only [sealed.label]; rw [set])
 
+theorem racingClaim :
+    let v : sealed.proto.message.Viewport := ⟨⟨96#u16, 30#u16, none, none⟩, some .Claim, none⟩
+    let pending : sealed.Pending := ⟨⟨⟨110#u16, 32#u16, none, none⟩, none, none⟩, 2#u64, true⟩
+    let l : sealed.Live := ⟨⟨2#u64, 1#u64⟩, some pending, true, ⟨80#u16, 24#u16, none, none⟩⟩
+    let s :=
+      { screens "late" with
+        body := .Live l
+        size_owner := some 2#u64
+        attached := .from [⟨1#u64, some ⟨96#u16, 30#u16⟩⟩, ⟨2#u64, some ⟨110#u16, 32#u16⟩⟩] (by scalar_tac)}
+    let t := {s with body := .Live {l with pending := none}, viewers.recorded := some (1#u64, v.size)}
+    sealed.claim s 1#u64 v = ok (true, t) ∧ ExitSeal.Step s t ∧ ExitSeal.fields t = ExitSeal.fields s := by
+  intro v pending l s t
+  have run : sealed.claim s 1#u64 v = ok (true, t) := by
+    simp [sealed.claim, sealed.Session.record_viewport, sealed.Session.apply_report,
+      core.option.Option.take, core.option.Option.is_some_and, core.option.Option.is_some,
+      sealed.Session.apply_report.closure.Insts.CoreOpsFunctionFnOnceTuplePendingBool.call_once,
+      t, s, screens, session, l, pending]
+  have step := ExitSeal.Step.claim run
+  exact ⟨run, step, ExitSeal.frame step (by decide)⟩
+
 theorem endings (key lock : Std.U64) (busy : Bool) :
     let quiet : Choice := ⟨slots state, .exited, ⟨1, 1, false⟩, done "", done ""⟩
     let overtaken : Choice := ⟨slots state, .exited, ⟨2, 1, false⟩, done "", done "new"⟩

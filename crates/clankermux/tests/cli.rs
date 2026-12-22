@@ -160,6 +160,86 @@ fn count(haystack: &[u8], needle: &[u8]) -> usize {
         .count()
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn typing_changes_the_pty_size_before_the_first_key() {
+    let server = start();
+    let conn = connect(&server).await;
+    let session = create(&conn, json!({"argv": ["/bin/sh", "-c", "stty raw -echo; echo ready; dd bs=1 count=1 >/dev/null 2>&1; stty size; cat"]})).await;
+    let args = ["-s", &session.id];
+    let mut large = Term::attach(&server, 96, 30, &args);
+    large.read_until(b"ready").await;
+    let mut small = Term::attach(&server, 80, 24, &args);
+    small.read_until(b"ready").await;
+    let before = inspect(&conn, &session.id).await;
+    assert_eq!((before.cols, before.rows), (80, 24));
+    let owner = before.attachments[0].channel;
+    large.write(b"x");
+    large.read_until(b"30 96").await;
+    server::pty::set_size(small.master.get_ref(), 70, 20).unwrap();
+    small.read_until(b"30 96").await;
+    small.write(b"\x1b[7;9R\x1b[I\x1b[<64;1;2M");
+    wait_session(&conn, &session.id, |s| {
+        s.attachments[1].last_input.is_some()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let s = inspect(&conn, &session.id).await;
+    assert_eq!((s.cols, s.rows, s.size.owner), (96, 30, Some(owner)));
+    assert_eq!(
+        s.attachments[1].viewport,
+        Some(Cells { cols: 80, rows: 24 })
+    );
+    small.write(b"\x1b[200~pasted\x1b[201~");
+    wait_session(&conn, &session.id, |s| (s.cols, s.rows) == (70, 20)).await;
+    small.detach().await;
+    large.detach().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn automatic_open_only_reports_a_window_changed_offline() {
+    let mut server = start();
+    let conn = connect(&server).await;
+    let session = create(&conn, json!({"argv":["/bin/cat"]})).await;
+    let socket = std::mem::take(&mut server.socket);
+    server.socket = server.dir.path().join("reconnect");
+    let relay = tokio::net::UnixListener::bind(&server.socket).unwrap();
+    let mut term = Term::attach(&server, 80, 24, &["-s", &session.id]);
+    let forward = async || {
+        let (mut viewer, _) = tokio::time::timeout(Duration::from_secs(10), relay.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut daemon = tokio::net::UnixStream::connect(&socket).await.unwrap();
+        tokio::spawn(async move { tokio::io::copy_bidirectional(&mut viewer, &mut daemon).await })
+            .abort_handle()
+    };
+    let first = forward().await;
+    term.read_until(b"\x1b[?25h").await;
+    first.abort();
+    wait_session(&conn, &session.id, |s| s.attachments.is_empty()).await;
+    conn.request("resize", json!({"session":session.id,"cols":100}))
+        .await
+        .unwrap();
+    conn.request("send", json!({"session": session.id, "text": "reopened\n"}))
+        .await
+        .unwrap();
+    let second = forward().await;
+    term.read_until(b"reopened").await;
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let s = inspect(&conn, &session.id).await;
+    assert_eq!(
+        (s.cols, s.size.owner, s.attachments[0].viewport),
+        (100, None, None)
+    );
+    second.abort();
+    wait_session(&conn, &session.id, |s| s.attachments.is_empty()).await;
+    server::pty::set_size(term.master.get_ref(), 90, 32).unwrap();
+    let _third = forward().await;
+    let s = wait_session(&conn, &session.id, |s| (s.cols, s.rows) == (90, 32)).await;
+    assert_eq!(s.size.owner, Some(s.attachments[0].channel));
+    term.detach().await;
+}
+
 async fn relay_open(
     server: &mut Server,
     id: &str,
@@ -185,6 +265,18 @@ async fn relay_open(
         viewer.send(reply.frame_type, 0, &body).await;
     };
     (term, viewer, upstream, channel)
+}
+
+async fn expect_typed(viewer: &mut testkit::Client, channel: u32, expected: &[u8]) {
+    let (header, claim) = viewer.recv_on(channel).await;
+    assert_eq!(header.frame_type, FrameType::Viewport);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&claim).unwrap(),
+        json!({"cols":90,"rows":24,"intent":"claim"})
+    );
+    let (header, input) = viewer.recv_on(channel).await;
+    assert_eq!(header.frame_type, FrameType::Input);
+    assert_eq!(input, expected);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -223,8 +315,7 @@ async fn resize_during_bootstrap_passes_output_once_and_filters_the_outer_reply(
 
     let mut out = term.read_until(b"\x1b[6n").await;
     term.write(b"\x1b[1;5Rx");
-    let (header, input) = viewer.recv_on(channel).await;
-    assert_eq!(header.frame_type, FrameType::Input);
+    expect_typed(&mut viewer, channel, b"x").await;
     let start = tokio::time::Instant::now();
     out.extend(
         tokio::time::timeout(Duration::from_secs(2), term.detach())
@@ -236,7 +327,6 @@ async fn resize_during_bootstrap_passes_output_once_and_filters_the_outer_reply(
     assert!(start.elapsed() >= Duration::from_millis(500));
     assert_eq!(count(&out, b"once"), 1);
     assert_eq!(count(&out, b"\x1b[6n"), 1);
-    assert_eq!(input, b"x");
     assert_eq!(term.exit_code().await, 0);
 }
 
@@ -253,10 +343,11 @@ async fn detach_waits_through_an_input_error_until_the_attachment_ends() {
         let conn = connect(&server).await;
         let session = create(&conn, json!({"argv": ["/bin/cat"]})).await;
         let (mut term, mut viewer, _upstream, channel) = relay_open(&mut server, &session.id).await;
-        term.write(b"first");
-        assert_eq!(viewer.recv_on(channel).await.1, b"first");
+        let mixed = b"\x1b[1;2Rx";
+        term.write(mixed);
+        expect_typed(&mut viewer, channel, mixed).await;
         term.write(b"last\x1cd");
-        assert_eq!(viewer.recv_on(channel).await.1, b"last");
+        expect_typed(&mut viewer, channel, b"last").await;
         assert_eq!(viewer.recv_on(channel).await.0.frame_type, FrameType::Close);
         viewer
             .send_json(

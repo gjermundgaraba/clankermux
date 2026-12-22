@@ -2,7 +2,7 @@ from hashlib import sha256
 from pathlib import Path
 
 source = Path("registry.rs").read_bytes()
-if sha256(source).hexdigest() != "420ac205c7fc3d28a82809cde3a3193a1463193ffbf79efbbb59b23a5234c6cb":
+if sha256(source).hexdigest() != "080a46c1761c7cadb7eddfe8e205edda90f3854c583bf323f0c8b12965d4c645":
     raise SystemExit("Review both UUID sources, terminal construction and restored session insertion")
 
 registry = source.decode()

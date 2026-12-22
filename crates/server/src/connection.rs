@@ -432,9 +432,9 @@ impl Connection {
                 engine: ghostty_vt::ENGINE.into(),
                 incarnation: self.registry.incarnation.clone(),
                 capabilities: if self.access.session().is_some() {
-                    vec!["session-scoped".into()]
+                    vec!["session-scoped".into(), proto::ACTIVE_SIZE.into()]
                 } else {
-                    Vec::new()
+                    vec![proto::ACTIVE_SIZE.into()]
                 },
                 limits: self.registry.config.limits,
             },
@@ -678,7 +678,7 @@ impl Connection {
             self.writer.error(channel, code, message);
             return;
         }
-        session::report_coalesced(&self.registry, &session, id, viewport);
+        session::report_viewport(&self.registry, &session, id, viewport);
     }
 }
 

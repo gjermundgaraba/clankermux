@@ -62,6 +62,11 @@ edit = swap(span(registry, "        let events = s.changes(&session, summary);",
 """),
     ("Ok((result, reply))", "((result, reply), registry)"),
 ])
+claim = swap(span(session, "            let changed = s.to_proto(false);\n            let events = s.changes(session, Some(changed));", "\n        }"), [
+    ("s.to_proto(false)", "row"),
+    ("            drop(s);\n", ""),
+    ("events.publish(registry);", "return events.publish(registry);"),
+])
 Path("summary_drain.rs").write_text("""
 use std::collections::VecDeque;
 use proto::{Peer, ProgressState, StatusReason, StatusRecord};
@@ -94,4 +99,11 @@ impl Session {
 
 fn edit<T>(registry: Registry, session: &Shared, s: &mut Session, result: T,
            summary: Option<proto::Session>, park_now: bool) -> ((T, Option<proto::Session>), Registry) {
-""" + edit + "}\n")
+""" + edit + """}
+fn claim(registry: Registry, session: &Shared, s: &mut Session, row: proto::Session, send: bool) -> Registry {
+    if send {
+""" + claim + """
+    }
+    registry
+}
+""")

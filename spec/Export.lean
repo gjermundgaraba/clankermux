@@ -137,7 +137,7 @@ def limitRule : Json :=
 
 def sizeDescription : Size.Policy → String
   | .latest =>
-    "The most recent report wins. `size.owner` is the `channel` of the attachment that made it, " ++
+    "The most recent accepted report wins. `size.owner` is the `channel` of the attachment that made it, " ++
     "absent after a `resize` or once that attachment closes"
   | .smallest =>
     "The smallest `cols` and, separately, the smallest `rows` among the attachments' recorded viewports, " ++

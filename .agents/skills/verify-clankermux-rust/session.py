@@ -87,7 +87,7 @@ guard(source, [
     (attached, records), (field, after(b"    pub body: Body,")), (running, gone), cursor.span(1),
     (cells, find), (found, smallest), (smallest, apply), (apply, resize), (resize, policy),
     (policy, profile), (queue, queued), (wake, take), (decision, notify),
-], "c4d17031e283cd5c46d1024a219a61b4ea833b2111c4b8df4ba9f628616540dd", "the live cursor, size policy and recorded viewports in session.rs")
+], "b303a50b9095d9f4a52bb6af47fe317d23792dfa90715fe296b86eb367c83508", "the live cursor, size policy and recorded viewports in session.rs")
 
 validation = control.index(b"\n") + 1
 lookup = at(b"    let session = registry.get(", control)
@@ -120,6 +120,7 @@ pub type Fail = (ErrorCode, String);
     + source[check:unparked]
     + source[attachment:client]
     + source[viewport:since]
+    + source[at(b"    pub read_only: bool,"):viewport]
     + b"}\n"
     + source[origin:pty]
     + b"pub struct Live {\n"

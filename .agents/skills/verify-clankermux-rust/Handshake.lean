@@ -1,4 +1,5 @@
 import V2.Welcome
+import V2.CliLink
 import ClientReply
 import Reconnect
 
@@ -18,6 +19,39 @@ attribute [local simp] client_step.core.result.Result.Insts.CoreOpsTry.branch bo
   core.convert.IntoFrom.into client_step.alloc.string.String.Insts.CoreConvertFromShared0Str.from
   Rendezvous.bytesRoundtrip core.result.Result.map_err
   P.Insts.CoreOpsFunctionFnOnceTupleTupleError.call_once engine
+
+open V2.Client.CliLink (advertised)
+
+def negotiated (w : Welcome) := advertised w.capabilities.val
+
+private theorem checkId (c : active_size.closure) (x : String) :
+    client_step.active_size.closure.Insts.CoreOpsFunctionFnMutTupleShared0StringBool.call_mut c x =
+      ok (decide (x = "active-size"),c) := by
+  cases c
+  simp only [active_size.closure.Insts.CoreOpsFunctionFnMutTupleShared0StringBool.call_mut,
+    client_step.alloc.string.String.Insts.CoreCmpPartialEqStr.eq,
+    alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq,proto.message.ACTIVE_SIZE]
+  split
+  · simp [RustString.toStr_inj]
+  · have small : "active-size".toByteArray.size ≤ Std.U32.max := by rw [Std.U32.max_eq]; decide
+    have ne : x ≠ "active-size" := by rintro rfl; contradiction
+    simp [ne]
+
+private theorem seekId (xs : List String) (start : Nat) :
+    ∃ n, seekSlice (fun c x => ok (if x = "active-size" then some () else none, c)) xs start () =
+      ok ((if "active-size" ∈ xs then some () else none),n,()) := by
+  induction xs generalizing start with
+  | nil => exact ⟨start,rfl⟩
+  | cons x xs ih =>
+    by_cases same : x = "active-size"
+    · exact ⟨start + 1, by simp [seekSlice,same]⟩
+    · simpa [seekSlice,same,Ne.symm same] using ih (start+1)
+
+theorem advertisedSize (c : Connection) : active_size c = ok (negotiated c.welcome) := by
+  obtain ⟨n,found⟩ := seekId c.welcome.capabilities.val 0
+  simp [active_size,core.slice.Slice.iter,alloc.vec.Vec.deref,
+    core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any,checkId,negotiated,advertised,found]
+  split <;> simp_all
 
 def state : State H → V2.Client.Handshake.State
   | .Opening => .opening

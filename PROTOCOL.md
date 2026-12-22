@@ -114,6 +114,8 @@ connection closes.
 <!-- end generated -->
 
 The engine id is compared at `OPEN`, not at `HELLO`.
+The server capability `active-size` enables [viewport intent](#size).
+It does not require a matching `HELLO` capability.
 
 ## Control
 
@@ -583,7 +585,7 @@ AttachmentInfo
 | `channel`    | int             | Assigned by the server at `OPEN`, unique on it and never reused while it runs; not the frame channel, which only its connection knows. `detach` takes it. |
 | `client`     | {name, version} | From the connection's `HELLO.client`, each cut to 32 bytes with control characters replaced by `?`. |
 | `read_only`  | bool            | |
-| `viewport`   | {cols, rows}?   | Its latest viewport report, in `OPEN` or `VIEWPORT`; absent until it makes one. |
+| `viewport`   | {cols, rows}?   | Its latest accepted viewport report, in `OPEN` or `VIEWPORT`. |
 | `since`      | string          | When it opened, RFC 3339. |
 | `last_input` | string?         | When it last sent `INPUT` the server accepted, RFC 3339. |
 <!-- end generated -->
@@ -928,9 +930,11 @@ answers to the program's queries either. A client never resizes its
 terminal except at a `RESIZED` marker; a local resize desynchronises it
 from the stream and discards history.
 
-`VIEWPORT` is `{cols, rows, cell_width?, cell_height?, profile?}`, with
-`profile` shaped as in `OPEN`. From a read-only attachment it fails with
-`read_only`.
+`VIEWPORT` is `{cols, rows, cell_width?, cell_height?, profile?, intent?}`.
+The `profile` has the same shape as in `OPEN`. Send `intent` (`follow` or
+`claim`) only when `WELCOME.capabilities` includes `active-size`. Untagged
+reports still participate normally. See [Size](#size). From a read-only
+attachment a valid report fails with `read_only`.
 
 The server keeps at most `limits.input_queue` bytes of pending input per
 session. A frame that would exceed it is dropped with `input_overflow`.
@@ -982,7 +986,7 @@ open attachment, finished or not, gets `CLOSED removed`.
 ## Size
 
 A session has one size. Writable attachments report their viewport in
-`OPEN` and `VIEWPORT`; each attachment's latest report is recorded as its
+`OPEN` and `VIEWPORT`; each attachment's latest accepted report is recorded as its
 `viewport` (see AttachmentInfo), and a read-only one makes none. The session's
 size policy, `Session.size.policy`, decides what the reports do:
 
@@ -991,7 +995,7 @@ size policy, `Session.size.policy`, decides what the reports do:
 
 | Policy     | Size |
 | ---------- | ---- |
-| `latest`   | The most recent report wins. `size.owner` is the `channel` of the attachment that made it, absent after a `resize` or once that attachment closes |
+| `latest`   | The most recent accepted report wins. `size.owner` is the `channel` of the attachment that made it, absent after a `resize` or once that attachment closes |
 | `smallest` | The smallest `cols` and, separately, the smallest `rows` among the attachments' recorded viewports, recomputed at each report and when an attachment closes; unchanged while none has reported |
 | `fixed`    | Reports are recorded and not applied |
 <!-- end generated -->
@@ -1003,7 +1007,8 @@ applies it at once; setting `latest` or `fixed` leaves the size until the
 next report or `resize`. Setting any policy clears `owner`. The policy is
 parked with the session and restored with it; `owner` is not.
 
-The server coalesces `VIEWPORT` reports arriving within 25 ms, then
+Except for immediate claims under `latest`, the server coalesces accepted
+`VIEWPORT` reports arriving within 25 ms, then
 applies the policy, resizes its terminal, sets the PTY size, emits a mode
 2048 report if enabled, and appends `RESIZED` to the stream when the size
 changed. A report applied at once discards pending coalesced reports. A
@@ -1012,18 +1017,51 @@ under `latest`, with no `owner`.
 Resize requests from the program (CSI 8 t) are ignored. `session_changed`
 follows when the size, `owner` or a recorded viewport changed.
 
-Under `latest`, a client with a person in front of it reports only while
-it is in use, so the session takes the size of the client being looked
-at. A client not in use sends `OPEN` without `viewport` or `profile`
-and no `VIEWPORT`; its terminal follows the session's size through
-`RESIZED` like any other. Under `smallest`, a
-recorded viewport stays until its attachment closes, so a client that
-reported once keeps bounding the size while it is open.
+Under `latest`, a client that knows when it is in use reports only while
+in use. While inactive it omits `viewport` and `profile` from `OPEN`,
+sends no `VIEWPORT` and follows `RESIZED`. The web client reports only
+for a writable attachment while its page is visible and focused.
+
+Clients should avoid needless reports. A writable client without a
+reliable activity signal may offer its viewport on explicit attach. On
+automatic reopen it omits both `viewport` and `profile` from `OPEN`. If
+`WELCOME` advertises `active-size`, it may send a `VIEWPORT` with
+`intent: "follow"` when its window changes or to report its size after
+reopening under `smallest` or `fixed`. It may send `intent: "claim"`
+before deliberate keyboard or paste input. Without that capability it
+must not send either intent.
+
+Under `latest`, a `follow` is accepted only from the owner or, if there
+is no owner, the only writable attachment. A pending report from a
+different attachment blocks it in either case. An ignored valid `follow`
+changes nothing and emits no event. A `claim` takes the size
+immediately, even after an explicit `resize`. Use `fixed` to pin the
+size.
+
+Under `smallest` and `fixed`, both intents are ordinary reports. Under
+`smallest`, each recorded viewport keeps bounding the size until
+replaced or its attachment closes.
+
+The native CLI sends a claim before each batch of recognized typing or
+the start of a bracketed paste. Mouse and wheel reports, focus changes
+and recognizable terminal replies do not count. If the terminal sends
+arrow keys for a wheel scroll, those keys count as typing.
+The server processes a claim before the next `INPUT` on that
+connection. The program need not finish redrawing before it reads the
+key. An equal-size claim can change the owner without a `RESIZED` marker.
+
+After an automatic reopen, the CLI sends one follow on the first
+`ATTACHED` for a running session if the window changed while offline or
+the policy is not `latest`. Switching to `smallest` uses the last accepted
+sizes, which can be stale or missing until the next report. On a server
+without `active-size`, the CLI retains the old behavior: a writable
+reopen includes the viewport, window changes are untagged and typing
+doesn't reclaim the size.
 
 A report carries a size and may carry a `profile` and a cell size; what
 it omits is unchanged (`resize` carries neither). The profile and the cell
 size apply under every policy. The session's profile
-and cell size are those of the latest reports that carried them. They
+and cell size are those of the latest accepted reports that carried them. They
 persist while no attachment is open. They are not saved when the session
 is parked, since there is no process to answer.
 Default colours are not part of the stream: a client that

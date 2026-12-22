@@ -114,23 +114,26 @@ theorem keep (s : Attachment H) (f : Frame) (decode : Decode) (w : Welcome)
 def viewport (s : client_step.proto.message.Size) : entry.proto.message.Size :=
   ⟨s.cols,s.rows,s.cell_width,s.cell_height⟩
 
-def cli (x : Login) (a : Attachment H) : client_step.proto.message.Open :=
-  ⟨x.opts.session,x.opts.read_only,if x.opts.read_only then none else some x.outer,none,live a⟩
+open V2.Client.CliLink (offerSize)
 
-def input (x : Login) (a : Attachment H) : entry.proto.message.Open :=
-  ⟨x.opts.session,x.opts.read_only,(cli x a).viewport.map viewport,none,(cli x a).resume.map send⟩
+def cli (auto : Bool) (w : Welcome) (x : Login) (a : Attachment H) : client_step.proto.message.Open :=
+  ⟨x.opts.session,x.opts.read_only,if offerSize auto (negotiated w) x.opts.read_only then some x.outer else none,none,live a⟩
 
-theorem submitted (x : Login) (s : Attachment H) (conn : Connection) :
-    ∃ n, login h d x s conn = ok ((1#u32,cli x s),put s conn.welcome n) ∧
+def input (auto : Bool) (w : Welcome) (x : Login) (a : Attachment H) : entry.proto.message.Open :=
+  ⟨x.opts.session,x.opts.read_only,(cli auto w x a).viewport.map viewport,none,(cli auto w x a).resume.map send⟩
+
+theorem submitted (auto : Bool) (x : Login) (s : Attachment H) (conn : Connection) :
+    ∃ n, login h d auto x s conn = ok ((1#u32,cli auto conn.welcome x s),put s conn.welcome n) ∧
       n.val = V2.cap conn.welcome.limits.continuation.val Std.Usize.max ∧
-      (cli x s).session = x.opts.session ∧ (cli x s).read_only = x.opts.read_only ∧
-      (cli x s).profile = none ∧ (cli x s).resume = live s ∧
-      (cli x s).viewport = (if x.opts.read_only then none else some x.outer) := by
+      (cli auto conn.welcome x s).session = x.opts.session ∧ (cli auto conn.welcome x s).read_only = x.opts.read_only ∧
+      (cli auto conn.welcome x s).profile = none ∧ (cli auto conn.welcome x s).resume = live s ∧
+      (cli auto conn.welcome x s).viewport = (if offerSize auto (negotiated conn.welcome) x.opts.read_only then some x.outer else none) := by
   obtain ⟨n,call,cap,_⟩ := welcome h d s conn.welcome
   refine ⟨n,?_,cap,rfl,rfl,rfl,rfl,rfl⟩
-  cases mode : x.opts.read_only <;>
-    simp [login,call,CHANNEL,cli,Connection.offer,mode,client_step.core.bool.Bool.then_some,
+  cases auto <;> cases mode : x.opts.read_only <;>
+    simp [login,advertisedSize,offerSize,call,CHANNEL,cli,Connection.offer,mode,client_step.core.bool.Bool.then_some,
       alloc.string.String.Insts.CoreCloneClone.clone]
+  split <;> simp
 
 theorem recovery (plan : V2.Client.Replay) (r : NativeReceive.Reply)
     (result : NativeReceive.same r plan) (failed : plan.failure ≠ none)
@@ -138,8 +141,8 @@ theorem recovery (plan : V2.Client.Replay) (r : NativeReceive.Reply)
     if plan.failure = some (.turn .desync) then
       following shell r outcome = ok (.Fresh,{shell with reopen := false}) ∧
       ∃ fresh n, Attachment.new h d = ok fresh ∧
-        login h d x fresh conn = ok ((1#u32,cli x fresh),put fresh conn.welcome n) ∧
-        (cli x fresh).resume = none
+        login h d true x fresh conn = ok ((1#u32,cli true conn.welcome x fresh),put fresh conn.welcome n) ∧
+        (cli true conn.welcome x fresh).resume = none
     else
       ∃ why, r = .Err (.Protocol why) ∧
         following shell r outcome = ok (.Failed (.Protocol why),shell) := by
@@ -147,7 +150,7 @@ theorem recovery (plan : V2.Client.Replay) (r : NativeReceive.Reply)
   · next desync =>
     obtain ⟨why,rfl⟩ := result.2.mpr desync
     obtain ⟨fresh,new,opening,_⟩ := initial h d
-    obtain ⟨n,open_,_⟩ := submitted h d x fresh conn
+    obtain ⟨n,open_,_⟩ := submitted h d true x fresh conn
     exact ⟨by simp [following],fresh,n,new,open_,by simp [cli,live,opening]⟩
   · next other =>
     cases r with
@@ -157,26 +160,26 @@ theorem recovery (plan : V2.Client.Replay) (r : NativeReceive.Reply)
       | Desync why => exact (other (result.2.mp ⟨why,rfl⟩)).elim
       | Protocol why => exact ⟨why,rfl,by simp [following]⟩
 
-theorem wire (x : Login) (s : Attachment H) :
-    let r := input x s
-    r.session = (cli x s).session ∧ r.read_only = (cli x s).read_only ∧
+theorem wire (auto : Bool) (w : Welcome) (x : Login) (s : Attachment H) :
+    let r := input auto w x s
+    r.session = (cli auto w x s).session ∧ r.read_only = (cli auto w x s).read_only ∧
     r.profile = none ∧ r.resume = (live s).map send ∧
-    r.viewport = (if x.opts.read_only then none else
-      some ⟨x.outer.cols,x.outer.rows,x.outer.cell_width,x.outer.cell_height⟩) := by
-  cases mode : x.opts.read_only <;> simp [input,viewport,cli,mode]
+    r.viewport = (if offerSize auto (negotiated w) x.opts.read_only then
+      some ⟨x.outer.cols,x.outer.rows,x.outer.cell_width,x.outer.cell_height⟩ else none) := by
+  cases mode : offerSize auto (negotiated w) x.opts.read_only <;> simp [input,viewport,cli,mode]
 
-theorem linked (x : Login) (s : Attachment H) (conn : Connection)
+theorem linked (auto : Bool) (x : Login) (s : Attachment H) (conn : Connection)
     {stream c l xs ms} (reachable : Reachable c l xs ms stream)
     (fits : UScalar.inBounds .U64 xs.length) :
     ∃ n result,
-      login h d x s conn = ok ((1#u32,cli x s),put s conn.welcome n) ∧
-      entry.reconnect.open ⟨conn.welcome.incarnation⟩ (input x s) ⟨⟨stream⟩⟩ =
+      login h d auto x s conn = ok ((1#u32,cli auto conn.welcome x s),put s conn.welcome n) ∧
+      entry.reconnect.open ⟨conn.welcome.incarnation⟩ (input auto conn.welcome x s) ⟨⟨stream⟩⟩ =
         ok result ∧
       accepted result = reopen (state s.state) (saved s.cursor) conn.welcome.incarnation ms.length ∧
       (∀ e, result = .Err e → e.1 = .InvalidRequest) := by
-  obtain ⟨n,login,_⟩ := submitted h d x s conn
+  obtain ⟨n,login,_⟩ := submitted h d auto x s conn
   obtain ⟨m,choice,result,open_,_,server,refined,code⟩ :=
-    gate h d s conn.welcome (input x s) reachable fits
+    gate h d s conn.welcome (input auto conn.welcome x s) reachable fits
   obtain ⟨_,same,_⟩ := welcome h d s conn.welcome
   rw [same] at open_
   have chosen : live s = choice := by simp at open_; exact open_.1

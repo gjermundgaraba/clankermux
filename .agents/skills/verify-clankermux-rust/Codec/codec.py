@@ -10,7 +10,7 @@ def source(name, digest):
     return data.decode()
 
 
-source("proto/message.rs", "bd2ce6b968eca6cd477fbe8417adec30889bed54d0ca0e4e359c487720774d62")
+source("proto/message.rs", "2943fad57cde952bfa7956790d065970a9a1b8251b0dc3669ce24646df855c37")
 source("proto/catalog.rs", "865cf2911a37935d4235facbdc4ef9c613da412496830c5132ef5fe1e2328759")
 value = source("serde_json-src/value/de.rs", "ceda1bf415aafde89caa83bf275811b70d393717d4e1038e0c61822d2da02993")
 number = source("serde_json-src/number.rs", "5cf1e7e46001fd46860c906d9c353d950632af742cbb7c154049ca22d3925073")
@@ -47,7 +47,7 @@ def compact(text):
 
 expanded = Path("expanded.rs").read_text()
 derives = block(expanded, "pub mod catalog ") + "\n" + block(expanded, "mod message ")
-if sha256(derives.encode()).hexdigest() != "35c27ad30795f01e50d902d7e86b864bf73ec4be0d7efdc5a01b01dd47eb7a31":
+if sha256(derives.encode()).hexdigest() != "61b7ae22b49644fe1a345a6f8ef3bfde4dca10042ab840da49fecad4fc159818":
     raise ValueError("review codec input expanded.rs: catalog or message")
 
 

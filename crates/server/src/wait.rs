@@ -418,6 +418,7 @@ mod tests {
                 assert!(s.apply_report(
                     proto::Viewport {
                         size,
+                        intent: None,
                         profile: None
                     },
                     crate::session::Source::Resize,

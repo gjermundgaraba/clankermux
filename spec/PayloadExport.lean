@@ -38,6 +38,10 @@ def main : IO Unit := do
     let schemeField := fun s => withExtra "profile" (.obj [("scheme", s)])
     let tag := fun (name : String) (v : Json) => schemeField (.obj [(name, v)])
     let examples ← [
+      view (withExtra "intent" (.str "follow")) true (some (withExtra "intent" (.str "follow"))),
+      view (withExtra "intent" (.str "claim")) true (some (withExtra "intent" (.str "claim"))),
+      view (withExtra "intent" (.str "future")) false none,
+      view (withExtra "intent" .null) false (some (.obj cells)),
       view full true (some full),
       view light true (some light),
       view (.obj cells) true (some (.obj cells)),

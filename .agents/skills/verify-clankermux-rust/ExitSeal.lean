@@ -46,6 +46,7 @@ inductive Step : Session → Session → Prop
   | detach {s t id} (call : s.remove_attachment id = ok t) : Step s t
   | resize {s t p reply} (call : sealed.resize s p = ok (reply, t)) : Step s t
   | submit {s t id report} (call : sealed.submit s id report = ok t) : Step s t
+  | claim {s t id v changed} (call : sealed.claim s id v = ok (changed, t)) : Step s t
   | timer {s t changed} (call : sealed.timer s = ok (changed, t)) : Step s t
 
 private theorem report (s : Session) (stopped : status s ≠ .running) (v source) {changed t}
@@ -115,6 +116,11 @@ theorem frame {s t} (step : Step s t) (stopped : status s ≠ .running) : fields
           split at run <;> (cases ok_injective run; rfl)
       cases ok_injective call
       simp [fields, status, coords, b, kept]
+  | claim call =>
+    simp only [sealed.claim, Session.record_viewport, bind_ok] at call
+    obtain ⟨⟨changed, next⟩, run, call⟩ := success.mp call
+    have same := report _ (by exact stopped) _ _ run
+    cases changed <;> (cases ok_injective call; exact same)
   | timer call =>
     unfold sealed.timer Session.live_mut wake tick at call
     cases b : s.body with

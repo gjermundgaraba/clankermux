@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing method classes or permissions, ErrorCode, KEEPS_ATTACHMENT, Event (including variant order), ProgramState (including ACKABLE and can_ack), StatusRecord, StatusReason, Session, Attention, AckParams, Acked, SendParams, SendWait, CreateParams (including Default), RunParams, Started, OnExit, SizePolicy, Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, default limits, serve size parsing and overrides, server::default_config, protocol constants, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, JSON frame encoders, frame parsing, FrameDecoder, standard base64, JSON shape, discovery, ClosedReason, json_char_len, ViewportWire conversions, the binary output layout or any part of crates/clankermux/src/main.rs, crates/server/src/records.rs, crates/ghostty-vt/src/keys.rs, crates/ghostty-vt-sys/src/bindings.rs, crates/ghostty-vt/src/error.rs, crates/ghostty-vt/src/formatter.rs, crates/ghostty-vt/src/terminal.rs, crates/server/src/lib.rs, crates/server/src/pty.rs, crates/server/src/ws.rs, crates/server/src/connection.rs, crates/server/src/control.rs, crates/server/src/attach.rs, crates/server/src/cache.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/client/src/queue.rs, crates/client/src/expect.rs, crates/client/src/vt.rs, crates/clankermux/src/attach.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/park.rs, crates/ghostty-vt/src/lib.rs, crates/ghostty-vt-sys/build.rs, crates/ghostty-vt-sys/src/lib.rs, vendor/libghostty-vt/LIB_VERSION, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing method classes or permissions, ErrorCode, KEEPS_ATTACHMENT, Event (including variant order), ProgramState (including ACKABLE and can_ack), StatusRecord, StatusReason, Session, Attention, AckParams, Acked, SendParams, SendWait, CreateParams (including Default), RunParams, Started, OnExit, SizePolicy, Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, default limits, serve size parsing and overrides, server::default_config, protocol constants, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, JSON frame encoders, frame parsing, FrameDecoder, standard base64, JSON shape, discovery, ClosedReason, json_char_len, ViewportWire conversions, the binary output layout or any part of crates/clankermux/src/main.rs, crates/server/src/records.rs, crates/ghostty-vt/src/keys.rs, crates/ghostty-vt-sys/src/bindings.rs, crates/ghostty-vt/src/error.rs, crates/ghostty-vt/src/formatter.rs, crates/ghostty-vt/src/terminal.rs, crates/server/src/lib.rs, crates/server/src/pty.rs, crates/server/src/ws.rs, crates/server/src/connection.rs, crates/server/src/control.rs, crates/server/src/attach.rs, crates/server/src/cache.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/client/src/queue.rs, crates/client/src/expect.rs, crates/client/src/vt.rs, crates/clankermux/src/attach.rs, crates/clankermux/src/attach/activity.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/park.rs, crates/ghostty-vt/src/lib.rs, crates/ghostty-vt-sys/build.rs, crates/ghostty-vt-sys/src/lib.rs, vendor/libghostty-vt/LIB_VERSION, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -735,7 +735,7 @@ Check [INPUT and VIEWPORT](../../../PROTOCOL.md#input-and-viewport) with two vie
 
 - [Channel.lean](Channel.lean) follows parsed bytes through routing, the first handle check and the recheck before a write. INPUT has no completion sender. A missing handle drops the frame. A live handle with an invalid VIEWPORT tries to end the attachment before checking write permission. If the handle disappears or refuses the end, the caller falls back to a direct error. The decoded viewport or decoding failure, handle state and end result are inputs.
 - [ChannelInput.lean](ChannelInput.lean) checks the queue result and the selected row. Only success stamps the first matching row. Empty accepted input still stamps it but preserves the session offset. Nonempty accepted input sets that offset to the end of output, not the input length. A refused unit changes neither. Check the exact queue diagnostics, including a closed PTY versus a session that already exited. `Receive.Example.rejected` follows that diagnostic to the channel error encoder, given the first encoded length.
-- [ChannelReport.lean](ChannelReport.lean) uses the same ID for recording and coalescing. Check the earlier running observation and the later state under the lock separately. Dispatch rejects a parked session. A session that exits between checks still has a Live body, so the helper can coalesce the report. Called directly on a parked value, the helper records the viewport without scheduling a timer. Supply unique viewer IDs for this join.
+- [Receive.report](Channel.lean) checks that the dispatched viewport matches the entire decoded value, including intent. [Receive.delivery](ChannelReport.lean) passes the same validated viewport and attachment ID to the [size decision](#active-window). The earlier running check can succeed while the later lock observes exit. Supply unique viewer IDs, not an assumption that the session stays live. Dispatch rejects a parked session; direct calls to the helper can still record an accepted ordinary report without arming a timer.
 - [ChannelSend.lean](ChannelSend.lean) starts at the one-shot pair in `send`. Check the sender in `Some(done)` and the receiver in `written.await`. Supply one key per live pair and a matching received unit, including bytes, permit and key. The translated writer checks the key and send count. The observer assumes that a matching open receiver sees success after one send and failure after a turn that returns without sending. It does not prove Tokio drop or wakeup behavior.
 - In `Offer.Example.cancelled`, completion uses key 42, not request ID 7. A fresh wait reuses ID 7. Even if the old result reaches `finish`, it cannot consume the fresh claim. The example does not require the canceled wait to run; the stop branch can return first.
 
@@ -753,11 +753,23 @@ Compare [the projection](last.py) with the Session fields, Body variants and the
 
 In separate scratch copies change the command predicate, drop the retained-start clamp, reverse parked truncation or use the retained start as the open command's end. Swap the geometry, pass the budget as the scrollback limit or format Alternate instead of History. First check the command and read source guards. To isolate the proof, start with original sources, then supply the changed commands.rs or server-read.rs before last.py. Re-run history.py with its reviewed scratch digest if commands.rs changed. Require the corresponding proof to fail, not just a digest check. Restore the sources and rerun.
 
+### Active window
+
+Compare [the size rule](../../../PROTOCOL.md#size) with [the decision and one-step result](../../../spec/V2/Size.lean). Under `latest`, a follow from a different writer while someone still owns the grid must leave even the recorded viewport unchanged. A deliberate key can move the owner without a resize. Check these boundaries in order:
+
+1. [Rendezvous.welcome](Conn.lean) compares the complete WELCOME, including `active-size` on both branches and `session-scoped` only on scoped links. [The gate](gate.py) uses the extracted protocol constant. [The wire probe](verify-wire.rs) checks its spelling and the two intent strings. [The field conversions](Payload.lean) keep the tag separate from size, pixels and profile. See [JSON](#json-and-viewport-reports) for receiver tolerances.
+2. [ActiveSize.reportAction](ActiveSize.lean) checks both writable scans, owner, pending source, policy and intent. [The projection](channel.py) lifts the original owner match into `eligible`: Aeneas cannot join the borrowed branches in place. Compare that span with `report_action` and both generated iterator callbacks. The writer IDs come from the locked attachments, not the connection snapshot. The locked helper ignores tagged reports from missing or read-only writers. The dispatcher rejects a valid report on a read-only channel before calling that helper. An untagged report retains the previous coalescing path. In `V2.Size.drag`, the owner or a lone writer can resize from 80×24 to 110×32. With no owner, a second writer blocks that resize. [ClaimOrder.solo](ClaimOrder.lean) keeps a read-only viewer attached and checks the queued report, updated viewport and new timer.
+3. [Submission.process](ChannelReport.lean) compares each live branch with `Window.receive` under that lock. Ignore preserves the session, selected row and scheduling flag, without a summary. Delay records and queues, including both intents outside `latest`. An immediate claim consumes pending work without disarming an existing timer. Match the detached row returned by `record` to its unique position. Only the `latest` branch applies immediately: selection reads viewer IDs, not recorded dimensions. Reinsert the returned row when comparing the proposed state. Use an empty target trace and supply the [resize result](#viewport-decisions). The selected dimensions are a request, not evidence that Ghostty or the PTY accepted it. After exit a recorded change can still require publication, but no target or profile is applied.
+4. [ClaimOrder.reserve](ClaimOrder.lean) joins a changed claim to the [summary order](#session-summary-order) proof. Use the same locked row for `to_proto(false)` and the same send bit as the submission. [SummaryDrain.claim](SummaryDrainProof.lean) includes queued effects before the direct tail. Its unchanged branch preserves the input queue; it does not empty an arbitrary session. Assume an empty `Session.events` at daemon lock boundaries. Check [the producer inventory](ExitProducers.py): `blank` starts empty, OPEN and close drain in `attach`, ACK and resize use the metadata and control drains, output and exit drain in `registry`, and the timer and changed claims drain in `report_viewport`. A released drain already owns its vector. A failed or equal-grid resize does not flush effects; pixel updates and `set_profile` do not enqueue session events. A held terminal effect is not a queued event. Recheck those callers and effects if a guard trips.
+5. [ExitSeal.frame](ExitSeal.lean) allows ignore, queue and immediate claim after exit. [The racing claim](ExitChoiceExample.lean) consumes a displaced recording without moving the exit cursor. [The synthetic overlap](ClaimOrder.lean) starts with owner 2. Writer 1 claims the same dimensions, then repeats. Its publication overtakes an older change. Both published rows show owner 1 and the repeat adds no offer. Match lock samples and batch positions as for every other producer. Neither the lock nor the model makes a claim and the next INPUT atomic.
+
+In disposable Rust, reverse `p.from == from` while owner 2 follows over writer 1's pending report. After reviewing only the scratch context guards, re-extract and require `reportAction` to fail. Negate the recorded bit in the immediate branch: a repeated claim now sends an extra change. `Submission.claim` must fail. Try publishing before unlock or bypassing `changes`; require the source checks to stop it. Never refresh a product digest for a mutant.
+
 ### Viewport decisions
 
 Given the attached viewers at decision time, which column count, row count and owner does the server select? Compare [session.rs](../../../crates/server/src/session.rs) with [session.py](session.py), the generated size.rs and [the proof](Viewport.lean). Review the viewer list, current size and surrounding effects before changing the digest.
 
-Trace the inputs separately: [OPEN and close](../../../crates/server/src/attach.rs), [viewport](../../../crates/server/src/connection.rs) through report_coalesced, and [resize](../../../crates/server/src/control.rs) through set_policy and apply_report. Both set_policy and remove_attachment also call smallest directly.
+Trace the inputs separately: [OPEN and close](../../../crates/server/src/attach.rs), [viewport](../../../crates/server/src/connection.rs) through report_viewport, and [resize](../../../crates/server/src/control.rs) through set_policy and apply_report. Both set_policy and remove_attachment also call smallest directly.
 
 | Claim | Result |
 | --- | --- |
@@ -779,7 +791,7 @@ Compare [session.py](session.py) with the original methods and the generated fil
 Check [the control proof](ResizeControl.lean) against [the resize body](../../../crates/server/src/control.rs). Compare the span from `p.policy.is_some_and` through the report call with resize_order.rs. The [extractor](session.py) records policy, size read and report calls. Optimized MIR must expose both stateful calls. Check ResizeOrder/Funs.lean for both branches and the combined change flag. [TypesExternal](ResizeOrder/TypesExternal.lean) shares the extracted policy and profile types and models Option tags (None 0, Some 1). These are discriminants, not a memory layout.
 
 - `ResizeControl.arm` joins `Sizing.submitted` to the timer branch on the same `live.timer_running`. Compare the guarded `COALESCE` declaration and `tokio::time::sleep` argument with resize_order.rs. Only a new arm records the delay. [Library](Library.lean) models `from_millis` in nanoseconds. Change just the sleep argument or just the constant, re-extract and require the proof to fail. The final `wake` takes the queued value if nothing intervenes. For a later wake, use the live state then, not the original report. The proof does not run Tokio or infer a deadline.
-- `ResizeControl.tick` checks the span from `let changed = pending` through `is_some_and` in [report_coalesced](../../../crates/server/src/session.rs). The timer passes the report and sender taken at wake to `apply_report`. Even after exit, the saved recorded bit can signal a change. With no report, `ResizeControl.idle` checks that the timer signals nothing. Try reversing the operands of `||`: a recorded change would skip the report. Neither theorem covers delivery.
+- `ResizeControl.tick` checks the span from `let changed = pending` through `is_some_and` in [report_viewport](../../../crates/server/src/session.rs). The timer passes the report and sender taken at wake to `apply_report`. Even after exit, the saved recorded bit can signal a change. With no report, `ResizeControl.idle` checks that the timer signals nothing. Try reversing the operands of `||`: a recorded change would skip the report. Neither theorem covers delivery.
 - `ResizeControl.order` checks call order, missing axes and the returned change flag for every request and both supplied feedback flags. Try replacing `|=` by `=` in the generated Rust, or moving the size read before policy selection. Re-extract and require the proof to fail independently of the caller digest.
 - `ResizeControl.policyThenAxes` composes validation, policy recomputation and an explicit report with the two actual resize calls on one reachable history. Supply an active session, a policy that requests a resize, at least one axis, room for two markers and revisions, and the next size reading. That reading must reflect the first target on success or the previous dimensions on refusal. Check `ResizeControl.Example.twoRequests` for both outcomes. The proof stops before session event emission.
 
@@ -1750,8 +1762,8 @@ Restore and rerun.
 ### Native CLI retry and reporting
 
 Follow the [link and console branches](../../../crates/clankermux/src/attach.rs)
-one turn at a time. [Extract](cli_link.py) the non-frame arms,
-reconnect choices, size calculation and send conditions.
+one turn at a time. [Extract](cli_link.py) the reconnect choices,
+ATTACHED continuation, size calculation and send conditions.
 Supply the selected arm, terminal size observation, filtered keys,
 connection attempt and return value of the local `open()` call.
 
@@ -1774,10 +1786,9 @@ connection attempt and return value of the local `open()` call.
   `Fresh` and the other ending codes stop with `Failed`. See
   [Native GAP, CLOSED and ERROR callbacks](#terminal-attachment-responses).
 - [cli_link.py](cli_link.py) matches the exact `Link::Down(reconnect(shell.opts.endpoint.clone()))`
-  expression on a local error. For `Fresh`, [client_step.py](client_step.py)
-  matches `Attachment::new()` followed by that same expression. These
-  source checks do not prove the reconnect runs. The proof checks the
-  initial delay separately.
+  expression on a local error. For `Fresh`, it matches `Attachment::new()`
+  and the reconnect call. [client_step.py](client_step.py) checks which
+  response selects `Fresh`, not whether the reconnect runs.
 - Check the sleep argument in nanoseconds. A new reconnect starts
   at 250 ms and doubles up to five seconds. Bound the previous delay
   by five seconds for the multiplication. The initial delay satisfies
@@ -1792,18 +1803,50 @@ connection attempt and return value of the local `open()` call.
 - [CliLinkProof.measured](CliLinkProof.lean) checks the raw rows,
   columns, pixel dimensions, 80×24 fallback and exact cell division.
   The shell remembers the size and attempts a paint even when it
-  sends nothing. Record attempts at INPUT and VIEWPORT using
-  [the supplied connection](CliLink/FunsExternal.lean); a send
-  error does not change the branch. Pass the recorded arguments to
-  [the outgoing encoder](Outgoing.lean) given the same connection
-  state and a key for the entire viewport.
-- [input and detach](CliLinkProof.lean) take the bytes returned by
-  `Shell::keys`. Both attempt INPUT on channel 1 exactly when the
-  bytes are nonempty and the link is up and writable. Only `detach`
-  stops the loop. In a disposable copy, change the detach flag to
-  false or suppress INPUT on detach. After both source checks stop,
-  review only the changed hashes, then extract again. Each edit
-  must break the keyboard proof.
+  sends nothing. Loss or `Fresh` saves the first disconnected size.
+  Each connected turn remeasures before OPEN and resets the activity
+  history, even on local OPEN failure. The local OPEN result is supplied
+  for the observed automatic flag, read-only flag and size.
+- [Handshake.advertisedSize](Handshake.lean) checks `active_size` against
+  membership in the current WELCOME. It translates the `ACTIVE_SIZE`
+  literal and predicate with the shared slice search and string equality.
+  Without it, every writable OPEN offers size and a writable link sends
+  untagged window changes. With it, explicit OPEN still offers size but
+  automatic OPEN omits it. No cursor test selects the mode.
+- On a negotiated writable link a window signal sends `follow` unless
+  waiting for recovery ATTACHED. [accepted](CliLinkProof.lean) starts
+  with a successful `Attachment::attached` and no reopen request.
+  Supply the handler default for a snapshot. The continuation takes
+  the stored status and policy, consumes the saved size even on send
+  failure and attempts one follow for a running session if the geometry
+  changed (including either cell dimension) or the policy is not `latest`.
+  A same-link GAP does not trigger this step. Neither a signal nor a
+  reconnect claims the size. `started` checks the initial sample and empty
+  history. `recovery` composes arbitrary window changes while disconnected
+  and waiting for ATTACHED. `sameLink` and `firstOnly` check that further
+  ATTACHED notifications add no reports among windows and ordinary key
+  batches until another disconnect. These are supplied turns, not scheduling.
+- [input and detach](CliLinkProof.lean) take the returned bytes from
+  `Shell::keys`. Empty, read-only and disconnected batches do nothing.
+  Otherwise send unchanged INPUT on channel 1 unless a preceding claim
+  fails. Claim once with the current size only when negotiated and
+  `Activity::typed` says yes. The [adapter](CliLink/FunsExternal.lean)
+  supplies this answer as a function of the batch and the history of
+  batches passed to that classifier since reset. It records a classifier
+  call even on claim failure. The [classifier](../../../crates/clankermux/src/attach/activity.rs)
+  itself is **open**. Its hash requires review, not proof. Run its
+  split-report, SS3 and paste tests separately.
+- Supply independent VIEWPORT and INPUT send results. `inputCount` counts
+  attempts (zero, one or two), not successful writes. `rawInput` passes
+  both arguments to [the outgoing encoder](Outgoing.lean) in order, with
+  the INPUT call using the post-claim state if applicable. Supply a key
+  for the entire viewport, matching queue observations only for attempted
+  calls and successful packing only for an attempted INPUT. A claim can
+  succeed and INPUT fail. Neither failure cancels a local detach.
+- In a disposable copy, invert the OPEN flag, ignore changes in cell size,
+  turn a follow into a claim, remove the claim failure return or drop the
+  preceding bytes on detach. Check both source guards, update only their
+  reviewed hashes, then require the corresponding translation proof to fail.
 - The proof stops before the terminal reset and CLOSE. Run
   [the PTY tests](../../../crates/clankermux/tests/cli.rs) for the
   one-write case, a silent peer and an `input_overflow` before
@@ -1821,14 +1864,13 @@ connection attempt and return value of the local `open()` call.
 - If only the 25 ms key timeout recognizes the shortcut (for example,
   after a matched color reply and Alt+]), a pending stdin read can
   take keys typed during the CLOSE wait.
-- Writability and link state govern reports, not a focus check.
-  Compare the recorded report with [the activity rule](../../../PROTOCOL.md#size).
-  `V2.Client.CliLink.difference` contrasts the two when a connected,
-  writable attachment is not in use under `latest`. The CLI has no
-  activity input. It offers a viewport on OPEN and attempts a report
-  on a window change even in that case. The extraction does
-  not measure user presence, interpret keystrokes, check actual
-  painting or cover the browser.
+- Test two writable PTYs with different sizes. Resize the unused one and
+  reconnect it unchanged, then repeat after resizing it offline. Check
+  the actual owner and grid, not just the presence of a follow. With both
+  changed offline, the first writer back may win. Older peers can still
+  take over on untagged reports. A wheel translated into arrow bytes is
+  indistinguishable from typing. The proof does not measure user presence,
+  check actual painting or cover the browser.
 
 ### Native outgoing queue
 
@@ -1909,7 +1951,8 @@ rejected resume can change those fields.
   payload's declared length is proved.
 - [Handshake.submitted](Reopen.lean) checks [CLI open](../../../crates/clankermux/src/attach.rs)
   through the arguments at `Connection::open`. Channel 1, no profile,
-  no viewport for read-only. [The extraction](client_step.py) records
+  no viewport for read-only or negotiated automatic OPEN.
+  [The extraction](client_step.py) records
   those arguments instead of sending JSON.
 - `Handshake.linked` compares the same typed fields to the server's
   [candidate](../../../spec/V2/Opening.lean) on a reachable stream with
@@ -2083,13 +2126,13 @@ A transposed viewport can resize a different axis on the shared PTY. Compare [th
 | `V2.Json.signedId`, `unsignedId`, `lastMember`, `collapsedMember`, `V2.Payload.cursorAfter` | Integer domains, last-member lookup after duplicate collapse, and the surviving list cursor. The input is an ordered JSON value, not untrusted bytes. |
 | `V2.Json.stringCost`, `appendText`, `charBounds`, `textBounds` | Byte costs in [compact JSON](../../../spec/V2/Json.lean). A string adds two quotes to the escaped content. Each scalar costs at least its UTF-8 length and at most six bytes. |
 | `V2.Payload.closed`, `required`, `extension`, `sentAccepted` | Reject unknown client fields, require declared mandatory fields, ignore an extra server field and accept sender-shaped values under the same shape's receiver rule. No raw parsing or duplicate collapse in this implication. |
-| `V2.Payload.profileShape`, `viewportShape` | A report with u16 dimensions and optional u32 cell sizes produces the sender shape, with a profile only if supplied. Shape precedes nonzero size and colour semantics. |
+| `V2.Payload.profileShape`, `viewportShape` | A report with u16 dimensions and optional u32 cell sizes produces the sender shape, with profile and intent only if supplied. Shape precedes nonzero size and colour semantics. |
 | `Payload.profileProjection`, `profileJson` | For every typed Rust profile, projecting through the size model produces the same JSON as reading fg, bg, cursor and scheme directly. Swap fg and cursor in `Sizing.profile`: this proof must fail even when the two conversions still round-trip. |
 | `Payload.read`, `write`, `sends`, `roundTrip`, `witness` | Both Rust conversions succeed for all typed inputs, agree with the projected fields in both directions and are inverses. The flattened report satisfies the sender shape. No claim about serialization, decoding or the server's action. |
 | `Payload.defaultSize` | The Rust SizeInfo default agrees with a new size state for every initial dimension: latest, no owner. Follow [size_default](entry.rs) to the generated defaults for SizeInfo, SizePolicy and Option in Model. The codec probe separately checks Session when size is missing. |
 | `Payload.check`, `checkCases` | For every typed ViewportWire, the server size check on the converted report agrees with `V2.Size.valid` on the original columns and rows. The witnesses accept 81×24 and reject 0×24. This does not prove Serde or the connection dispatch. |
 
-Run `cargo xtask protocol --check` too. [Payload examples](../../../spec/PayloadExport.lean) compare the allowed shape with direct decoding of VIEWPORT, reading RESIZED and parsing list params after conversion to a JSON value. A repeated known key in VIEWPORT fails. A repeated list cursor can reach the parser as just the last value. A null profile fails, but a null cell width decodes as absent. A receiver also accepts `{"dark":null}` for a dark scheme, and the native client accepts a positional array in place of a RESIZED object. None of these tolerances changes the sender rules. Keep the [strict server tests](../../../crates/server/tests/strict.rs).
+Run `cargo xtask protocol --check` too. [Payload examples](../../../spec/PayloadExport.lean) compare the allowed shape with direct decoding of VIEWPORT, reading RESIZED and parsing list params after conversion to a JSON value. A repeated known key in VIEWPORT fails. A repeated list cursor can reach the parser as just the last value. A null profile fails, but a null cell width or intent decodes as absent. An unknown intent fails. A receiver also accepts `{"dark":null}` for a dark scheme, and the native client accepts a positional array in place of a RESIZED object. None of these tolerances changes the sender rules. Keep the [strict server tests](../../../crates/server/tests/strict.rs).
 
 [Chars.lean](Chars.lean) emits the length and escaped bytes for every Unicode scalar in order. [The Rust probe](verify-wire.rs) compares the lengths with `proto::json_char_len` and the bytes with Serde's compact writer. This exhaustive scalar comparison does not prove the codec, its use on a particular field or the size of a whole response. To reproduce the extraction limits, reuse the Fields block in a disposable copy of [check.sh](check.sh), changing the two roots to just `--start-from crate::frame::json_char_len`. Aeneas reports “Unsupported switch scrutinee” on the char match even with built or optimized MIR. For `crate::message::decode_object` and `crate::frame::encode_json_frame` it reports unsupported mutually recursive traits. `crate::catalog::_::parse` reaches unimplemented deserialization. These need translator support before the checks can cover the full functions.
 

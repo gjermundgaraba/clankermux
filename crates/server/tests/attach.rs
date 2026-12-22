@@ -665,6 +665,7 @@ async fn bootstrap_history_gets_a_turn_under_continuous_live_output() {
                     cell_width: None,
                     cell_height: None,
                 },
+                intent: None,
                 profile: None,
             },
             server::session::Source::Resize,

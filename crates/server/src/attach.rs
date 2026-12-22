@@ -151,6 +151,7 @@ pub fn open(
                     s.apply_report(
                         Viewport {
                             size,
+                            intent: None,
                             profile: open.profile,
                         },
                         Source::Attachment(id),

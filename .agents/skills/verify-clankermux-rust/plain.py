@@ -33,7 +33,7 @@ context = (source[:limit] + source[facts:output] + source[status:fields]
            + source[waiter:scanned] + source[started:unscanned]
            + source[resolve:positions] + source[cursor:])
 
-if sha256(context).hexdigest() != "f6a9378c97ad8ea2c19d1c73f2e987b84ed9c1c953c1df8789002f99624f2b31":
+if sha256(context).hexdigest() != "a9dc8f19a844d05956ecf88c524cb6007a98f1ae726f7f476e52180bcbd868eb":
     raise SystemExit("Review wait.rs around Plain, scan and resolve before updating the digest")
 
 session = Path("session.rs").read_bytes()

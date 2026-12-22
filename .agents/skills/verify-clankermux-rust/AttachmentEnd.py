@@ -20,12 +20,12 @@ def require(text, expected, context):
         raise SystemExit(f"Review {context}: expected exactly one {expected!r}")
 
 
-s = source("session", "5938ed27660b6323b08f4ac7f937b884c21985370faf6997b301cc69bef96d96")
-r = source("registry", "420ac205c7fc3d28a82809cde3a3193a1463193ffbf79efbbb59b23a5234c6cb")
-a = source("attach", "8533083d92b0ff0fab390debe6f3a1300248baf7d9193c50801f874376ea8f74")
-c = source("control", "bc20b0839d5f95740a0cb590ebf0a267d91644177d63fba29f99a55146a61263")
+s = source("session", "8e4b7f084f5cb6b96dd592d2b7053b98e2708e5a45432f188ad9ca105d6315f3")
+r = source("registry", "080a46c1761c7cadb7eddfe8e205edda90f3854c583bf323f0c8b12965d4c645")
+a = source("attach", "5f5632636e04847df285673713a194f831c8136279772f0e00f4ac388e8a277a")
+c = source("control", "62fd0b213c903bc66c88eb7160d5333a655321c61d5ce3d5076ceb25a04ca1a7")
 
-selectors = between(s, "    pub fn attachments_finished", "\n}\n\npub fn report_coalesced")
+selectors = between(s, "    pub fn attachments_finished", "\n}\n\nenum ReportAction")
 selectors = (selectors
              .replace("reason: ClosedReason)", "reason: ClosedReason) -> Vec<Attempt>")
              .replace(");\n    }", ")\n    }")

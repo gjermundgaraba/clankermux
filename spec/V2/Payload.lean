@@ -205,7 +205,8 @@ def sizeFields := dimensions ++ [
   ⟨"cell_height", .nullAsAbsent, .uint 32⟩]
 
 def viewport := Shape.named "Viewport" (.record false (sizeFields ++ [
-  ⟨"profile", .optional, profile⟩]))
+  ⟨"profile", .optional, profile⟩,
+  ⟨"intent", .nullAsAbsent, .named "ViewportIntent" (.choice ["follow", "claim"])⟩]))
 
 def resized := Shape.named "Resized" (.record true ([
   ⟨"seq", .required, .uint 64⟩, ⟨"offset", .required, .uint 64⟩] ++ dimensions))
@@ -233,11 +234,12 @@ def profileObject (p : Size.Profile) : Json :=
   .obj (optional "fg" p.fg .str ++ optional "bg" p.bg .str ++ optional "cursor" p.cursor .str ++
     optional "scheme" p.scheme fun s => .str (match s with | .light => "light" | .dark => "dark"))
 
-def viewportObject (r : Size.Report) : Json :=
+def viewportObject (r : Size.Report) (intent : Option Size.Intent := none) : Json :=
   .obj ([("cols", .int r.dimensions.cols), ("rows", .int r.dimensions.rows)] ++
     optional "cell_width" r.cellWidth (fun n => .int n) ++
     optional "cell_height" r.cellHeight (fun n => .int n) ++
-    optional "profile" r.profile profileObject)
+    optional "profile" r.profile profileObject ++
+    optional "intent" intent fun i => .str (match i with | .follow => "follow" | .claim => "claim"))
 
 theorem profileShape (p : Size.Profile) : profile.accepts .send (profileObject p) := by
   rcases p with ⟨fg, bg, cursor, tint⟩
@@ -249,13 +251,13 @@ private theorem profileMember (p : Size.Profile) :
     Presence.optional.accepts .send (profile.accepts .send) (some (profileObject p)) :=
   profileShape p
 
-theorem viewportShape (r : Size.Report)
+theorem viewportShape (r : Size.Report) (intent : Option Size.Intent)
     (cols : r.dimensions.cols < 2^16) (rows : r.dimensions.rows < 2^16)
     (width : ∀ w ∈ r.cellWidth, w < 2^32)
     (height : ∀ h ∈ r.cellHeight, h < 2^32) :
-    viewport.accepts .send (viewportObject r) := by
+    viewport.accepts .send (viewportObject r intent) := by
   rcases r with ⟨⟨c,r⟩, w,h,p⟩
-  cases w <;> cases h <;> cases p <;>
+  rcases intent with _ | _ | _ <;> cases w <;> cases h <;> cases p <;>
     simp [viewport, Shape.accepts, viewportObject, sizeFields, dimensions, optional,
       knownKeys, List.lookup, profileMember] at * <;>
     simp [Presence.accepts, Shape.accepts] <;> omega

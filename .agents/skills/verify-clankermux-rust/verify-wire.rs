@@ -146,7 +146,7 @@ fn handshake(output: &mut std::fs::File) {
         },
         engine: "engine".into(),
         incarnation: "boot".into(),
-        capabilities: vec!["session-scoped".into()],
+        capabilities: vec!["session-scoped".into(), proto::ACTIVE_SIZE.into()],
         limits: proto::Limits {
             max_frame: 101,
             control_body: 102,
@@ -250,9 +250,21 @@ fn channel_fields(vectors: &Value, output: &mut std::fs::File) {
         viewport,
         proto::Viewport {
             size,
+            intent: None,
             profile: Some(profile)
         }
     );
+
+    assert_eq!(proto::ACTIVE_SIZE, "active-size");
+    for (word, intent) in [
+        ("follow", proto::ViewportIntent::Follow),
+        ("claim", proto::ViewportIntent::Claim),
+    ] {
+        flat["intent"] = json!(word);
+        let tagged: proto::Viewport = decode_object(&serde_json::to_vec(&flat).unwrap()).unwrap();
+        assert_eq!(tagged.intent, Some(intent));
+        assert_eq!(json!(tagged), flat);
+    }
 
     let attached = sample!(
         frame proto::Attached,

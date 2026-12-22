@@ -9,7 +9,7 @@ namespace Payload
 open Sizing (report)
 
 def viewport (v : Viewport) : entry.proto.message.Viewport :=
-  ⟨⟨v.size.cols, v.size.rows, v.size.cell_width, v.size.cell_height⟩, v.profile⟩
+  ⟨⟨v.size.cols, v.size.rows, v.size.cell_width, v.size.cell_height⟩, v.intent, v.profile⟩
 
 def profileFields (p : entry.proto.message.Profile) : V2.Json :=
   .obj (p.fg.toList.map (fun s => ("fg", .str s)) ++
@@ -33,19 +33,22 @@ def fields (w : ViewportWire) : V2.Json :=
   .obj ([("cols", .int w.cols.val), ("rows", .int w.rows.val)] ++
     w.cell_width.toList.map (fun n => ("cell_width", .int n.val)) ++
     w.cell_height.toList.map (fun n => ("cell_height", .int n.val)) ++
-    w.profile.toList.map (fun p => ("profile", profileFields p)))
+    w.profile.toList.map (fun p => ("profile", profileFields p)) ++
+    w.intent.toList.map fun i => ("intent", .str (match i with
+      | .Follow => "follow"
+      | .Claim => "claim")))
 
 open Viewport.Insts.CoreConvertFromViewportWire renaming «from» → unpack
 open ViewportWire.Insts.CoreConvertFromViewport renaming «from» → flatten
 
 theorem read (w : ViewportWire) :
-    ∃ v, unpack w = .ok v ∧ V2.Payload.viewportObject (report (viewport v)) = fields w := by
-  rcases w with ⟨_, _, x, y, p⟩
-  simp only [fields, ← profileJson]
-  cases x <;> cases y <;> cases p <;> exact ⟨_, rfl, rfl⟩
+    ∃ v, unpack w = .ok v ∧ V2.Payload.viewportObject (report (viewport v)) (v.intent.map Sizing.intent) = fields w := by
+  rcases w with ⟨_, _, x, y, p, _ | _ | _⟩
+  all_goals simp only [fields, ← profileJson]
+  all_goals cases x <;> cases y <;> cases p <;> exact ⟨_, rfl, rfl⟩
 
 theorem check (w : ViewportWire) :
-    ∃ v, unpack w = .ok v ∧ V2.Payload.viewportObject (report (viewport v)) = fields w ∧
+    ∃ v, unpack w = .ok v ∧ V2.Payload.viewportObject (report (viewport v)) (v.intent.map Sizing.intent) = fields w ∧
       entry.size.check_size (viewport v).size =
         .ok (Sizing.validation (V2.Size.valid ⟨w.cols.val, w.rows.val⟩)) := by
   obtain ⟨v, decoded, same⟩ := read w
@@ -55,10 +58,10 @@ theorem check (w : ViewportWire) :
   exact Sizing.checkSize _
 
 theorem write (v : Viewport) :
-    ∃ w, flatten v = .ok w ∧ fields w = V2.Payload.viewportObject (report (viewport v)) := by
-  rcases v with ⟨⟨_, _, x, y⟩, p⟩
-  simp only [fields, ← profileJson]
-  cases x <;> cases y <;> cases p <;> exact ⟨_, rfl, rfl⟩
+    ∃ w, flatten v = .ok w ∧ fields w = V2.Payload.viewportObject (report (viewport v)) (v.intent.map Sizing.intent) := by
+  rcases v with ⟨⟨_, _, x, y⟩, _ | _ | _, p⟩
+  all_goals simp only [fields, ← profileJson]
+  all_goals cases x <;> cases y <;> cases p <;> exact ⟨_, rfl, rfl⟩
 
 theorem sends (v : Viewport) :
     ∃ w, flatten v = .ok w ∧ V2.Payload.viewport.accepts .send (fields w) := by
@@ -79,14 +82,14 @@ theorem roundTrip (v : Viewport) (w : ViewportWire) :
 
 theorem witness :
     let p := some (entry.proto.message.Profile.mk none (some "#102030") none (some .Dark))
-    let w := ViewportWire.mk 81#u16 24#u16 (some 9#u32) (some 19#u32) p
-    let v := Viewport.mk ⟨81#u16, 24#u16, some 9#u32, some 19#u32⟩ p
+    let w := ViewportWire.mk 81#u16 24#u16 (some 9#u32) (some 19#u32) p (some .Claim)
+    let v := Viewport.mk ⟨81#u16, 24#u16, some 9#u32, some 19#u32⟩ (some .Claim) p
     unpack w = .ok v ∧ flatten v = .ok w ∧
       report (viewport v) = ⟨⟨81,24⟩, some 9, some 19, some ⟨none, some "#102030", none, some .dark⟩⟩ :=
   ⟨rfl, rfl, rfl⟩
 
 theorem checkCases :
-    let w := fun cols => ViewportWire.mk cols 24#u16 (some 9#u32) (some 19#u32) none
+    let w := fun cols => ViewportWire.mk cols 24#u16 (some 9#u32) (some 19#u32) none (some .Follow)
     (∃ v, unpack (w 81#u16) = .ok v ∧ entry.size.check_size (viewport v).size = .ok (.Ok ())) ∧
     (∃ v msg, unpack (w 0#u16) = .ok v ∧
       entry.size.check_size (viewport v).size = .ok (.Err (.InvalidRequest, msg))) := by

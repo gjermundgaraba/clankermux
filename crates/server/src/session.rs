@@ -13,6 +13,7 @@ use ghostty_vt::{
 use proto::{
     AttachmentInfo, Attention, Cells, Closed, ClosedReason, ErrorCode, Event, Exit, OnExit, Peer,
     Profile, Scheme, Size, SizeInfo, SizePolicy, Status, StatusReason, StreamCursor, Viewport,
+    ViewportIntent,
 };
 use tokio::io::unix::AsyncFd;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
@@ -862,6 +863,7 @@ impl Session {
                     cell_height,
                 },
             profile,
+            ..
         } = report;
         if let Some(profile) = profile {
             self.set_profile(&profile);
@@ -1065,9 +1067,60 @@ impl Session {
     }
 }
 
-pub fn report_coalesced(registry: &Arc<Registry>, session: &Shared, from: u64, report: Viewport) {
+enum ReportAction {
+    Ignore,
+    Coalesce,
+    Apply,
+}
+
+impl Session {
+    fn report_action(&self, from: u64, intent: Option<ViewportIntent>) -> ReportAction {
+        let Some(intent) = intent else {
+            return ReportAction::Coalesce;
+        };
+        if !self.attached.iter().any(|a| a.id == from && !a.read_only) {
+            return ReportAction::Ignore;
+        }
+        if self.size_policy != SizePolicy::Latest {
+            return ReportAction::Coalesce;
+        }
+        match intent {
+            ViewportIntent::Claim => ReportAction::Apply,
+            ViewportIntent::Follow => {
+                let eligible = match self.size_owner {
+                    Some(id) => id == from,
+                    None => !self.attached.iter().any(|a| a.id != from && !a.read_only),
+                };
+                if eligible
+                    && self
+                        .live()
+                        .is_some_and(|live| live.pending.as_ref().is_none_or(|p| p.from == from))
+                {
+                    ReportAction::Coalesce
+                } else {
+                    ReportAction::Ignore
+                }
+            }
+        }
+    }
+}
+
+pub fn report_viewport(registry: &Arc<Registry>, session: &Shared, from: u64, report: Viewport) {
     let mut s = session.lock().unwrap();
+    let action = s.report_action(from, report.intent);
+    if let ReportAction::Ignore = action {
+        return;
+    }
     let recorded = s.record_viewport(from, &report.size);
+    if let ReportAction::Apply = action {
+        if s.apply_report(report, Source::Attachment(from)) || recorded {
+            let changed = s.to_proto(false);
+            let events = s.changes(session, Some(changed));
+            drop(s);
+            events.publish(registry);
+        }
+        return;
+    }
     let Some(live) = s.live_mut() else {
         return;
     };
@@ -1080,6 +1133,7 @@ pub fn report_coalesced(registry: &Arc<Registry>, session: &Shared, from: u64, r
                     ..report.size
                 },
                 profile: report.profile.or(earlier.report.profile),
+                intent: report.intent,
             },
             from,
             recorded: recorded || earlier.recorded,
