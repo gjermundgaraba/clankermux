@@ -76,6 +76,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/budget.py"
   python3 "$skill/accept.py"
   python3 "$skill/inbox.py"
+  python3 "$skill/terminate.py"
   python3 "$skill/client_step.py"
   python3 "$skill/session.py"
   python3 "$skill/StreamSource.py"
@@ -215,7 +216,7 @@ translate() {
   if [[ $model == Packet ]]; then options=(-namespace Packed); fi
   if [[ $model == OptimizedWire ]]; then options=(-namespace Optimized); fi
   if [[ $model == History ]]; then options=(-namespace Saved); fi
-  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct || $model == Palette || $model == ClientStep ]]; then options=(-loops-to-rec); fi
+  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct || $model == Palette || $model == ClientStep || $model == Terminate ]]; then options=(-loops-to-rec); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${options[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
@@ -261,7 +262,9 @@ audit() {
           $claim == V2.Withdrawal.removed || $claim == Sizing.eqID ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
+          $claim == TerminateProof.reasonFields ||
           $claim == V2.Client.WebMount.independent || $claim == V2.Client.WebMount.markers || $claim == V2.Client.WebMount.Observed.missing ||
+          $claim == V2.Client.Outbox.race || $claim == V2.Client.Outgoing.cleanup ||
           $claim == V2.Client.Handshake.zero ||
           $claim == V2.Client.Handshake.resume ||
           $claim == Screen.fields ||
@@ -356,6 +359,8 @@ audit() {
           $claim == V2.AttachmentEnd.oneWinner || $claim == V2.AttachmentEnd.automaticGrace ||
           $claim == V2.AttachmentEnd.grace || $claim == V2.AttachmentEnd.alreadyRemoved ||
           $claim == V2.AttachmentEnd.rejoin ||
+          $claim == V2.Client.Termination.winner || $claim == V2.Client.Termination.once ||
+          $claim == V2.Client.CloseOffer.attempted || $claim == V2.Client.Outbox.canceled || $claim == V2.Client.Outgoing.available ||
           $claim == V2.Client.Handshake.restart || $claim == V2.Client.Handshake.eligible ||
           $claim == Handshake.projection || $claim == Handshake.updated || $claim == Handshake.wire ||
           $claim == Screen.requested ||
@@ -399,6 +404,8 @@ audit() {
           $claim == Carrier.unixPeer || $claim == Carrier.localBind || $claim == Carrier.upgrade ||
           $claim == Carrier.certFiles || $claim == Carrier.outbound || $claim == Carrier.transport ||
           $claim == V2.Refresh.reset || $claim == V2.Refresh.caughtUp || $claim == V2.Refresh.rescan ||
+          $claim == V2.Client.Termination.attempted || $claim == TerminateProof.count || $claim == TerminateProof.tableFields ||
+          $claim == WeakProof.accepted || $claim == V2.Client.Outbox.pressure || $claim == Outgoing.observation ||
           $claim == V2.Client.Scoped.replaced || $claim == V2.Client.WebMount.keeps ||
           $claim == V2.Client.Screen.early || $claim == V2.Client.Screen.split ||
           $claim == V2.Client.Screen.signal ||
@@ -1863,6 +1870,41 @@ audit RGBProof V2.Hex.{accepted,tolerance} RGBProof.{fields,parse,matched,strict
 audit ProfileReport V2.Queries.{replace,omitted} PaletteProof.{queried,reportCall,viewport,consecutive,silent,cleared,resume}
 rustc --edition 2024 -Dwarnings verify-rgb.rs
 lean -DwarningAsError=true --run HexVectors.lean | ./verify-rgb
+
+cp -R "$skill/Departure" .
+cp "$skill"/{Outgoing,Begin}.lean .
+python3 "$skill/departure.py"
+extract Departure --start-from crate::_::begin --start-from crate::_::open \
+  --opaque crate::Object --opaque crate::Sender --opaque crate::Receiver --opaque crate::ReplySender --opaque crate::Response \
+  --opaque crate::request --opaque crate::attached --opaque proto::message::Open \
+  --opaque crate::_::at_lock --opaque crate::_::occupied --opaque crate::_::register --opaque crate::_::channel \
+  --opaque crate::_::allocate --opaque crate::_::reply_pair --opaque crate::_::insert --opaque crate::_::remove \
+  --start-from crate::_::send --start-from crate::_::send_json \
+  --opaque crate::Body --opaque crate::Env --opaque crate::Sent --opaque crate::_::serialize \
+  --opaque crate::_::ended --opaque crate::_::send_frame --opaque crate::encode_json_frame \
+  --opaque crate::encode_frame --opaque proto::message::Peer --include proto::limits::cap \
+  --include proto::frame::_::eq -- \
+  --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" "${args[@]}" departure.rs
+translate Departure TypesExternal Types FunsExternal Funs
+audit Outgoing V2.Client.Outgoing.{bounds,routed,exact,available,cleanup} \
+  Outgoing.{fields,raw,bypass,request,rejected,sent,observation,checked}
+audit Begin Outgoing.{budget,registration,claimed,login,begin,order,submit,method,occupied}
+cp "$skill/OutboxProof.lean" .
+audit OutboxProof V2.Client.Outbox.{canceled,race,pressure} \
+  OutboxProof.{dimensions,queue,send,effect,checked,registered,interrupted,prior,full,refused,Example.boundary}
+
+cp -R "$skill/Terminate" .
+cp "$skill/TerminateProof.lean" .
+extract Terminate --start-from crate::end_routes --opaque crate::Port --opaque crate::Frame \
+  --opaque crate::Log --opaque crate::Encode --opaque crate::Channels --opaque crate::Pending \
+  --opaque crate::_::drain_all --opaque crate::_::clear --opaque crate::_::end --opaque crate::loss_frame \
+  -- --crate-type lib --edition 2024 -A dead_code -Dwarnings terminate.rs
+translate Terminate TypesExternal Types FunsExternal Funs
+audit TerminateProof V2.Client.Termination.{winner,once,attempted} \
+  TerminateProof.{frame,count,loop,already,drain,turn,repeatStop,reasonFields,tableFields,pressure,raced}
+cp "$skill/WeakProof.lean" .
+audit WeakProof V2.Client.CloseOffer.{exact,attempted} \
+  WeakProof.{upgraded,encoded,charged,accepted,close,result}
 
 
 for source in "$skill"/*.lean; do

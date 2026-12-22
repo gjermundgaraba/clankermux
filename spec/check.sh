@@ -34,9 +34,9 @@ rules=(
   Size Colors Queries Palette Hex Launch Admission Shutdown
   Base64 Send SendKeys Paste Json Payload
   Read Recent HistoryRows ReadText Utf8Code Utf8Tag Last Tail Buffered Recorded TailRules
-  Connection ControlJson Channel
+  Connection ControlJson Channel Outgoing
   Carrier Listener Origin WebSocket Verdict
-  Detach Inbox ClientReply Receive Replay Screen WebMount
+  Detach Inbox ClientReply Receive Replay Screen WebMount Outbox Termination CloseOffer
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
   SnapshotCapture
