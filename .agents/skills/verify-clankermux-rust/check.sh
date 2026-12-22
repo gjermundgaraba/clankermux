@@ -74,6 +74,8 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/settings.py"
   python3 "$skill/consumer.py"
   python3 "$skill/budget.py"
+  python3 "$skill/pump.py"
+  python3 "$skill/greeting.py"
   python3 "$skill/accept.py"
   python3 "$skill/inbox.py"
   python3 "$skill/arrival.py"
@@ -267,6 +269,7 @@ audit() {
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
           $claim == TerminateProof.reasonFields ||
           $claim == V2.Client.WebMount.independent || $claim == V2.Client.WebMount.markers || $claim == V2.Client.WebMount.Observed.missing ||
+          $claim == V2.Client.Pump.buffered || $claim == V2.Client.Greeting.noFlush ||
           $claim == V2.Client.Arrival.addressed || $claim == V2.Client.Settlement.delivered ||
           $claim == V2.Client.Outbox.race || $claim == V2.Client.Outgoing.cleanup ||
           $claim == V2.Client.Handshake.zero ||
@@ -364,6 +367,7 @@ audit() {
           $claim == V2.AttachmentEnd.grace || $claim == V2.AttachmentEnd.alreadyRemoved ||
           $claim == V2.AttachmentEnd.rejoin ||
           $claim == V2.Client.Termination.winner || $claim == V2.Client.Termination.once ||
+          $claim == V2.Client.Pump.finished || $claim == V2.Client.Greeting.accepts || $claim == V2.Client.Greeting.notChecked ||
           $claim == V2.Client.CliLink.difference || $claim == V2.Client.CliLink.inactive || $claim == V2.Client.CliLink.again ||
           $claim == V2.Client.CliLink.phases || $claim == V2.Client.CliLink.ceiling || $claim == V2.Client.Settlement.missing ||
           $claim == V2.Client.Arrival.dropped || $claim == V2.Client.Arrival.localLoss || $claim == ArrivalProof.eventFields ||
@@ -1948,6 +1952,30 @@ translate CliLink TypesExternal Types FunsExternal Funs
 audit CliLinkProof V2.Client.CliLink.{difference,inactive,suppressed,again,ceiling,phases} \
   CliLinkProof.{lost,reconnects,refused,connected,retry,detach,input,inputCount,resized,measured,report,viewportCount,opening,desync,rawInput,windowChange,delay,turn,failedConnect,failedOpen}
 
+cp -R "$skill/Greeting" .
+cp "$skill/GreetingProof.lean" .
+extract Greeting --start-from crate::poll --start-from crate::start --start-from crate::hello --start-from crate::refill --start-from crate::capacity --opaque crate::_::push \
+  --opaque crate::Decoder --opaque crate::WireError --opaque crate::Parser --opaque crate::Writer --opaque crate::Encoder \
+  --opaque crate::_::next_frame --opaque crate::_::welcome --opaque crate::_::error \
+  --opaque crate::_::write_all --opaque crate::_::flush --opaque crate::encode_json_frame \
+  --opaque proto::message::Welcome --opaque proto::message::ErrorMessage --include proto::VERSION --include proto::limits::MIB \
+  --include '{impl core::default::Default for proto::limits::Limits}::default' \
+  -- --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" "${args[@]}" greeting.rs
+translate Greeting TypesExternal Types FunsExternal Funs
+audit GreetingProof V2.Client.Greeting.{accepts,notChecked,noFlush} \
+  GreetingProof.{hello,transmit,defaults,poll,tags,fields,welcome,continued,helloFields,refillSize,ended,advance,pending}
+
+cp -R "$skill/Pump" .
+cp "$skill/PumpProof.lean" .
+extract Pump --start-from crate::write --start-from crate::receive --start-from crate::finish_read \
+  --start-from crate::finish_write --opaque crate::Decoder --opaque crate::WireError --opaque crate::Writer \
+  --opaque crate::RoutingError --opaque crate::Routes --opaque crate::Calls --opaque crate::route \
+  --opaque crate::_::push --opaque crate::_::next_frame --opaque crate::_::write_all --opaque crate::_::flush \
+  --opaque crate::end_routes --opaque crate::_::shutdown --opaque proto::frame::Header \
+  -- --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" "${args[@]}" pump.rs
+translate Pump TypesExternal Types FunsExternal Funs
+audit PumpProof V2.Client.Pump.{buffered,finished} \
+  PumpProof.{writer,canceled,finish,stopped,routed,malformed,needRead,extend,reader,selected,pressure}
 
 for source in "$skill"/*.lean; do
   file=${source##*/}
