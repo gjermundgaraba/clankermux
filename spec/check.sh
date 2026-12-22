@@ -27,7 +27,7 @@ rules=(
   Errors Access
   Input Write
   Lossy WaitMark WaitArm Decision WaitDriver WaitTrace WaitAckRecord
-  SnapshotTransfer SnapshotStep Serve
+  SnapshotTransfer SnapshotStep RestoreBudget Serve
   Log SessionState Lifecycle MarkerFile Drain OutputLog StreamSource
   WaitGrowth WaitGrowthExample
   Printable AttachmentEnd
@@ -37,6 +37,7 @@ rules=(
   Connection ControlJson Channel Outgoing
   Carrier Listener Origin WebSocket Verdict
   Detach Inbox ClientReply Receive Replay Screen WebMount Outbox Termination CloseOffer Arrival Settlement CliLink Greeting Pump Outer KeyScan KeyUnits KeyShape KeyPrefix KeyEvent KeyRoute
+  Activity
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
   SnapshotCapture
