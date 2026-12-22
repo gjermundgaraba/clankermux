@@ -23,6 +23,16 @@ channel = get(queue, r"^pub\(crate\) fn channel<T>\(.*?^}\n")
 if sha256(channel.encode()).hexdigest() != "2b4532ce7eea5341899232a76854a3fd2f22ac76e209c84dd0362f92bdcb29bb":
     raise SystemExit("Review queue::channel and the available permits supplied to Sender::send")
 send = get(queue, r"^impl<T> Sender<T> \{.*?(?=^    pub fn downgrade)")
+weak = get(queue, r"^impl<T> WeakSender<T> \{.*?^}\n")
+rest = queue
+context = []
+for part in (types, channel, send, weak):
+    before, rest = rest.split(part, 1)
+    context.append(before)
+digest = sha256("\0".join([*context, rest]).encode()).hexdigest()
+if digest != "3fb783e3e51ba616b4b10be287725b74adbe11cdb5bf3a6798427d02af9992a6":
+    raise SystemExit("Review queue.rs downgrade/upgrade identity, permit release on recv and drop, "
+                     "and semaphore closure " + digest)
 if send.count(".send(") != 2 or send.count(".try_acquire_many_owned(") != 1:
     raise SystemExit("Review Sender::send and Sender::end observations")
 send = replace(send, "bytes: usize)", "bytes: usize, width: usize, posted: &mut Posts<T>)")
@@ -31,7 +41,6 @@ send = replace(send, "fn end(self, value: T)", "fn end(self, value: T, posted: &
 send = replace(send, "self.tx\n            .send(Queued {", "post(&self.tx, posted, Queued {")
 send = replace(send, "self.tx.send(Queued {", "post(&self.tx, posted, Queued {")
 
-weak = get(queue, r"^impl<T> WeakSender<T> \{.*?^}\n")
 weak = replace(weak, "bytes: usize)", "bytes: usize, width: usize, posted: &mut Posts<T>)")
 weak = replace(weak, ".send(value, bytes)", ".send(value, bytes, width, posted)")
 

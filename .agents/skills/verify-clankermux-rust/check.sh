@@ -1942,11 +1942,11 @@ cp -R "$skill/CliLink" .
 cp "$skill/CliLinkProof.lean" .
 extract CliLink --start-from crate::delay --opaque core::time::Duration --start-from crate::next --start-from crate::retry --start-from crate::keyboard \
   --start-from crate::resize --opaque crate::History --opaque proto::message::ErrorCode --opaque proto::message::Profile --opaque crate::Connecting --opaque crate::Receiver \
-  --opaque crate::_::send --opaque crate::_::send_json --opaque crate::_::paint --opaque crate::open \
+  --opaque crate::_::send --opaque crate::_::send_json --opaque crate::_::paint --opaque crate::open --start-from crate::turn \
   -- --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" "${args[@]}" cli_link.rs
 translate CliLink TypesExternal Types FunsExternal Funs
 audit CliLinkProof V2.Client.CliLink.{difference,inactive,suppressed,again,ceiling,phases} \
-  CliLinkProof.{lost,reconnects,refused,connected,retry,detach,input,inputCount,resized,measured,report,viewportCount,opening,desync,rawInput,windowChange,delay,failedConnect,failedOpen}
+  CliLinkProof.{lost,reconnects,refused,connected,retry,detach,input,inputCount,resized,measured,report,viewportCount,opening,desync,rawInput,windowChange,delay,turn,failedConnect,failedOpen}
 
 
 for source in "$skill"/*.lean; do

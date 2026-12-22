@@ -17,7 +17,18 @@ def replace(source, before, after):
 frame = get(source, r"^pub struct Frame \{.*?^}\n")
 budget = get(source, r"^const EVENT_QUEUE_BYTES: .*?;\n")
 route = get(source, r"^fn route\(.*?^}\n")
-body = get(route, r"(^    let channel = .*?^}\n)")
+prefix = """fn route(
+    routes: &Mutex<Routes>,
+    outgoing: &WeakSender<Vec<u8>>,
+    frame: Frame,
+) -> Result<(), Error> {
+    let mut routes = routes.lock().unwrap();
+"""
+if not route.startswith(prefix):
+    raise SystemExit("Review route before locking: expected only the function signature before the lock")
+body = route.removeprefix(prefix)
+if not body.startswith("    let channel = frame.header.channel;\n"):
+    raise SystemExit("Review route before dispatch: expected the channel read immediately after locking")
 branch = get(body, r"^    if channel != 0 \{.*?^    }\n")
 body = replace(body, branch, "    if channel != 0 { return Err(Error::Attachment); }\n")
 body = replace(body, "routes.ended.borrow()", "routes.ended")

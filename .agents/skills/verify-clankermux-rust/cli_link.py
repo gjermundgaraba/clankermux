@@ -19,7 +19,8 @@ errors = replace(errors, "Arc<io::Error>", "usize")
 size = get(cli, r"^fn outer_size\(.*?^}\n")
 size = replace(size, "fn outer_size()", "fn outer_size(ws: Option<Dimensions>)")
 size = replace(size, "    let ws = termios::tcgetwinsize(std::io::stdout()).ok();\n", "")
-viewport = get(cli, r"^                shell.outer = outer_size\(\);.*?^                shell.paint\(attachment.term\(\)\);\n")
+viewport = get(cli, r"^            _ = winch.recv\(\) => \{\n(.*?)^                continue;\n            },\n")
+viewport = viewport.replace("continue;", "return shell;")
 viewport = replace(viewport, "outer_size()", "outer_size(ws)")
 viewport = replace(viewport, "shell.paint(attachment.term())", "shell.paint()")
 keyboard = get(cli, r"^        match keys \{.*?^        }\n")
@@ -86,4 +87,22 @@ delay = get(cli, r"^            tokio::time::sleep\(backoff\).await;\n          
 delay = replace(delay, "tokio::time::sleep(backoff).await;", "let sleep = backoff;")
 code += "use std::time::Duration;\nfn delay(prev: Option<Duration>) -> (Duration,Duration) {\n" + start
 code += "    if let Some(previous) = prev { backoff = previous; }\n" + delay + "    (sleep,backoff)\n}\n"
-Path("cli_link.rs").write_text(code)
+turn = get(cli, r"^fn reconnect\(.*?^}\n")
+turn = replace(turn, """fn reconnect(endpoint: Endpoint) -> Connecting {
+    Box::pin(async move {
+""", """enum RetryOutcome {
+    Again(Duration),
+    Done(Result<Connection,Error>),
+}
+fn turn(prev: Option<Duration>, attempt: Result<Connection,Error>) -> (Duration,RetryOutcome) {
+""")
+turn = replace(turn, "        loop {\n", """        if let Some(previous) = prev { backoff = previous; }
+        let sleep;
+        {
+""")
+turn = replace(turn, "tokio::time::sleep(backoff).await;", "sleep = backoff;")
+turn = replace(turn, "crate::connect(&endpoint).await", "attempt")
+turn = replace(turn, "return Ok(conn)", "return (sleep, RetryOutcome::Done(Ok(conn)))")
+turn = replace(turn, "return Err(err)", "return (sleep, RetryOutcome::Done(Err(err)))")
+turn = replace(turn, "    })\n}\n", "    (sleep, RetryOutcome::Again(backoff))\n}\n")
+Path("cli_link.rs").write_text(code + turn)

@@ -217,14 +217,34 @@ theorem delay (prev : Option Nat) (bound : prev.getD 250000000 ≤ 5000000000) :
   · exact minWait 250000000 (by decide)
   · exact minWait _ bound
 
-theorem failedConnect (e : cli_link.Error) (backoff : Nat) (bound : backoff ≤ 5000000000) :
-    match recover .connecting (failure e) backoff with
-    | .stop => cli_link.retry (.Err e) = ok (some (.Err e)) ∧
+theorem turn (prev : Option Nat) (attempt : core.result.Result Connection cli_link.Error)
+    (bound : prev.getD 250000000 ≤ 5000000000) :
+    cli_link.turn prev attempt = (do
+      let result ← cli_link.retry attempt
+      ok ((pause prev).1,match result with
+        | none => .Again (pause prev).2
+        | some done => .Done done)) := by
+  have linked : cli_link.turn prev attempt = (do
+      let times ← cli_link.delay prev
+      let result ← cli_link.retry attempt
+      ok (times.1,match result with
+        | none => .Again times.2
+        | some done => .Done done)) := by
+    cases attempt with
+    | Ok => simp [cli_link.turn,cli_link.delay,cli_link.retry]
+    | Err e => cases e <;> simp [cli_link.turn,cli_link.delay,cli_link.retry]
+  simp only [linked,delay prev bound,bind_ok]
+
+theorem failedConnect (e : cli_link.Error) (prev : Option Nat) (bound : prev.getD 250000000 ≤ 5000000000) :
+    match recover .connecting (failure e) (pause prev).2 with
+    | .stop => cli_link.turn prev (.Err e) = ok ((pause prev).1,.Done (.Err e)) ∧
         cli_link.next (.Refused e) = ok (.Failed e)
-    | .wait previous => cli_link.retry (.Err e) = ok none ∧ previous = some backoff ∧
-        cli_link.delay (some backoff) = ok (pause previous) := by
+    | .wait carried => cli_link.turn prev (.Err e) = ok ((pause prev).1,.Again (pause prev).2) ∧
+        carried = some (pause prev).2 ∧ (pause prev).2 ≤ 5000000000 ∧
+        cli_link.delay (some (pause prev).2) = ok (pause carried) := by
   cases why : V2.Client.CliLink.retry (some (failure e)) <;>
-    simp [recover,retry,why,refused,delay (some backoff) bound]
+    simp [recover,turn prev (.Err e) bound,retry,why,refused,ceiling prev,
+      delay (some (pause prev).2) (ceiling prev)]
 
 theorem failedOpen (c : Connection) (e : cli_link.Error) (failed : c.opening = .Err e) (backoff : Nat) :
     match recover .reopening (failure e) backoff with

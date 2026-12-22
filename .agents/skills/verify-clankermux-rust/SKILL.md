@@ -1175,7 +1175,9 @@ native OPEN does not use the same size preflight. The server's
   ceiling. An already observed connection error wins over a local size
   diagnostic. Formatting is represented by its arguments.
 - `Outgoing.sent` uses [Writer.plain](Writer.lean). Allow usize room
-  for header plus admitted bytes. For channel zero the model parses
+  for header plus admitted bytes. The same bound applies to
+  `Outgoing.submit` and `OutboxProof.checked`. The UTF-8 method name
+  in `Outgoing.method` must fit in u32. For channel zero the model parses
   the packed frame and selects REQUEST on an established server with
   those limits. This does not check the JSON inside it.
 - [Begin](Begin.lean) records each call's ordered steps. Supply the
@@ -1207,7 +1209,8 @@ A full inbox gets one uncharged loss-frame attempt.
   empty body is determined by its length here.
 - [WeakProof.close](WeakProof.lean) links that call to the translated
   encoder and the [weak sender](../../../crates/client/src/queue.rs).
-  Check the 10-byte frame and 50-byte charge. Supply the result of
+  The refused OUTPUT payload plus its 10-byte header must fit in usize.
+  Check the 10-byte CLOSE frame and 50-byte charge. Supply the result of
   upgrading the weak handle, keeping its endpoint and semaphore
   identity. [The adapter](Inbox/FunsExternal.lean) specializes
   `ok_or` to the queued type. The generic sender then handles
@@ -1238,8 +1241,8 @@ Value and decode error keys stand for the entire result or diagnostic.
   server received, processed or answered this particular request.
 - [Install the event sender](Arrival/FunsExternal.lean) and return the
   paired receiver key. Supply the permits of a fresh queue. Check the
-  replaced slot,
-  not whether a previous receiver can still yield a buffered event.
+  replaced slot, not whether a previous receiver can still yield a
+  buffered event.
   The 1 MiB queue charges the payload, the 10-byte header and the pinned
   504-byte `Queued<Numbered>`. Allow usize room for header and payload.
   With all permits free check 1,048,062 payload bytes and one more.
@@ -1270,7 +1273,9 @@ by endpoint, not by the numeric request id.
   `request` use the same connection. The standalone `finish` API
   does not enforce this pairing.
 - For `call`, supply the decoder result by value key and requested
-  target type. Check the exact method and error arguments for a failed
+  target type. The UTF-8 method name must fit in u32. For `submitted`,
+  the admitted REQUEST body plus its 10-byte header must fit in usize.
+  Check the exact method and error arguments for a failed
   decode. The model does not format the diagnostic, parse JSON, run
   callbacks, schedule waits or prove progress or reply delivery.
 
@@ -1290,14 +1295,23 @@ connection attempt and result of reopening.
   “The attachment rule below concerns an open attachment, not whether
   a client should retry a failed `OPEN`.” Check the CLI policy here:
   at reconnect, a server or protocol error stops further attempts.
-  Other connection failures keep the current backoff.
-  A failed OPEN on a reconnected link starts a new reconnect even if
-  that error would have stopped the connection attempt. Initial OPEN
-  failure is outside this loop.
+  Other connection failures carry the updated backoff into the next turn.
+  Any failed OPEN on a reconnected link selects `Down`. The adapter
+  requires the exact `Link::Down(reconnect(shell.opts.endpoint.clone()))`
+  call in that arm. Review this call as a fresh start: the proof checks
+  the choice and the initial delay separately, not the future that
+  connects them. Initial OPEN failure is outside this loop.
 - Check the sleep argument in nanoseconds. A new reconnect starts
   at 250 ms and doubles up to five seconds. Bound the previous delay
-  by five seconds for the multiplication. Do not infer when the
-  executor polls or whether a reconnect succeeds.
+  by five seconds for the multiplication. The initial delay satisfies
+  that bound and `failedConnect` proves every retry preserves it.
+  [CliLinkProof.turn](CliLinkProof.lean)
+  compares the whole loop body with the separate delay and retry
+  decisions. Read the carried delay outside the body’s scope. In a
+  disposable copy, cap `backoff` at 250 ms just before the sleep,
+  before the connect or after the match. Each edit should break the
+  turn proof independently of the source review guard. Do not infer
+  when the executor polls or whether a reconnect succeeds.
 - [CliLinkProof.measured](CliLinkProof.lean) checks the raw rows,
   columns, pixel dimensions, 80×24 fallback and exact cell division.
   The shell remembers the size and attempts a paint even when it
