@@ -1186,6 +1186,9 @@ native OPEN does not use the same size preflight. The server's
   before serialization otherwise, and a removal attempt on local
   failure. For OPEN check queue creation, occupied channels,
   registration before the offer and return of the paired receiver.
+  [The stopped OPEN example](OutboxProof.lean) checks a free channel
+  after the connection ended. The client returns the same error
+  without looking up or registering the channel.
 - [The observer](Departure/FunsExternal.lean) uses exclusive access
   only to log these calls. It does not implement atomics, uniqueness,
   maps, locking, the non-REQUEST JSON encoder, writer behavior or

@@ -175,14 +175,15 @@ theorem method (s : Connection) (label : String) (bound : label.toByteArray.size
   simp [payload,show String.fromUTF8Lossy
       ⟨((toStr label bound).val.map fun b => UInt8.ofNat b.val).toArray⟩ = label from by simpa using eq]
 
-theorem occupied (s : Connection) (ch : Std.U32) (a : departure.proto.message.Open)
-    (busy : s.env.occupied ch) :
+theorem unavailable (s : Connection) (ch : Std.U32) (a : departure.proto.message.Open)
+    (blocked : s.env.atLock ≠ none ∨ s.env.occupied ch) :
     let first : List Observed := [.newInbox 4194304#usize s.env.inbox,.locked]
     match register (s.env.atLock.map UScalar.val) (s.env.occupied ch) with
     | .stopped k => ∃ e : Std.Usize, k = e.val ∧ s.open ch a = ok (.Err (.Prior e),after s first)
     | .busy => s.open ch a = ok (.Err (.Protocol "attachment channel is still open"),
         after s (first ++ [.occupied ch]))
     | .claim => False := by
-  cases prior : s.env.atLock <;> simp [register,busy,prior,registration]
+  cases prior : s.env.atLock <;> cases busy : s.env.occupied ch <;>
+    simp [register,busy,prior,registration] at blocked ⊢
 
 end Outgoing

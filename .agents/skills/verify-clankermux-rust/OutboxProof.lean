@@ -254,6 +254,21 @@ private theorem call (id : Std.I64) (data : Bytes) (size : Nat) (posted : Bool)
 private def short : Bytes := ⟨toStr "{\"id\":12345,\"method\":\"list\",\"params\":{}}"
   (by rw [Std.U32.max_eq]; decide +kernel)⟩
 
+theorem stoppedOpen :
+    let c := connection 1#i64 (.new _)
+    let s := {c with env := {c.env with atLock := some 7#usize}}
+    let a : departure.proto.message.Open := ⟨"demo",true,none,none,none⟩
+    s.env.occupied 1#u32 = false ∧
+    V2.Client.Outgoing.register (s.env.atLock.map UScalar.val) (s.env.occupied 1#u32) = .stopped 7 ∧
+    s.open 1#u32 a = ok (.Err (.Prior 7#usize),Outgoing.after s [.newInbox 4194304#usize 3,.locked]) := by
+  intro c s a
+  have h := Outgoing.unavailable s 1#u32 a (.inl (by simp [s]))
+  refine ⟨rfl,rfl,?_⟩
+  simp only [s,c,connection,Option.map,V2.Client.Outgoing.register] at h
+  obtain ⟨e,key,call⟩ := h
+  have same : 7#usize = e := UScalar.eq_of_val_eq key
+  exact same.symm ▸ call
+
 theorem boundary :
     Call 12345#i64 short 50 true none .admitted none ∧
     Call 12345#i64 short 50 false none .closed (some .Closed) ∧

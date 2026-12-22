@@ -1888,10 +1888,10 @@ extract Departure --start-from crate::_::begin --start-from crate::_::open \
 translate Departure TypesExternal Types FunsExternal Funs
 audit Outgoing V2.Client.Outgoing.{bounds,routed,exact,available,cleanup} \
   Outgoing.{fields,raw,bypass,request,rejected,sent,observation,checked}
-audit Begin Outgoing.{budget,registration,claimed,login,begin,order,submit,method,occupied}
+audit Begin Outgoing.{budget,registration,claimed,login,begin,order,submit,method,unavailable}
 cp "$skill/OutboxProof.lean" .
 audit OutboxProof V2.Client.Outbox.{canceled,race,pressure} \
-  OutboxProof.{dimensions,queue,send,effect,checked,registered,interrupted,prior,full,refused,Example.boundary}
+  OutboxProof.{dimensions,queue,send,effect,checked,registered,interrupted,prior,full,refused,Example.stoppedOpen,Example.boundary}
 
 cp -R "$skill/Terminate" .
 cp "$skill/TerminateProof.lean" .
