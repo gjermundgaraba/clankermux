@@ -32,12 +32,17 @@ fn past(stream: &[u8], needle: &[u8]) -> u64 {
 async fn each_format_on_a_known_screen() {
     let server = start(fast_limits());
     let mut c = client(&server).await;
+    let line = "plain \x1b[31mred\x1b[0m <&>";
+    let script = format!("printf '%s\\n' '{line}'; exec sleep 5");
     let session = c
-        .create(json!({"argv": ["/bin/sh", "-c", "printf 'plain \\033[31mred\\033[0m <&>\\n'; exec sleep 5"], "cols": 20, "rows": 5}))
+        .create(json!({"argv": ["/bin/sh", "-c", script], "cols": 20, "rows": 5}))
         .await;
-    let text = wait_text(&mut c, &session.id, "red").await;
+    let end = (line.len() + "\r\n".len()) as u64;
+    inspect_until(&mut c, &session.id, |s| s.offset >= end).await;
+    let text = read_with(&mut c, json!({"session": session.id})).await;
     assert_eq!(text.text, "plain red <&>\n");
     assert!(!text.truncated);
+    assert_eq!(text.cursor, Some(Cursor { x: 0, y: 1 }));
     let vt = read_with(&mut c, json!({"session": session.id, "format": "vt"})).await;
     assert!(
         vt.text.contains("plain \x1b[0m\x1b[38;5;1mred\x1b[0m <&>"),
