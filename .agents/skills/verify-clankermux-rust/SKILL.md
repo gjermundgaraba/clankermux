@@ -1,6 +1,6 @@
 ---
 name: verify-clankermux-rust
-description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing method classes or permissions, ErrorCode, KEEPS_ATTACHMENT, Event (including variant order), ProgramState (including ACKABLE and can_ack), StatusRecord, StatusReason, Session, Attention, AckParams, Acked, SendParams, SendWait, CreateParams (including Default), RunParams, Started, OnExit, SizePolicy, Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, default limits, serve size parsing and overrides, server::default_config, protocol constants, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, JSON frame encoders, frame parsing, FrameDecoder, standard base64, JSON shape, discovery, ClosedReason, json_char_len, ViewportWire conversions, the binary output layout or any part of crates/clankermux/src/main.rs, crates/server/src/records.rs, crates/ghostty-vt/src/keys.rs, crates/ghostty-vt-sys/src/bindings.rs, crates/ghostty-vt/src/error.rs, crates/ghostty-vt/src/formatter.rs, crates/ghostty-vt/src/terminal.rs, crates/server/src/lib.rs, crates/server/src/pty.rs, crates/server/src/ws.rs, crates/server/src/connection.rs, crates/server/src/control.rs, crates/server/src/attach.rs, crates/server/src/cache.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/client/src/queue.rs, crates/clankermux/src/attach.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/park.rs, crates/ghostty-vt/src/lib.rs, crates/ghostty-vt-sys/build.rs, crates/ghostty-vt-sys/src/lib.rs, vendor/libghostty-vt/LIB_VERSION, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
+description: Check Clankermux's Rust guarantees with Aeneas and Lean. Run when changing method classes or permissions, ErrorCode, KEEPS_ATTACHMENT, Event (including variant order), ProgramState (including ACKABLE and can_ack), StatusRecord, StatusReason, Session, Attention, AckParams, Acked, SendParams, SendWait, CreateParams (including Default), RunParams, Started, OnExit, SizePolicy, Stream writes, byte retention, borrowed or owned reads, page context, offsets, marker numbering, eviction, resume decisions, latest_seq, seq_at, markers_after, proto::cap, default limits, serve size parsing and overrides, server::default_config, protocol constants, Task::pull, cloning of Exit or Exited, frame tags, direction, channel rules, payload classification, header encoding, JSON frame encoders, frame parsing, FrameDecoder, standard base64, JSON shape, discovery, ClosedReason, json_char_len, ViewportWire conversions, the binary output layout or any part of crates/clankermux/src/main.rs, crates/server/src/records.rs, crates/ghostty-vt/src/keys.rs, crates/ghostty-vt-sys/src/bindings.rs, crates/ghostty-vt/src/error.rs, crates/ghostty-vt/src/formatter.rs, crates/ghostty-vt/src/terminal.rs, crates/server/src/lib.rs, crates/server/src/pty.rs, crates/server/src/ws.rs, crates/server/src/connection.rs, crates/server/src/control.rs, crates/server/src/attach.rs, crates/server/src/cache.rs, crates/server/src/log.rs, crates/server/src/registry/runner.rs, crates/server/src/commands.rs, crates/server/src/session.rs, crates/client/src/attachment.rs, crates/client/src/connection.rs, crates/client/src/queue.rs, crates/client/src/expect.rs, crates/client/src/vt.rs, crates/clankermux/src/attach.rs, crates/ghostty-vt/src/snapshot.rs, crates/server/src/wait.rs, crates/server/src/park.rs, crates/ghostty-vt/src/lib.rs, crates/ghostty-vt-sys/build.rs, crates/ghostty-vt-sys/src/lib.rs, vendor/libghostty-vt/LIB_VERSION, crates/server/src/registry.rs, crates/server/src/read.rs or crates/server/src/vt.rs (including tests), or reviewing the proofs and their assumptions.
 ---
 
 # Verify Clankermux Rust
@@ -1344,6 +1344,88 @@ by endpoint, not by the numeric request id.
   Check the exact method and error arguments for a failed
   decode. The model does not format the diagnostic, parse JSON, run
   callbacks, schedule waits or prove progress or reply delivery.
+
+### Native outer terminal replies
+
+[Expect](../../../crates/client/src/expect.rs) matches shapes, not senders.
+With passthrough enabled, `write_pty` arms each recognized response;
+`size` and `color_scheme` arm CSI t and CSI ? n and return no answer.
+[Compare](OuterProof.lean) the queue after each call with the
+[model](../../../spec/V2/Outer.lean). Check both clock sites:
+
+- `arm` calls `Instant::now()` inside the passthrough branch as it
+  appends each shape. In `write_pty` that is after recognition, before
+  advancing `pos`. [Supply](outer.py) a nanosecond reading per such
+  offset, not one time for the batch or the program's query.
+- `expire` samples once before `retain`. `expects_string` and `filter`
+  each call it on entry. These samples can differ even within one
+  [keys call](../../../crates/clankermux/src/attach.rs). Subtraction
+  saturates at zero. Entries aged two seconds or more drop out. An
+  empty queue bypasses scanning. Otherwise `filter` fixes string mode
+  once, consumes the first matching expectation per sequence and keeps
+  plain bytes, unmatched sequences and an incomplete suffix.
+
+This timeout conflicts with the [no-forwarding rule](../../../PROTOCOL.md#input-and-viewport),
+which has no deadline. `cursorAnswer` passes ESC [ 1 ; 2 R at exactly
+2,000,000,000 ns but consumes it one nanosecond earlier. `typedFirst`
+arms with ESC [ 10 ; 5 R. Typing ESC [ 1 ; 2 R at 251 ms
+consumes the expectation. A genuine answer at 752 ms then passes.
+The recognizer ignores the two numbers. Check both actual Rust shapes
+in [verify-scan.rs](verify-scan.rs). The times in the witness are
+relative to arming, not measurements of the clock.
+
+[Extract](outer.py) the handler methods as inherent methods. The deque
+model assumes allocation succeeds and filter indices fit `usize`.
+[Check](diagnostics.py) the two missing iterator fields against both
+`any` calls and the `position` call in Charon. Follow the predicates
+through [any](Gate/FunsExternal.lean) and [position](Recent/FunsExternal.lean).
+In a disposable copy, change `< EXPIRY` to `<= EXPIRY` or replace
+`remove(i)` with `remove(i + 1)`. Require a source review stop, then
+update just that digest and retranslate. The first change breaks
+`keep` in the expiry proof. The second breaks `applyFilter`.
+
+### Native input units
+
+With string recognition enabled, ESC ] 7 BEL is one sequence. Without
+it, ESC ] is an Alt key and the next two bytes are plain. The [byte
+rule](../../../spec/V2/KeyScan.lean) also covers malformed input. CSI
+stops before an invalid byte. A string ending in ESC is incomplete.
+Follow ESC with anything except backslash and that ESC starts the next
+unit. These are native choices, not new wire rules.
+
+- [classify](KeyScanProof.lean) checks the projected [scan](../../../crates/client/src/vt.rs)
+  for every slice and both modes. Inspect the two branches of Plain,
+  all five generated string loops, the CSI loop and SS3. The [slice
+  model](KeyScan/FunsExternal.lean) uses the shared head operation and
+  runs the translated predicate through [locate](Recent/FunsExternal.lean)
+  for the slice iterator's position override. Check first match, not
+  just that the result indexes ESC.
+- [The join](KeyScanJoin.lean) uses the successful translated result at
+  each position. It establishes Scanned and checks both Expect methods
+  against the same unique [partition](../../../spec/V2/KeyUnits.lean),
+  including an incomplete suffix. Supply a shape function of the actual
+  sequence bytes and a timestamp per callback position. Filtering also
+  needs the original queue length to fit usize. In `cursorAnswer`,
+  supply CSI R for one complete callback sequence and the input
+  ESC [ 1 ; 2 R. Filtering empties the queue on both sides of the
+  cutoff. Engine behavior, `shape` in general, clock readings, stdin
+  boundaries, shortcut handling and INPUT framing remain outside.
+- Keep the scanner separate so other callers can use the same
+  translation without importing the reply handler. Extracting
+  `crate::scan` directly from `outer_vt.rs` fails on early returns in
+  loops. Lowering the returns alone still fails with `enumerate` and
+  `skip` present. Compare the
+  [projection](outer.py): save the result before breaking, index CSI
+  from byte two, increment only on continuation and rename Scan to
+  avoid a duplicate discriminant instance. Trust these substitutions.
+  [Compare both Rust versions](verify-scan.rs) with [33,412 cases](KeyScanVectors.lean)
+  from Lean. That comparison does not prove equivalence.
+
+In disposable copies, make BEL terminate DCS, consume the invalid CSI
+byte or wait for a fourth SS3 byte. Check the source guard first. After
+reviewing just that digest in the copy, re-extract. Require the affected
+proof and the separate comparison to fail. Also start the projected CSI
+index at three without changing the original. Restore and repeat.
 
 ### Native CLI retry and reporting
 

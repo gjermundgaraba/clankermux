@@ -52,7 +52,8 @@ cp crates/server/src/pty.rs "$out/server-pty.rs"
 cp crates/server/src/connection.rs "$out/server-connection.rs"
 cp crates/server/src/cache.rs "$out/"
 cp crates/server/src/read.rs "$out/server-read.rs"
-cp crates/client/src/{attachment,connection,queue}.rs "$out/"
+cp crates/client/src/{attachment,connection,queue,expect}.rs "$out/"
+cp crates/client/src/vt.rs "$out/outer_vt.rs"
 cp crates/ghostty-vt/src/{formatter,terminal,keys}.rs "$out/"
 cp crates/ghostty-vt/src/error.rs "$out/ghostty-error.rs"
 cp crates/ghostty-vt/src/lib.rs "$out/ghostty-lib.rs"
@@ -81,6 +82,7 @@ cp crates/proto/vectors/messages.json "$out/vectors/"
   python3 "$skill/arrival.py"
   python3 "$skill/settle.py"
   python3 "$skill/cli_link.py"
+  python3 "$skill/outer.py"
   python3 "$skill/terminate.py"
   python3 "$skill/client_step.py"
   python3 "$skill/session.py"
@@ -221,7 +223,7 @@ translate() {
   if [[ $model == Packet ]]; then options=(-namespace Packed); fi
   if [[ $model == OptimizedWire ]]; then options=(-namespace Optimized); fi
   if [[ $model == History ]]; then options=(-namespace Saved); fi
-  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct || $model == Palette || $model == ClientStep || $model == Terminate ]]; then options=(-loops-to-rec); fi
+  if [[ $model == Held || $model == WriteTurn || $model == Regions || $model == Direct || $model == Palette || $model == ClientStep || $model == Terminate || $model == Outer || $model == KeyScan ]]; then options=(-loops-to-rec); fi
   aeneas -no-progress-bar -filter-trait-methods -backend lean -split-files "${options[@]}" -dest "$model" "$model.llbc" > "$log" 2>&1 || {
     tail -20 "$log"
     exit 1
@@ -367,6 +369,7 @@ audit() {
           $claim == V2.AttachmentEnd.grace || $claim == V2.AttachmentEnd.alreadyRemoved ||
           $claim == V2.AttachmentEnd.rejoin ||
           $claim == V2.Client.Termination.winner || $claim == V2.Client.Termination.once ||
+          $claim == V2.Client.KeyScan.noPending ||
           $claim == V2.Client.Pump.finished || $claim == V2.Client.Greeting.accepts || $claim == V2.Client.Greeting.notChecked ||
           $claim == V2.Client.CliLink.difference || $claim == V2.Client.CliLink.inactive || $claim == V2.Client.CliLink.again ||
           $claim == V2.Client.CliLink.phases || $claim == V2.Client.CliLink.ceiling || $claim == V2.Client.Settlement.missing ||
@@ -498,7 +501,7 @@ audit() {
           $claim == NativeBatch.roomFor ||
           $claim == SnapshotStepProof.readyStore || $claim == V2.Client.SnapshotStep.images ||
           $claim == V2.Client.SnapshotStep.retained || $claim == V2.Client.SnapshotStep.retainedHeader ||
-          $claim == V2.Queries.floorHigh ||
+          $claim == V2.Queries.floorHigh || $claim == V2.Client.Outer.once || $claim == V2.Client.Outer.delayed ||
           $claim == V2.Input.bound || $claim == WriteProof.receiptFields ]]; then
       axioms="propext, Quot.sound"
     fi
@@ -1977,6 +1980,26 @@ translate Pump TypesExternal Types FunsExternal Funs
 audit PumpProof V2.Client.Pump.{buffered,finished} \
   PumpProof.{writer,canceled,finish,stopped,routed,malformed,needRead,extend,reader,selected,pressure}
 
+cp -R "$skill/Outer" .
+cp "$skill/OuterProof.lean" .
+extract Outer --start-from crate::_::filter --start-from crate::_::expects_string \
+  --start-from crate::_::write_pty --start-from crate::_::size --start-from crate::_::color_scheme \
+  --opaque crate::Sensor --opaque crate::_::scan --opaque crate::_::shape --opaque crate::_::time --opaque std::time::Instant --opaque core::time::Duration \
+  -- --crate-type lib --edition 2024 -A dead_code -Dwarnings outer.rs
+translate Outer TypesExternal Types FunsExternal Funs
+audit OuterProof V2.Client.Outer.{once,delayed} \
+  OuterProof.{arm,callbacks,expire,equal,position,expects,applyFilter,bypass,sending,learn,responses}
+
+cp -R "$skill/KeyScan" .
+cp "$skill"/{KeyScanProof.lean,KeyScanJoin.lean,KeyScanVectors.lean,verify-scan.rs} .
+extract KeyScan --start-from crate::scan -- \
+  --crate-type lib --edition 2024 -Dwarnings key_scan.rs
+translate KeyScan Types FunsExternal Funs
+audit KeyScanProof V2.Client.KeyScan.{progress,boundaries} KeyScanProof.{csiLoop,stringLoop,plain,classify}
+audit KeyScanJoin V2.Client.KeyScan.{conserve,noPending,unique} KeyScanProof.{sensorCall,scanned,filterInput,learned,cursorAnswer,typedFirst}
+rustc --edition 2024 -Dwarnings verify-scan.rs
+lean -DwarningAsError=true --run KeyScanVectors.lean | ./verify-scan
+
 for source in "$skill"/*.lean; do
   file=${source##*/}
   if [[ ! -s ${file%.lean}.olean ]] && ! grep -q '^def main ' "$source"; then
@@ -2007,6 +2030,8 @@ cmp LIB_VERSION "$repo/vendor/libghostty-vt/LIB_VERSION"
 cmp native.rs "$repo/crates/ghostty-vt/src/snapshot.rs"
 cmp attachment.rs "$repo/crates/client/src/attachment.rs"
 cmp connection.rs "$repo/crates/client/src/connection.rs"
+cmp expect.rs "$repo/crates/client/src/expect.rs"
+cmp outer_vt.rs "$repo/crates/client/src/vt.rs"
 cmp queue.rs "$repo/crates/client/src/queue.rs"
 cmp control.rs "$repo/crates/server/src/control.rs"
 cmp cli-main.rs "$repo/crates/clankermux/src/main.rs"
