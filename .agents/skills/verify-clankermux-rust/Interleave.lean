@@ -229,8 +229,8 @@ theorem rejected (shell : Shell) (outcome : Option Outcome) (x : Login) (conn : 
       position next = ⟨102,3⟩ ∧ Sent (written true) (some session) [resized,sent] calls ∧
       following shell r outcome = ok (.Fresh,{shell with reopen := false}) ∧
       Attachment.new ⟨⟩ ⟨ok ()⟩ = ok fresh ∧
-      login ⟨⟩ ⟨ok ()⟩ x fresh conn = ok ((1#u32,Handshake.cli x fresh),Handshake.put fresh conn.welcome n) ∧
-      (Handshake.cli x fresh).resume = none) ∧
+      login ⟨⟩ ⟨ok ()⟩ true x fresh conn = ok ((1#u32,Handshake.cli true conn.welcome x fresh),Handshake.put fresh conn.welcome n) ∧
+      (Handshake.cli true conn.welcome x fresh).resume = none) ∧
     (∃ why next calls,
       let r : Reply := .Err (.Protocol why)
       Execution false false r next calls ∧

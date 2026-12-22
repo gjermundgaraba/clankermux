@@ -138,6 +138,7 @@ async fn bootstrap_stream_and_resume() {
                 cell_width: None,
                 cell_height: None,
             },
+            intent: None,
             profile: None,
         },
     )

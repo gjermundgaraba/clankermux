@@ -1230,6 +1230,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_claim_overtakes_an_older_summary_and_repeating_it_is_silent() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = test_registry(&dir);
+        let mut viewer = client(&registry).await;
+        let id = viewer.create(json!({"argv": ["/bin/cat"]})).await.id;
+        for channel in [7, 8] {
+            viewer
+                .open(
+                    channel,
+                    json!({"session":id,"viewport":{"cols":80,"rows":24}}),
+                )
+                .await;
+            viewer.bootstrap(channel).await;
+        }
+        let mut observer = client(&registry).await;
+        let start = observer.ok("subscribe", json!({})).await["latest"]
+            .as_u64()
+            .unwrap();
+        let shared = registry.get(&id).unwrap();
+        let delayed = {
+            let mut s = shared.lock().unwrap();
+            s.label = "delayed".into();
+            let row = s.to_proto(false);
+            s.changes(&shared, Some(row))
+        };
+        let claim = json!({"cols":80,"rows":24,"intent":"claim"});
+        viewer.send_json(FrameType::Viewport, 7, &claim).await;
+        let current = viewer.inspect(&id).await;
+        assert_eq!(current.size.owner, Some(current.attachments[0].channel));
+        let issued = shared.lock().unwrap().issued;
+        viewer.send_json(FrameType::Viewport, 7, &claim).await;
+        assert_eq!(viewer.inspect(&id).await, current);
+        assert_eq!(shared.lock().unwrap().issued, issued);
+        delayed.publish(&registry);
+        for seq in start + 1..=start + 2 {
+            let event = observer.numbered().await;
+            assert_eq!(event.seq, seq);
+            let Event::SessionChanged { session } = event.event else {
+                panic!("expected a summary")
+            };
+            assert_eq!(session.size, current.size);
+            assert_eq!(session.label, "delayed");
+        }
+        assert_eq!(
+            observer.ok("subscribe", json!({})).await["latest"],
+            start + 2
+        );
+        drop(viewer);
+        drop(observer);
+        registry.stop().await;
+    }
+
+    #[tokio::test]
     async fn pages_and_newer_offers_keep_delayed_changes_current() {
         let dir = tempfile::tempdir().unwrap();
         let registry = test_registry(&dir);

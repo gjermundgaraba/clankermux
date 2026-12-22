@@ -1,3 +1,5 @@
+mod activity;
+
 use std::future::Future;
 use std::io::Write;
 use std::pin::Pin;
@@ -8,7 +10,10 @@ use client::vt::{self, Scan};
 use client::{Action, Attachment, Connection, Endpoint, Error, Frame};
 use ghostty_vt::Terminal;
 use ghostty_vt::formatter::{self, Format, Region, VtExtras};
-use proto::{Closed, ClosedReason, Exit, FrameType, Open, Session, Size, Viewport};
+use proto::{
+    Closed, ClosedReason, Exit, FrameType, Open, Session, Size, SizePolicy, Viewport,
+    ViewportIntent,
+};
 use rustix::termios::{self, OptionalActions, Termios};
 use tokio::io::AsyncReadExt;
 use tokio::signal::unix::{SignalKind, signal};
@@ -143,6 +148,8 @@ fn write_out(bytes: &[u8]) {
 struct Shell {
     opts: Options,
     outer: Size,
+    disconnected_at: Option<Size>,
+    activity: activity::Activity,
     repaint_at: Option<Instant>,
     pending: Vec<u8>,
     keys_at: Option<Instant>,
@@ -204,11 +211,48 @@ impl Shell {
         Shell {
             opts,
             outer,
+            disconnected_at: None,
+            activity: activity::Activity::default(),
             repaint_at: None,
             pending: Vec::new(),
             keys_at: None,
             armed: None,
             reopen: false,
+        }
+    }
+
+    fn attached(&mut self, link: &Link, session: Option<&Session>) {
+        if let Some(previous) = self.disconnected_at.take()
+            && let Link::Up { conn, .. } = link
+            && !self.opts.read_only
+            && active_size(conn)
+            && let Some(session) = session
+            && session.status == proto::Status::Running
+            && (previous != self.outer || session.size.policy != SizePolicy::Latest)
+        {
+            let _ = report(conn, self.outer, Some(ViewportIntent::Follow));
+        }
+    }
+
+    fn window_change(&self, link: &Link) {
+        if let (false, Link::Up { conn, .. }) = (self.opts.read_only, link) {
+            let intent = active_size(conn).then_some(ViewportIntent::Follow);
+            if intent.is_none() || self.disconnected_at.is_none() {
+                let _ = report(conn, self.outer, intent);
+            }
+        }
+    }
+
+    fn input(&mut self, link: &Link, bytes: &[u8]) {
+        if let (false, false, Link::Up { conn, .. }) = (bytes.is_empty(), self.opts.read_only, link)
+        {
+            if active_size(conn)
+                && self.activity.typed(bytes)
+                && report(conn, self.outer, Some(ViewportIntent::Claim)).is_err()
+            {
+                return;
+            }
+            let _ = conn.send(FrameType::Input, CHANNEL, bytes);
         }
     }
 
@@ -456,7 +500,27 @@ fn interrupts() -> std::io::Result<impl Future<Output = ()>> {
     })
 }
 
+fn active_size(conn: &Connection) -> bool {
+    conn.welcome
+        .capabilities
+        .iter()
+        .any(|cap| cap == proto::ACTIVE_SIZE)
+}
+
+fn report(conn: &Connection, size: Size, intent: Option<ViewportIntent>) -> Result<(), Error> {
+    conn.send_json(
+        FrameType::Viewport,
+        CHANNEL,
+        &Viewport {
+            size,
+            intent,
+            profile: None,
+        },
+    )
+}
+
 fn open(
+    automatic: bool,
     shell: &Shell,
     attachment: &mut Attachment<Expect>,
     conn: &Connection,
@@ -467,7 +531,8 @@ fn open(
         &Open {
             session: shell.opts.session.clone(),
             read_only: shell.opts.read_only,
-            viewport: (!shell.opts.read_only).then_some(shell.outer),
+            viewport: (!(shell.opts.read_only || automatic && active_size(conn)))
+                .then_some(shell.outer),
             profile: None,
             resume,
         },
@@ -478,7 +543,7 @@ pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
     let raw = Raw::enter()?;
     let mut shell = Shell::new(opts, outer_size());
     let mut attachment = Attachment::new();
-    let frames = open(&shell, &mut attachment, &conn)?;
+    let frames = open(false, &shell, &mut attachment, &conn)?;
     let mut link = Link::Up {
         conn: Box::new(conn),
         frames,
@@ -495,6 +560,7 @@ pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
         let keys = tokio::select! {
             event = link.next() => match event {
                 LinkEvent::Frame(frame) => {
+                    let attached = frame.header.frame_type == FrameType::Attached;
                     let mut outcome = None;
                     match attachment.handle(frame, &mut |action, term, session| {
                         outcome = shell.apply(action, term, session);
@@ -510,7 +576,10 @@ pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
                     if shell.reopen {
                         shell.reopen = false;
                         attachment = Attachment::new();
+                        shell.disconnected_at.get_or_insert(shell.outer);
                         link = Link::Down(reconnect(shell.opts.endpoint.clone()));
+                    } else if attached {
+                        shell.attached(&link, attachment.session.as_ref());
                     }
                     continue;
                 }
@@ -518,12 +587,15 @@ pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
                     break Outcome::Failed(err.to_string());
                 }
                 LinkEvent::Lost(_) => {
+                    shell.disconnected_at.get_or_insert(shell.outer);
                     link = Link::Down(reconnect(shell.opts.endpoint.clone()));
                     continue;
                 }
                 LinkEvent::Refused(err) => break Outcome::Failed(err.to_string()),
                 LinkEvent::Connected(conn) => {
-                    link = match open(&shell, &mut attachment, &conn) {
+                    shell.outer = outer_size();
+                    shell.activity = activity::Activity::default();
+                    link = match open(true, &shell, &mut attachment, &conn) {
                         Ok(frames) => Link::Up { conn, frames },
                         Err(_) => Link::Down(reconnect(shell.opts.endpoint.clone())),
                     };
@@ -544,9 +616,7 @@ pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
             },
             _ = winch.recv() => {
                 shell.outer = outer_size();
-                if let (false, Link::Up { conn, .. }) = (shell.opts.read_only, &link) {
-                    let _ = conn.send_json(FrameType::Viewport, CHANNEL, &Viewport { size: shell.outer, profile: None });
-                }
+                shell.window_change(&link);
                 shell.paint(attachment.term());
                 continue;
             },
@@ -556,11 +626,7 @@ pub async fn run(opts: Options, conn: Connection) -> Result<i32, Error> {
             Keys::Send(bytes) => (bytes, false),
             Keys::Detach(bytes) => (bytes, true),
         };
-        if let (false, false, Link::Up { conn, .. }) =
-            (bytes.is_empty(), shell.opts.read_only, &link)
-        {
-            let _ = conn.send(FrameType::Input, CHANNEL, &bytes);
-        }
+        shell.input(&link, &bytes);
         if detach {
             break Outcome::Shortcut;
         }

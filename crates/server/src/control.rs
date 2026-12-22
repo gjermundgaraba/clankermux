@@ -355,6 +355,7 @@ fn resize(registry: &Registry, p: &proto::ResizeParams) -> Result<proto::Empty, 
                 cell_width: None,
                 cell_height: None,
             },
+            intent: None,
             profile: None,
         };
         changed |= s.apply_report(report, Source::Resize);

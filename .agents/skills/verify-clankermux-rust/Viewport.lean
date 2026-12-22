@@ -134,12 +134,12 @@ private def current : proto.message.Size := ⟨100#u16, 30#u16, none, none⟩
 
 private def viewers (policy : proto.message.SizePolicy) : Session :=
   ⟨⟨current, none, none, false, false⟩, none, .Live ⟨none, false⟩,
-    .from [⟨1#u64, none⟩, ⟨2#u64, some ⟨100#u16, 30#u16⟩⟩, ⟨3#u64, none⟩,
-    ⟨4#u64, some ⟨80#u16, 40#u16⟩⟩] (by scalar_tac), policy, match policy with | .Latest => some 4#u64 | _ => none⟩
+    .from [⟨1#u64, none, false⟩, ⟨2#u64, some ⟨100#u16, 30#u16⟩, false⟩, ⟨3#u64, none, false⟩,
+    ⟨4#u64, some ⟨80#u16, 40#u16⟩, false⟩] (by scalar_tac), policy, match policy with | .Latest => some 4#u64 | _ => none⟩
 
 private def absent : Session :=
   ⟨⟨current, none, none, false, false⟩, none, .Live ⟨none, false⟩,
-    .from [⟨4#u64, none⟩] (by scalar_tac), .Smallest, none⟩
+    .from [⟨4#u64, none, false⟩] (by scalar_tac), .Smallest, none⟩
 
 theorem reports :
     (viewers .Smallest).decide current 80#u16 40#u16 (.Attachment 4#u64) =

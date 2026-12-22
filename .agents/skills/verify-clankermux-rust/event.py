@@ -45,7 +45,7 @@ call, = re.findall(rb"^            \*subscribed \|?= registry\.subscribe\(writer
 context = (source[:cap] + source[page:state] + source[sessions:seq] + source[terminal:cursor]
            + source[registry:increment]
            + source[encode:retain] + source[batch:] + dispatch.replace(call, b"", 1))
-if sha256(context).hexdigest() != "ef75ed0454d1efbb9362ed5f342428aaf91cbdc6678ce0db1f7f41a80ffbdd12":
+if sha256(context).hexdigest() != "f1f2a09cf1158966a0e474e32fc7ffd5c3249861ca21453b0beaebf9c8b61547":
     raise SystemExit("Review registry.rs and control.rs, including selection, writer clones and replay returns")
 
 selection, count = re.subn(rb'("[^"\n]*")\.into\(\)', rb'literal(\1)', source[after_page:response])

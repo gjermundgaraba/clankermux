@@ -73,6 +73,8 @@ reviewed = {
         "test_registry": "Registry::new",
         "metadata_reply_keeps_its_capture_when_a_page_replaces_the_publication":
             ".create .edit_metadata .to_proto .to_proto .changes .sessions .publish Event::SessionChanged",
+        "a_claim_overtakes_an_older_summary_and_repeating_it_is_silent":
+            ".create .to_proto .changes .issued .issued .publish Event::SessionChanged",
         "pages_and_newer_offers_keep_delayed_changes_current":
             ".create .to_proto .changes .publish .output .publish .publish .publish Event::SessionCreated "
             "Event::SessionChanged .sessions.get_mut .slot_mut .floor",
@@ -113,7 +115,7 @@ reviewed = {
         "set_profile": "&mutself.body",
         "end": ".exited_at= .exit= .flush_effects .add_marker MarkerKind::Exited .drop_transient_records "
                ".to_proto",
-        "report_coalesced": "events= .apply_report .to_proto .changes events.publish",
+        "report_viewport": ".apply_report .to_proto events= .changes events.publish events= .apply_report .to_proto .changes events.publish",
         "Drain": "events:",
         "change": "Event::SessionChanged",
         "publish": ".publish_with",
@@ -195,6 +197,7 @@ reviewed = {
     },
     "clankermux/src/attach.rs": {
         "apply": "Status::Restored Status::Exited",
+        "attached": "Status::Running",
         "next": ".ended",
         "keys": ".drain",
     },

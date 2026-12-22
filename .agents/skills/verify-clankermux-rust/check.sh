@@ -47,6 +47,7 @@ spec/check.sh "$out"
 cp crates/server/src/{stream,attach,control,wait,vt,registry,session,park,records,commands,log,ws,registry/runner}.rs "$out/"
 cp crates/clankermux/src/main.rs "$out/cli-main.rs"
 cp crates/clankermux/src/attach.rs "$out/cli-attach.rs"
+cp crates/clankermux/src/attach/activity.rs "$out/cli-activity.rs"
 cp crates/server/src/lib.rs "$out/server-lib.rs"
 cp crates/server/src/pty.rs "$out/server-pty.rs"
 cp crates/server/src/connection.rs "$out/server-connection.rs"
@@ -286,6 +287,7 @@ audit() {
           $claim == V2.StreamSource.exampleSignal || $claim == V2.Launch.parkable ||
           $claim == V2.Lifecycle.plain || $claim == V2.Lifecycle.created || $claim == V2.Lifecycle.hidden ||
           $claim == V2.Read.defaults || $claim == Rendezvous.sameFrame ||
+          $claim == V2.Client.CliLink.takeover || $claim == V2.Client.CliLink.outcomes ||
           $claim == V2.Serve.tie || $claim == V2.Writer.interrupted || $claim == V2.Writer.Traffic.run ||
           $claim == Admission.errorName || $claim == V2.Inbox.exactFit || $claim == V2.Client.discarded || $claim == ClientReply.reasons || $claim == V2.FrameKind.uniqueNames || $claim == V2.headerLength ||
           $claim == Payload.profileProjection || $claim == Follow.byteValue || $claim == kindFrameType || $claim == frameTypeKind ]]; then
@@ -380,12 +382,12 @@ audit() {
           $claim == V2.Client.KeyScan.noPending || $claim == V2.Client.KeyShape.signatures ||
           $claim == V2.Client.KeyPrefix.firstWait ||
           $claim == V2.Client.Pump.finished || $claim == V2.Client.Greeting.accepts || $claim == V2.Client.Greeting.notChecked ||
-          $claim == V2.Client.CliLink.difference || $claim == V2.Client.CliLink.inactive || $claim == V2.Client.CliLink.again ||
+          $claim == V2.Client.CliLink.restart || $claim == V2.Client.CliLink.again ||
           $claim == V2.Client.CliLink.phases || $claim == V2.Client.CliLink.ceiling || $claim == V2.Client.Settlement.missing ||
           $claim == V2.Client.Arrival.dropped || $claim == V2.Client.Arrival.localLoss || $claim == ArrivalProof.eventFields ||
           $claim == V2.Client.CloseOffer.attempted || $claim == V2.Client.Outbox.canceled || $claim == V2.Client.Outgoing.available ||
           $claim == V2.Client.Handshake.restart || $claim == V2.Client.Handshake.eligible ||
-          $claim == Handshake.projection || $claim == Handshake.updated || $claim == Handshake.wire ||
+          $claim == Handshake.projection || $claim == Handshake.updated ||
           $claim == Screen.requested ||
           $claim == V2.Client.stopped || $claim == V2.Client.terminalTail ||
           $claim == V2.Queries.complete || $claim == V2.Queries.separate ||
@@ -737,7 +739,9 @@ audit Size V2.Size.complete V2.Size.smallest_iff V2.Size.noReports V2.Size.owner
   V2.Size.noResize V2.Size.coalesce V2.Size.reuseTimer V2.Size.oneWake V2.Size.afterClose V2.Size.twoMarkers \
   Sizing.eqID Sizing.ownerEq Sizing.dropOwner \
   Sizing.checkSize Sizing.checkResize Sizing.explicitSize Sizing.recordViewport Sizing.coalesced \
-  Sizing.consume Sizing.submitted Sizing.delayed Sizing.selection Sizing.setPolicy Sizing.close Sizing.applyReport Sizing.parked Sizing.exited
+  Sizing.consume Sizing.recorded Sizing.submitted Sizing.delayed Sizing.selection Sizing.setPolicy Sizing.close Sizing.applyReport Sizing.parked Sizing.exited
+cp "$skill/ActiveSize.lean" .
+audit ActiveSize V2.Size.{follow,blocked,immediate,ordinary,drag,handoff} ActiveSize.reportAction
 audit Resize Resize.cellValue Resize.resizeTo Resize.noProcess Resize.marker Resize.reportMarker Resize.closeWake Resize.Example.afterClose
 
 mkdir ResizeOrder
@@ -745,7 +749,7 @@ cp "$skill"/ResizeOrder/{TypesExternal,FunsExternal}.lean ResizeOrder/
 cp "$skill"/ResizeControl.lean .
 extract ResizeOrder \
   --start-from crate::route --start-from crate::tick --start-from crate::arm \
-  --opaque proto::message::SizePolicy --opaque proto::message::Profile \
+  --opaque proto::message::ViewportIntent --opaque proto::message::SizePolicy --opaque proto::message::Profile \
   --mir optimized --rustc-arg=-Zinline-mir=yes --rustc-arg=-Zinline-mir-hint-threshold=60 -- \
   --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" resize_order.rs
 translate ResizeOrder TypesExternal Types FunsExternal Funs
@@ -840,13 +844,13 @@ cp "$skill"/SummaryDrain/{TypesExternal,FunsExternal}.lean SummaryDrain/
 cp "$skill/SummaryDrainProof.lean" .
 python3 "$skill/SummaryDrain.py"
 extract SummaryDrain --start-from crate::_::changes --start-from crate::_::drain --start-from crate::_::change \
-  --start-from crate::_::publish --start-from crate::_::publish_with --start-from crate::edit \
+  --start-from crate::_::publish --start-from crate::_::publish_with --start-from crate::edit --start-from crate::claim \
   --opaque proto::message::Session --opaque proto::message::Peer --opaque proto::message::StatusRecord \
   --opaque proto::message::StatusReason --opaque proto::message::ProgressState \
   --include core::option::_::map --include core::option::_::cloned -- \
   --crate-type lib --edition 2024 -A dead_code --extern "proto=$proto" "${args[@]}" summary_drain.rs
 translate SummaryDrain TypesExternal Types FunsExternal Funs
-audit SummaryDrainProof SummaryDrain.{eventBijective,numbered,positions,order,capture,publishWith,publish,change,changes,label,successive,offer} \
+audit SummaryDrainProof SummaryDrain.{eventBijective,numbered,positions,order,capture,publishWith,publish,change,changes,label,successive,offer,claim,unchanged} \
   SummaryDrain.Example.{renamed,exited,quiet,exhausted}
 
 audit PublicationEffects V2.Publication.notification V2.Publication.bellWindow \
@@ -903,7 +907,7 @@ cp "$skill"/Fields/TypesExternal.lean Fields/
 extract Fields \
   --start-from '{impl core::convert::From for crate::message::Viewport}::from' \
   --start-from '{impl core::convert::From for crate::message::ViewportWire}::from' \
-  --opaque crate::message::Profile -- \
+  --opaque crate::message::ViewportIntent --opaque crate::message::Profile -- \
   --crate-type lib --crate-name proto --edition 2024 "${args[@]}" "${externs[@]}" proto/lib.rs
 translate Fields TypesExternal Types Funs
 cp "$skill"/{Payload,Chars}.lean .
@@ -957,7 +961,7 @@ extract Gate \
   --start-from crate::_::deadline --start-from crate::_::read \
   --start-from crate::_::start --start-from crate::_::hello --start-from crate::_::route \
   --start-from crate::_::drop_close --start-from crate::_::envelope \
-  --include proto::VERSION --include proto::limits::cap --include proto::frame::_::eq \
+  --include proto::message::ACTIVE_SIZE --include proto::VERSION --include proto::limits::cap --include proto::frame::_::eq \
   --include proto::frame::_::is_server --include proto::frame::_::allowed_on --include proto::frame::_::channel_kind \
   --include proto::frame::_::is_json --include proto::frame::_::payload \
   --include core::option::_::and_then --include core::option::_::branch \
@@ -1462,7 +1466,7 @@ cp "$skill"/Channel{,Input,Report,Example,Send}.lean .
 audit Channel V2.Channel.{absent,failedBeforePermission,lostBeforeWrite,reportsOnlyWhenLive,endRace,refused,first} \
   Receive.{input,firstCheck,viewport,parsed,encoded,fallback,report}
 audit ChannelInput Receive.{predicate,record,forwarded,converted,livePath,enqueue,selectedAt,deliveryAttempt}
-audit ChannelReport Submission.{locate,submit} Receive.{status,secondCheck,coalesced}
+audit ChannelReport Submission.{locate,submit,claim,process} Receive.{status,secondCheck,delivery}
 audit ChannelExample Receive.Example.{twoBytes,rejected,resized}
 audit ChannelSend Offer.{endpoints,submitted,schedule,ack,unrelated,queuedWrite,Example.cancelled}
 
@@ -1697,7 +1701,7 @@ cp "$skill"/Sealed/{TypesExternal,FunsExternal}.lean Sealed/
 cp "$skill"/{ExitSeal,OrderActions,ExitChoice,ExitChoiceExample}.lean .
 python3 "$skill/ExitSeal.py"
 extract Sealed --opaque crate::Rows --start-from crate::open --start-from crate::resize \
-  --start-from crate::label --start-from crate::submit --start-from crate::timer \
+  --start-from crate::label --start-from crate::submit --start-from crate::claim --start-from crate::timer \
   --start-from crate::_::remove_attachment --start-from crate::_::ack \
   --start-from crate::_::status --start-from crate::_::cursor \
   --include core::option::_::or --include core::option::_::is_some_and \
@@ -1708,7 +1712,7 @@ translate Sealed TypesExternal Types FunsExternal Funs
 audit ExitSeal ExitSeal.{observed,inactive,frame,history,captured}
 lean -DwarningAsError=true -o OrderActions.olean OrderActions.lean
 audit ExitChoice ExitChoice.{choice,substitute,valid,exited,order,observations,follows,resumed,delivery,ended,released}
-audit ExitChoiceExample ExitChoice.Example.{endings,loaded}
+audit ExitChoiceExample ExitChoice.Example.{endings,loaded,racingClaim}
 
 cp "$skill"/Order{Slot,Map,Ledger,State,Batch,Run,Trace,Example,Connection}.lean .
 audit OrderSlot OrderSlot.{initial,page,substitute,advance}
@@ -1722,6 +1726,8 @@ audit OrderTrace OrderState.{samples,launch,Trace.refinement,Trace.follows} \
   V2.Summary.{restrict,changed,selected,resume,continuation,removal,exit,afterPage,reversion} \
   V2.Summary.Example.{overlap,pageOnly,laterEdit,stale,endRows,loaded}
 audit OrderExample OrderExample.{quiet,overtaken}
+cp "$skill/ClaimOrder.lean" .
+audit ClaimOrder ClaimOrder.{reserve,inactiveResize,solo,switch,sameGrid,overtake}
 cp "$skill"/Summary{Queue,Join,Example}.lean .
 audit SummaryQueue SummaryQueue.{Good.step,Stream.step,Stream.opened,Stream.applied,fifoLabels,reading,leading,offered,carries} \
   SummaryQueue.{Applied.connect,Reader.applied,Reader.follows}
@@ -1883,7 +1889,7 @@ audit InboxProof V2.Inbox.{full,over,exactFit,bounded,localLoss} \
 mkdir ClientStep
 cp "$skill"/ClientStep/{TypesExternal,FunsExternal}.lean ClientStep/
 cp "$skill"/{ClientReply,ClientLoss}.lean .
-extract ClientStep --start-from crate::login --opaque crate::_::offer --include core::bool::_::then_some \
+extract ClientStep --include proto::message::ACTIVE_SIZE --start-from crate::initial --start-from crate::again --opaque crate::_::offer --include core::bool::_::then_some \
   --start-from crate::_::new --start-from crate::_::open --start-from crate::_::ended --start-from crate::_::attached \
   --opaque crate::Factory --opaque crate::_::with_handler --opaque crate::_::set_max_continuation_bytes \
   --include proto::message::_::clone --include proto::limits::cap \
@@ -1917,7 +1923,7 @@ audit Screen V2.Client.Screen.{early,signal,split} Screen.{found,fields,hidden,h
 
 cp "$skill"/{Handshake,Reopen}.lean .
 audit Handshake V2.Client.Handshake.{restart,eligible,resume,zero} \
-  Handshake.{projection,initial,offered,welcome,updated,resume,failed,snapshot}
+  Handshake.{advertisedSize,projection,initial,offered,welcome,updated,resume,failed,snapshot}
 audit Reopen Handshake.{gate,retention,afterHeld,discarded,terminal,keep,submitted,wire,linked,recovery}
 
 cp "$skill/Interleave.lean" .
@@ -2038,13 +2044,16 @@ audit SettlementProof V2.Client.Settlement.{delivered,missing,parsed} \
 
 cp -R "$skill/CliLink" .
 cp "$skill/CliLinkProof.lean" .
-extract CliLink --start-from crate::delay --opaque core::time::Duration --start-from crate::next --start-from crate::retry --start-from crate::keyboard \
+extract CliLink --start-from crate::start --start-from crate::delay --opaque core::time::Duration --start-from crate::next --start-from crate::retry --start-from crate::keyboard \
+  --start-from crate::after --opaque crate::activity::Activity --opaque crate::activity::_::typed --opaque crate::activity::_::default \
+  --opaque crate::Observation --opaque crate::Opening --opaque crate::active_size --opaque proto::message::Welcome --include proto::message::_::eq --include proto::frame::_::eq \
+  --include core::option::_::get_or_insert --include core::bool::_::then_some \
   --start-from crate::resize --opaque crate::History --opaque proto::message::ErrorCode --opaque proto::message::Profile --opaque crate::Connecting --opaque crate::Receiver \
   --opaque crate::_::send --opaque crate::_::send_json --opaque crate::_::paint --opaque crate::open --start-from crate::turn \
   -- --crate-type lib --edition 2024 -A dead_code -Dwarnings --extern "proto=$proto" "${args[@]}" cli_link.rs
 translate CliLink TypesExternal Types FunsExternal Funs
-audit CliLinkProof V2.Client.CliLink.{difference,inactive,suppressed,again,ceiling,phases} \
-  CliLinkProof.{lost,reconnects,refused,connected,retry,detach,input,inputCount,resized,measured,report,viewportCount,opening,desync,rawInput,windowChange,delay,turn,failedConnect,failedOpen}
+audit CliLinkProof V2.Client.CliLink.{takeover,restart,outcomes,suppressed,again,ceiling,phases} \
+  CliLinkProof.{lost,reconnects,refused,connected,started,retry,detach,input,inputCount,resized,measured,report,viewportCount,attached,accepted,otherFrame,sameLink,firstOnly,recovery,opening,desync,rawInput,windowChange,delay,turn,failedConnect,failedOpen}
 
 cp -R "$skill/Greeting" .
 cp "$skill/GreetingProof.lean" .
@@ -2166,6 +2175,7 @@ cmp queue.rs "$repo/crates/client/src/queue.rs"
 cmp control.rs "$repo/crates/server/src/control.rs"
 cmp cli-main.rs "$repo/crates/clankermux/src/main.rs"
 cmp cli-attach.rs "$repo/crates/clankermux/src/attach.rs"
+cmp cli-activity.rs "$repo/crates/clankermux/src/attach/activity.rs"
 cmp server-lib.rs "$repo/crates/server/src/lib.rs"
 cmp server-pty.rs "$repo/crates/server/src/pty.rs"
 cmp server-connection.rs "$repo/crates/server/src/connection.rs"

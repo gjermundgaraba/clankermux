@@ -97,7 +97,7 @@ for src, slices in regions.items():
             context.update(src[end:start].encode() + b"\0")
             end = stop
     context.update(src[end:].encode() + b"\0")
-if context.hexdigest() != "3def4236357acd95a38af904b0e9f07f8b7b380989bcc8a29bf263abcef247fc":
+if context.hexdigest() != "23f9d3b7683082aa11dbc90c507f7950dda312158b5c75921b9e4cb500d10cc4":
     raise SystemExit("Review save timing, capture and metadata callers and projections: " + context.hexdigest())
 
 Path("parking.rs").write_text(f"""

@@ -14,7 +14,7 @@ def replace(s, old, new):
 
 
 cli = Path("cli-attach.rs").read_bytes().decode()
-if sha256(cli.encode()).hexdigest() != "cd728bf876302897c22106430dd813c8c0b158fa897484612fbc659fe3f33348":
+if sha256(cli.encode()).hexdigest() != "76d5c37b4d134f4c136a5de4ddd8231c5084d14196d500cd955a6b4a55d2a77d":
     raise SystemExit("Review Shell::apply, write_out, the continuation after LinkEvent::Frame, "
                      "window and input handling, and the retry loop including the carried backoff")
 src = Path("attachment.rs").read_bytes().decode()
@@ -49,8 +49,8 @@ for report in ("Resized", "Exited"):
 dispatch = get(cli, r"^                        Ok\(\(\)\) => \{\n                            if let Some\(outcome\).*?^                    continue;\n")
 dispatch = replace(dispatch, "break outcome;", "return Path::Stop(outcome);")
 dispatch = replace(dispatch, "break Outcome::Failed(err.to_string())", "return Path::Failed(err)")
-dispatch = replace(dispatch, "attachment = Attachment::new();\n                        link = Link::Down(reconnect(shell.opts.endpoint.clone()));",
-                   "return Path::Fresh;")
+fresh = get(dispatch, r"attachment = Attachment::new\(\);.*?^                    } else if attached \{.*?^                    }\n")
+dispatch = replace(dispatch, fresh, "return Path::Fresh;\n                    }\n")
 dispatch = replace(dispatch, "continue;", "Path::Remain")
 base = held[:held.index("struct Record")]
 base = replace(base, "struct Decoder<H> {", "struct Owned<T> { term: T }\nstruct Decoder<H> {")
@@ -86,6 +86,7 @@ attached = replace(attached, "Decoder::with_handler(H::default())", "create.with
 attached = replace(attached, ".set_max_continuation_bytes(self.continuation)",
                    ".set_max_continuation_bytes(self.continuation, create)")
 channel = get(cli, r"^const CHANNEL:.*?;\n")
+active = get(cli, r"^fn active_size\(.*?^}\n")
 login = get(cli, r"^    let resume = attachment.open.*?^}\n")
 login = replace(login, "conn.open(", "conn.offer(")
 Path("client_step.rs").write_text(
@@ -155,6 +156,13 @@ struct Connection { welcome: Welcome }
 impl Connection {
     fn offer(&self, _channel: u32, _request: &Open) -> (u32, Open) { unreachable!() }
 }
-""" + channel + """fn login<H: Handler + Default>(shell: &Login, attachment: &mut Attachment<H>, conn: &Connection) -> (u32, Open) {
+""" + channel + active + """fn login<H: Handler + Default>(automatic: bool, shell: &Login, attachment: &mut Attachment<H>, conn: &Connection) -> (u32, Open) {
 """ + login
 )
+with Path("client_step.rs").open("a") as out:
+    for name, caller in (("initial", "let frames ="), ("again", "link = match")):
+        call = get(cli, caller + r" open\((.*?), &shell, &mut attachment, &conn\)")
+        out.write(f"""fn {name}<H: Handler + Default>(shell: &Login, attachment: &mut Attachment<H>, conn: &Connection) -> (u32, Open) {{
+    login({call}, shell, attachment, conn)
+}}
+""")

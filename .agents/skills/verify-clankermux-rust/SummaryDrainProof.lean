@@ -406,6 +406,24 @@ theorem offer (s : Session) (source : Std.U64) (tail : Option DrainEvent) (r : R
   obtain ⟨out, sent, all⟩ := publish ⟨source, s.events, s.issued, tail⟩ r fits
   exact ⟨_, _, out, run, sent, rfl, value, by simp, all⟩
 
+theorem claim (s : Session) (source : Std.U64) (row : entry.proto.message.Session) (r : Registry) :
+    let events := s.events.val.map event
+    let tail := some (Event.SessionChanged row)
+    s.issued.val + count events tail ≤ Std.U64.max →
+      ∃ out next, summary_drain.claim r source s row true = ok (out, next) ∧
+        next.events.val = [] ∧ next.issued.val = s.issued.val + count events tail ∧
+        log out = log r ++ number source.val s.issued.val events ++
+          [.summary source.val next.issued.val (.SessionChanged row)] := by
+  intro events tail fits
+  obtain ⟨d, next, out, reserved, sent, _, advance, empty, trace⟩ :=
+    offer s source (some (.SessionChanged row)) r fits
+  refine ⟨out, next, ?_, empty, advance, ?_⟩
+  · simp [summary_drain.claim, changes, reserved, sent]
+  · rw [advance]; exact trace
+
+theorem unchanged (s : Session) (source : Std.U64) (row : entry.proto.message.Session) (r : Registry) :
+    summary_drain.claim r source s row false = ok (r, s) := by rfl
+
 namespace Example
 
 private def row (label : String) : entry.proto.message.Session :=

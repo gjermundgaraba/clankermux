@@ -30,6 +30,10 @@ def profile (p : proto.message.Profile) : V2.Size.Profile :=
     | .Light => .light
     | .Dark => .dark⟩
 
+def intent : proto.message.ViewportIntent → V2.Size.Intent
+  | .Follow => .follow
+  | .Claim => .claim
+
 def report (r : proto.message.Viewport) : V2.Size.Report :=
   ⟨dimensions r.size, r.size.cell_width.map UScalar.val, r.size.cell_height.map UScalar.val, r.profile.map profile⟩
 
@@ -184,7 +188,7 @@ theorem setPolicy (s : Session) (p : proto.message.SizePolicy)
 theorem recordViewport (a : Option Attachment) (d : proto.message.Size) :
     let out := a.map fun v => { v with viewport := some ⟨d.cols, d.rows⟩ }
     entry.size.record a d = ok (decide (out.map viewer ≠ a.map viewer), out) := by
-  rcases a with _ | ⟨id, _ | ⟨x, y⟩⟩ <;>
+  rcases a with _ | ⟨id, _ | ⟨x, y⟩, _⟩ <;>
     simp [entry.size.record, viewer, cells, core.cmp.PartialEq.ne.trait_default,
       core.cmp.PartialEq.ne.default, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
       proto.message.Cells.Insts.CoreCmpPartialEqCells.eq]
@@ -356,6 +360,31 @@ theorem exited (s : Session) (l : Live) (r : proto.message.Viewport) (src : Sour
   · simp [Session.apply_report, live, h, core.option.Option.take, wasRecorded,
       core.option.Option.is_some]
 
+theorem recorded (s : V2.Size.State) (id : Std.U64) (d : entry.proto.message.Size)
+    (a : Option Attachment) (left right : List V2.Size.Viewer)
+    (rows : s.viewers = left ++ (a.map viewer).toList ++ right)
+    (same : ∀ v ∈ a, v.id = id) (onlyId : id.val ∉ (left ++ right).map V2.Size.Viewer.id) :
+    let next := s.record id.val (dimensions d)
+    let updated := a.map fun v => {v with viewport := some ⟨d.cols, d.rows⟩}
+    next.viewers = left ++ (updated.map viewer).toList ++ right ∧
+      entry.size.record a d = ok (decide (next.viewers ≠ s.viewers), updated) := by
+  intro next updated
+  simp only [List.map_append, List.mem_append, not_or] at onlyId
+  have absent (xs : List V2.Size.Viewer) (miss : id.val ∉ xs.map V2.Size.Viewer.id) :
+      xs.map (fun a => if a.id = id.val then {a with viewport := some (dimensions d)} else a) = xs := by
+    conv => rhs; rw [← List.map_id xs]
+    apply List.map_congr_left
+    intro a member
+    exact ite_eq_right (fun eq => miss (List.mem_map.mpr ⟨a, member, eq⟩))
+  have result : next.viewers = left ++ (updated.map viewer).toList ++ right := by
+    simp only [next, V2.Size.State.record, rows, List.map_append, absent left onlyId.1, absent right onlyId.2]
+    cases a with
+    | none => rfl
+    | some v => simp [updated, viewer, cells, dimensions, same v rfl]
+  refine ⟨result, ?_⟩
+  rw [recordViewport, result, rows]
+  cases a <;> simp [updated]
+
 theorem submitted (s : V2.Size.State) (l : Live) (id : Std.U64) (a : Option Attachment)
     (input : proto.message.Viewport) (left right : List V2.Size.Viewer)
     (found : s.viewers = left ++ (a.map viewer).toList ++ right)
@@ -369,22 +398,12 @@ theorem submitted (s : V2.Size.State) (l : Live) (id : Std.U64) (a : Option Atta
       next = ⟨{s with viewers := left ++ (updated.map viewer).toList ++ right}, some (pending p), true⟩ := by
   intro w
   dsimp only
-  let updated := a.map fun v => {v with viewport := some ⟨input.size.cols, input.size.rows⟩}
-  let dirty := decide (updated.map viewer ≠ a.map viewer)
+  obtain ⟨rows, stored⟩ := recorded s id input.size a left right found matchId unique
+  let dirty := decide ((s.record id.val (dimensions input.size)).viewers ≠ s.viewers)
   obtain ⟨p, queued, merged⟩ := coalesced l id input dirty
-  refine ⟨dirty, updated, p, recordViewport a input.size, queued, ?_⟩
-  have unchanged (xs : List V2.Size.Viewer) (miss : id.val ∉ xs.map V2.Size.Viewer.id) :
-      (xs.map fun v => if v.id = id.val then {v with viewport := some (dimensions input.size)} else v) =
-        xs := by
-    exact List.map_congr_left (fun v hv => ite_eq_right
-      (show v.id ≠ id.val from fun h => miss (List.mem_map.mpr ⟨v, hv, h⟩))) |>.trans (List.map_id _)
-  simp only [List.map_append, List.mem_append, not_or] at unique
-  have keep := unchanged left unique.1
-  have keep' := unchanged right unique.2
-  rw [merged]
-  simp only [V2.Size.Window.submit, w, V2.Size.State.record, found, List.map_append, report, keep, keep']
-  rcases a with _ | ⟨v, _ | d⟩ <;> simp at matchId <;>
-    simp [dirty, updated, viewer, dimensions, cells, matchId]
+  refine ⟨dirty, _, p, stored, queued, ?_⟩
+  rw [merged, ← rows]
+  rfl
 
 theorem delayed (s : Session) (l : Live) (p : Pending) (h : l.pending = some p)
     (active : s.exited_at = none) (fresh : s.trace.target = none) :

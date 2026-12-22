@@ -1,3 +1,4 @@
+from hashlib import sha256
 from pathlib import Path
 import re
 
@@ -13,6 +14,9 @@ def replace(source, before, after):
 
 
 cli = Path("cli-attach.rs").read_bytes().decode()
+activity = Path("cli-activity.rs").read_bytes()
+if sha256(activity).hexdigest() != "11bb6d194a9dee03e7bab1d0d53b688a0d1d31946a87b2d71bbfa6f5f923028a":
+    raise SystemExit("Review the supplied Activity::typed observation and rerun the split-input tests")
 client = Path("connection.rs").read_bytes().decode()
 errors = get(client, r"^pub enum Error \{.*?^}\n")
 errors = replace(errors, "Arc<io::Error>", "usize")
@@ -25,8 +29,21 @@ viewport = replace(viewport, "outer_size()", "outer_size(ws)")
 viewport = replace(viewport, "shell.paint(attachment.term())", "shell.paint()")
 keyboard = get(cli, r"^        let \(bytes, detach\) = match keys \{.*?^        if detach \{.*?^        }\n")
 keyboard = replace(keyboard, "break Outcome::Shortcut", "return true")
+keyboard = replace(keyboard, "shell.input(&link,", "shell.input(link,")
+methods = get(cli, r"^    fn attached\(.*?^    fn input\(.*?^    }\n")
+methods = methods.replace("link: &Link", "link: &mut Link")
+methods = replace(methods, "self.activity.typed(bytes)", "self.activity.typed(bytes, &self.observe)")
+report = get(cli, r"^fn report\(.*?^}\n")
+report = replace(report, "conn: &Connection", "conn: &mut Connection")
+attached = get(cli, r"^                    let attached = .*?;\n")
+attached = replace(attached, "frame.header.frame_type", "kind")
+after = get(cli, r"^                    if shell.reopen \{.*?^                    }\n")
+after = replace(after, "                        attachment = Attachment::new();\n", "")
+after = replace(after, "link = Link::Down(reconnect(shell.opts.endpoint.clone()));", "return true;")
+after = replace(after, "shell.attached(&link, attachment.session.as_ref())", "shell.attached(link, session)")
 lost = get(cli, r"^                LinkEvent::Lost\(Some.*?^                }\n            },")
-lost = replace(lost, "open(&shell, &mut attachment, &conn)", "open(&conn)")
+lost = replace(lost, "&shell, &mut attachment, &conn", "shell, &conn")
+lost = replace(lost, "outer_size()", "outer_size(ws)")
 lost = replace(lost, "            },", "")
 lost = lost.replace("break Outcome::Failed(err.to_string())", "return Path::Failed(err)")
 lost = replace(lost, "link = Link::Down(reconnect(shell.opts.endpoint.clone()));\n                    continue;",
@@ -41,22 +58,37 @@ retry = replace(retry, "return Ok(conn)", "Some(Ok(conn))")
 retry = replace(retry, "return Err(err)", "Some(Err(err))")
 retry = replace(retry, "Err(_) => {}", "Err(_) => None,")
 prefixes = """
-use proto::{ErrorMessage, FrameType, Size, Viewport};
+use proto::{ErrorMessage, FrameType, Size, SizePolicy, Viewport, ViewportIntent, Welcome};
 #[derive(Clone,Copy)]
 struct Dimensions { ws_col:u16, ws_row:u16, ws_xpixel:u16, ws_ypixel:u16 }
 """ + errors + get(cli, r"^const CHANNEL:.*?;\n") + """
 struct History<T>(Vec<T>);
 enum Attempt { Input(FrameType,u32,Vec<u8>), Viewport(FrameType,u32,Viewport) }
+struct Opening<S,T>(S,T);
 struct Connection {
-    key: usize,
-    opening: Result<Receiver,Error>,
+    welcome: Welcome,
+    opening: Opening<Size,Result<Receiver,Error>>,
+    report_result: Result<(),Error>,
     send_result: Result<(),Error>,
     calls: History<Attempt>,
 }
 struct Connecting;
 struct Receiver;
 struct Options { read_only: bool }
-struct Shell { opts: Options, outer: Size, painted: Option<Size> }
+struct Session { status: proto::Status, size: proto::SizeInfo }
+struct Observation;
+mod activity {
+    pub struct Activity;
+    impl Activity {
+        pub fn default() -> Self { unreachable!() }
+        pub fn typed(&mut self, _: &[u8], _: &super::Observation) -> bool { unreachable!() }
+    }
+}
+struct Shell {
+    opts: Options, outer: Size, disconnected_at: Option<Size>,
+    activity: activity::Activity, observe: Observation, reopen: bool, painted: Option<Size>,
+}
+fn active_size(_: &Connection) -> bool { unreachable!() }
 impl Shell { fn paint(&mut self) { unreachable!() } }
 impl Connection {
     fn send(&mut self, _: FrameType, _: u32, _: &[u8]) -> Result<(),Error> { unreachable!() }
@@ -65,16 +97,19 @@ impl Connection {
 enum Link { Up { conn: Connection, frames: Receiver }, Down(Connecting) }
 enum LinkEvent { Lost(Option<Error>), Connected(Connection), Refused(Error) }
 enum Path { Up { conn: Connection, frames: Receiver }, Down, Failed(Error) }
-fn open(_: &Connection) -> Result<Receiver,Error> { unreachable!() }
+fn open(_: bool, _: &Shell, _: &Connection) -> Result<Receiver,Error> { unreachable!() }
 """
-code = prefixes + size + get(cli, r"^enum Keys \{.*?^}\n") + """
+code = prefixes + size + report + "impl Shell {\n" + methods + "}\n" + get(cli, r"^enum Keys \{.*?^}\n") + """
 fn resize(mut shell: Shell, link: &mut Link, ws: Option<Dimensions>) -> Shell {
 """ + viewport + """    shell
 }
-fn keyboard(shell: Shell, link: &mut Link, keys: Keys) -> bool {
+fn keyboard(shell: &mut Shell, link: &mut Link, keys: Keys) -> bool {
 """ + keyboard + """    false
 }
-fn next(event: LinkEvent) -> Path {
+fn after(shell: &mut Shell, link: &mut Link, kind: FrameType, session: Option<&Session>) -> bool {
+""" + attached + after + """    false
+}
+fn next(event: LinkEvent, shell: &mut Shell, ws: Option<Dimensions>) -> Path {
     match event {
 """ + lost + """    }
 }
@@ -105,4 +140,19 @@ turn = replace(turn, "crate::connect(&endpoint).await", "attempt")
 turn = replace(turn, "return Ok(conn)", "return (sleep, RetryOutcome::Done(Ok(conn)))")
 turn = replace(turn, "return Err(err)", "return (sleep, RetryOutcome::Done(Err(err)))")
 turn = replace(turn, "    })\n}\n", "    (sleep, RetryOutcome::Again(backoff))\n}\n")
-Path("cli_link.rs").write_text(code + turn)
+new = get(cli, r"^    fn new\(opts: Options, outer: Size\).*?^    }\n")
+new = replace(new, "outer: Size)", "outer: Size, observe: Observation)")
+new = replace(new, """            repaint_at: None,
+            pending: Vec::new(),
+            keys_at: None,
+            armed: None,""", "            painted: None, observe,")
+initial = get(cli, r"^    let mut shell = Shell::new\(.*?^    let frames = open\(.*?;\n")
+initial = replace(initial, "let mut shell", "let shell")
+initial = replace(initial, "outer_size()", "outer_size(ws), observe")
+initial = replace(initial, "    let mut attachment = Attachment::new();\n", "")
+initial = replace(initial, "&shell, &mut attachment, &conn)?", "&shell, conn)")
+start = "impl Shell {\n" + new + "}\n" + """
+fn start(opts: Options, ws: Option<Dimensions>, observe: Observation, conn: &Connection)
+    -> (Shell, Result<Receiver, Error>) {
+""" + initial + "    (shell, frames)\n}\n"
+Path("cli_link.rs").write_text(code + turn + start)

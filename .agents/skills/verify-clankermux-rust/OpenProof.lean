@@ -98,8 +98,8 @@ def reflects (o : opening.Effects) (id : Std.U64) (e : Effect) : Prop :=
   | .none, [] => True
   | .profile p, [.Profile q] => p = profile q
   | .report d p, [.Record j recorded, .Report applied (.Attachment k)] =>
-    j = id ∧ k = id ∧ Sizing.report ⟨recorded, none⟩ = ⟨d.dimensions, d.cellWidth, d.cellHeight, none⟩ ∧
-    Sizing.report applied = ⟨d.dimensions, d.cellWidth, d.cellHeight, p⟩
+    j = id ∧ k = id ∧ Sizing.report ⟨recorded, none, none⟩ = ⟨d.dimensions, d.cellWidth, d.cellHeight, none⟩ ∧
+    applied.intent = none ∧ Sizing.report applied = ⟨d.dimensions, d.cellWidth, d.cellHeight, p⟩
   | _, _ => False
 
 theorem initial (r : Open) (running : Bool) (id : Std.U64) :

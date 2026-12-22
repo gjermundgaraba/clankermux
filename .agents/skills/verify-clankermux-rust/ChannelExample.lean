@@ -117,7 +117,7 @@ theorem rejected (registry : gate.Registry) (engine : String) (active hasPty : B
   exact ⟨_, _, _, _, _, first, number, selected, exactBytes, queued, conv, written,
     fun w valid => (Budget.contexts w 7#u32 0#i64 .NotRunning message valid).2.2⟩
 
-def viewport : entry.proto.message.Viewport := ⟨⟨42#u16, 13#u16, none, none⟩, none⟩
+def viewport : entry.proto.message.Viewport := ⟨⟨42#u16, 13#u16, none, none⟩, none, none⟩
 
 def json : Slice Std.U8 :=
   .from [123#u8, 34#u8, 99#u8, 111#u8, 108#u8, 115#u8, 34#u8, 58#u8, 52#u8, 50#u8, 44#u8, 34#u8, 114#u8, 111#u8, 119#u8, 115#u8, 34#u8, 58#u8, 49#u8, 51#u8, 125#u8] (by scalar_tac)
@@ -129,8 +129,8 @@ def packet : Slice Std.U8 :=
 
 def locked (armed : Bool) : entry.size.Session :=
   ⟨⟨⟨80#u16, 24#u16, none, none⟩, none, none, false, false⟩, none,
-    .Live ⟨if armed then some ⟨⟨⟨90#u16, 20#u16, some 10#u32, none⟩, none⟩, 3#u64, true⟩ else none, armed⟩,
-    .from [⟨3#u64, if armed then some ⟨90#u16, 20#u16⟩ else none⟩, ⟨13#u64, none⟩]
+    .Live ⟨if armed then some ⟨⟨⟨90#u16, 20#u16, some 10#u32, none⟩, none, none⟩, 3#u64, true⟩ else none, armed⟩,
+    .from [⟨3#u64, if armed then some ⟨90#u16, 20#u16⟩ else none, false⟩, ⟨13#u64, none, false⟩]
       (by scalar_tac), .Latest, none⟩
 
 theorem resized (registry : gate.Registry) (engine : String) (room : 21 ≤ registry.config.limits.max_frame.val)
@@ -145,7 +145,7 @@ theorem resized (registry : gate.Registry) (engine : String) (room : 21 ≤ regi
       view c c (7#u32) (decodeBytes json) true = ok (.Report session id viewport) ∧
       id.val = 13 ∧ session.id = sessionId ∧
       Submission.find (locked armed).attached.val id = ok selected ∧
-      entry.size.submit (locked armed) selected id viewport false = ok (next, updated, !armed) ∧
+      entry.size.submit (locked armed) selected id viewport false = ok (false, next, updated, !armed) ∧
       updated.map Sizing.viewer = some ⟨13, some ⟨42, 13⟩⟩ ∧
       next.body = .Live ⟨some p, true⟩ ∧
       Sizing.pending p = ⟨13, ⟨⟨42, 13⟩, (if armed then some 10 else none), none, none⟩, true⟩ := by
@@ -153,7 +153,7 @@ theorem resized (registry : gate.Registry) (engine : String) (room : 21 ≤ regi
   obtain ⟨h, g, parsed, _, converted, routed⟩ :=
     encoded c rfl true (7#u32) (21#u32) (by decide) packet json rfl rfl room (fun _ => control)
   obtain ⟨_, out, _, _, checked, applied⟩ :=
-    coalesced c c (7#u32) viewport (by decide) rfl 13 sessionId (by
+    delivery c c (7#u32) viewport (by decide) rfl 13 sessionId (by
       simp [c, channel, Rendezvous.slot, Admission.handle, V2.Access.channelWrite])
       (fun _ => sampled 2 (41#u64) (some 38#u64)) (fun _ => locked armed)
       (by simp [Submission.clean, locked])
@@ -165,14 +165,14 @@ theorem resized (registry : gate.Registry) (engine : String) (room : 21 ≤ regi
   have exactId : id = 13#u64 := UScalar.eq_of_val_eq number
   subst id out
   have pending := congrArg (fun x => x.1.pending) final
-  have scheduled := congrArg Prod.snd final
+  have scheduled := congrArg (fun x => x.2.1) final
   change (!armed) = schedule at scheduled
   subst schedule
   refine ⟨_, _, _, _, selected, updated, next, p, parsed, converted, routed, checked, number, sid, found,
     submitted, ?_, by rw [after], ?_⟩
-  have selectedEq : selected = some ⟨13#u64, none⟩ := by
+  have selectedEq : selected = some ⟨13#u64, none, false⟩ := by
     simp [Submission.find, locked, List.findM?, entry.size.selected] at found
-    change ok (some (entry.size.Attachment.mk 13#u64 none)) = ok selected at found
+    change ok (some (entry.size.Attachment.mk 13#u64 none false)) = ok selected at found
     rw [ok.injEq] at found
     exact found.symm
   · rw [changed, selectedEq]

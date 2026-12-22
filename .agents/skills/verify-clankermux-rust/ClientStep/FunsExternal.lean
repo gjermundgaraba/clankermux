@@ -8,6 +8,12 @@ public import Plain.Funs
 open Aeneas Aeneas.Std Result
 namespace client_step
 
+abbrev alloc.string.String.Insts.CoreCmpPartialEqStr.eq :=
+  _root_.alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq
+def alloc.string.String.Insts.CoreCmpPartialEqStr.ne (s : String) (t : Str) := do
+  let same ← alloc.string.String.Insts.CoreCmpPartialEqStr.eq s t
+  ok (!same)
+
 def code : gate.proto.message.ErrorCode → proto.message.ErrorCode
   | .ProtocolError => .ProtocolError
   | .VersionMismatch => .VersionMismatch

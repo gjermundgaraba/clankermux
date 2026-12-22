@@ -54,7 +54,7 @@ reviewed = {
     ("session.rs", "resize_to"): "&mutself.body .stream.add_marker",
     ("session.rs", "set_profile"): "&mutself.body",
     ("session.rs", "end"): ".exited_at= .exit= .live_mut() .live_mut() .stream.add_marker",
-    ("session.rs", "report_coalesced"): ".live_mut() .live_mut()",
+    ("session.rs", "report_viewport"): ".live_mut() .live_mut()",
     ("runner.rs", "wait"): ".live_mut()",
 }
 found = {}
@@ -84,6 +84,8 @@ guard = "    let mut s = session.lock().unwrap();\n"
 resize = between(between(control, "fn resize(", "\n}\n"), guard, "    let changed = changed.then(").removeprefix(guard)
 edit = "    let ((), reply) = registry.edit_metadata(&p.session, |s| {\n"
 label = between(control, edit, "        ((), true, Some(s.to_proto(false)))").removeprefix(edit)
+claim = between(session, "    let recorded = s.record_viewport(from, &report.size);", "            let changed = s.to_proto(false);")
+claim = replace(claim, "    if let ReportAction::Apply = action {\n        if ", "    ").removesuffix(" {\n")
 queue = between(session, "    live.pending = Some(match", "    if live.timer_running {")
 wake = between(session, "                live.timer_running = false;", "            });")
 tick = between(session, "            let changed = pending", "                .then(")
@@ -186,6 +188,11 @@ pub fn submit(s: &mut Session, from: u64, report: Viewport) {
     let recorded = s.record_viewport(from, &report.size);
     let Some(live) = s.live_mut() else { return; };
     queue(live, from, report, recorded);
+}
+pub fn claim(s: &mut Session, from: u64, report: Viewport) -> bool {
+"""
+    + claim
+    + """
 }
 fn wake(live: &mut Live) -> Option<Pending> {
 """

@@ -36,7 +36,7 @@ structure Welcome where
 
 def welcome (a : Authority) (server : Server) : Welcome :=
   ⟨protocolVersion, ⟨"clankermux", server.version⟩, server.engine, server.incarnation,
-    if a.scope.isSome then ["session-scoped"] else [], server.limits⟩
+    if a.scope.isSome then ["session-scoped", "active-size"] else ["active-size"], server.limits⟩
 
 inductive Stage where
   | awaiting
@@ -87,7 +87,8 @@ def onRequest (a : Authority) (here : List Access.OpenHandle)
 
 theorem scopeAdvertised (a : Authority) (s : Server) :
     "session-scoped" ∈ (welcome a s).capabilities ↔ a.scope.isSome := by
-  simp [welcome]
+  have diff : "session-scoped" ≠ "active-size" := by decide
+  cases h : a.scope <;> simp [welcome, h, diff]
 
 theorem versionFirst (a : Authority) (s : Server) (fields : List (String × Json))
     (decoded : Option Hello)

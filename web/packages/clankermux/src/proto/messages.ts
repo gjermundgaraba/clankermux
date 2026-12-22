@@ -164,10 +164,7 @@ export interface AttachmentInfo {
    */
   client: Peer;
   read_only: boolean;
-  /**
-   * Its latest viewport report, in `OPEN` or `VIEWPORT`; absent until it makes
-   * one.
-   */
+  /** Its latest accepted viewport report, in `OPEN` or `VIEWPORT`. */
   viewport?: Cells;
   /** When it opened, RFC 3339. */
   since: string;
@@ -828,7 +825,7 @@ export interface SizeInfo {
 
 /** How a session's size follows its attachments' viewport reports. */
 export type SizePolicy =
-  /** The most recent report wins. */
+  /** The most recent accepted report wins. */
   | "latest"
   /** The smallest columns and rows among the attachments' reports. */
   | "smallest"
@@ -953,14 +950,20 @@ export type Until = {
   quiet_ms?: number;
 } & ({ exited: true } | { output: OutputMatch } | { status: StatusMatch } | { prompt: true } | { quiet_ms: number });
 
-/** The `VIEWPORT` payload: a size and a profile in one flat object. */
+/**
+ * The `VIEWPORT` payload. Omit `intent` unless WELCOME advertises
+ * `active-size`.
+ */
 export interface Viewport {
   cols: number;
   rows: number;
   cell_width?: number;
   cell_height?: number;
   profile?: Profile;
+  intent?: ViewportIntent;
 }
+
+export type ViewportIntent = "follow" | "claim";
 
 export interface WaitParams {
   /** The session's id. */

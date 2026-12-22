@@ -19,7 +19,7 @@ def project (s : pages.Session) (resized : Bool) : size.Session :=
    match s.body with
    | .Live _ => .Live ⟨none, false⟩
    | .Parked _ => .Parked (),
-   .from (s.attached.val.map (fun a => ⟨a.id, a.viewport⟩)) (by simp),
+   .from (s.attached.val.map (fun a => ⟨a.id, a.viewport, a.read_only⟩)) (by simp),
    s.size_policy, s.size_owner⟩
 
 def observe (s : pages.Session) : activation.Session :=

@@ -211,7 +211,7 @@ for name in files:
         context.update(sources[name][offset:start].encode())
         offset = end
     context.update(sources[name][offset:].encode())
-if context.hexdigest() != "b9dc338673d76eaf485542fd4f380c486a8b16a15ac55d5d6a5720de4dc35357":
+if context.hexdigest() != "d6b43a0b8aa294d80409a7e9ae3bafa8bc489701b85213deb1d10d8cfd8e440a":
     raise SystemExit("Review registry, runner, session and control context for pages and metadata edits")
 Path("pages.rs").write_text(out)
 visit = """use runner::Entry;

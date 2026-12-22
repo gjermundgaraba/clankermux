@@ -20,20 +20,40 @@ def outer : Option Window → Size.Report
 
 def writable (connected readOnly : Bool) := connected && !readOnly
 
-def viewport (connected readOnly : Bool) (w : Option Window) :=
-  if writable connected readOnly then some (outer w) else none
+def advertised (ids : List String) := decide ("active-size" ∈ ids)
 
-def active (policy : Size.Policy) (inUse connected readOnly : Bool) (w : Option Window) :=
-  if policy = .latest ∧ !inUse then none else viewport connected readOnly w
+def offerSize (automatic negotiated readOnly : Bool) :=
+  !readOnly && !(automatic && negotiated)
 
-theorem difference (policy : Size.Policy) (inUse connected readOnly : Bool) (w : Option Window) :
-    active policy inUse connected readOnly w ≠ viewport connected readOnly w ↔
-      policy = .latest ∧ inUse = false ∧ writable connected readOnly := by
-  cases policy <;> cases inUse <;> simp [active,viewport]
+inductive Update where
+  | silent | legacy | follow
+  deriving DecidableEq
 
-theorem inactive (w : Option Window) :
-    active .latest false true false w = none ∧ viewport true false w = some (outer w) := by
-  simp [active,viewport,writable]
+def viewport (connected readOnly negotiated pending : Bool) : Update :=
+  if !writable connected readOnly then .silent
+  else if !negotiated then .legacy
+  else if pending then .silent else .follow
+
+def restored (connected readOnly negotiated : Bool) (previous : Option Size.Report)
+    (now : Size.Report) (running : Option Size.Policy) : Update :=
+  match previous, running with
+  | some before, some policy =>
+    if writable connected readOnly && negotiated && (policy != .latest || before != now)
+    then .follow else .silent
+  | _, _ => .silent
+
+theorem takeover (readOnly : Bool) :
+    offerSize false true readOnly = !readOnly ∧ offerSize true true readOnly = false ∧
+    offerSize true false readOnly = !readOnly := by
+  cases readOnly <;> decide
+
+theorem restart (w : Size.Report) :
+    restored true false true (some w) w (some .latest) = .silent ∧
+    restored true false true (some w) w (some .smallest) = .follow ∧
+    restored true false true (some w) w (some .fixed) = .follow ∧
+    viewport true false true true = .silent ∧ viewport true false true false = .follow ∧
+    viewport true false false true = .legacy := by
+  simp [restored,viewport,writable]
 
 def send (connected readOnly : Bool) (length : Nat) :=
   writable connected readOnly && length != 0
@@ -41,6 +61,29 @@ def send (connected readOnly : Bool) (length : Nat) :=
 theorem suppressed (n : Nat) :
     send true true n = false ∧ send false false n = false ∧ send true false 0 = false := by
   simp [send,writable]
+
+inductive Batch where
+  | quiet
+  | input (queued : Bool)
+  | claimed (queued : Bool)
+  | claimOnly
+  deriving DecidableEq
+
+def batch (connected readOnly : Bool) (length : Nat)
+    (negotiated typed claimOk inputOk : Bool) : Batch :=
+  if !send connected readOnly length then .quiet
+  else if negotiated && typed then
+    if claimOk then .claimed inputOk else .claimOnly
+  else .input inputOk
+
+theorem outcomes :
+    batch true true 1 true true true true = .quiet ∧
+    batch true false 1 false true true true = .input true ∧
+    batch true false 1 true false true true = .input true ∧
+    batch true false 1 true true false true = .claimOnly ∧
+    batch true false 1 true true true false = .claimed false ∧
+    batch true false 1 true true true true = .claimed true := by
+  decide
 
 inductive Failure where
   | io | protocol | desync | server | closed

@@ -31,7 +31,7 @@ binding = one(control, r"^    let (\(\w+, \w+\)) = oneshot::channel\(\);\n    s\
 awaited = one(control, r"^        if (\w+)\.await\.is_err\(\) \{")
 handoff = one(control, r"^    s\.queue_input\(([^\n]+)\)\?;$")
 digest = sha256("\0".join([deny, data, view, end, binding, handoff, awaited]).encode()).hexdigest()
-if digest != "7978a72edfd51766eeb1a5de6812833db508d19c89f6df329d16e08028a21bcf":
+if digest != "ac3682bedc4c1040989c7524a79eb2a6fbddd15b7700fe0f9bb523ddff056356":
     raise SystemExit("Review channel dispatch, selected attachment and send handoff: " + digest)
 
 deny = body(deny).replace("self.writer\n            .error(", "Next::Error(")
@@ -52,7 +52,7 @@ first = re.sub(r"self\.end\(\s+([^,]+),\s+(ErrorCode::\w+),.*?\);\n             
 last = last.replace("self.end(channel, code, message);\n            return;", "return Next::End(channel, code);")
 last = last.replace("(code, message)", "(code, _)").replace("session.lock().unwrap().running()", "running")
 last = last.replace("self.writer.error(channel, code, message);\n            return;", "return Next::Error(channel, code);")
-last = last.replace("session::report_coalesced(&self.registry, &session, id, viewport);",
+last = last.replace("session::report_viewport(&self.registry, &session, id, viewport);",
                     "Next::Report(session, id, viewport)")
 end = body(end).replace("h.end(code, message.clone())", "sending").replace("|h|", "|_|")
 end = end.replace("self.writer.error(channel, code, message);", "return Some((channel, code));")
@@ -110,25 +110,40 @@ fn handoff(bytes: Vec<u8>, endpoints: (oneshot::Sender<()>, oneshot::Receiver<()
 """)
 
 source = Path("session.rs").read_text()
+live = one(source, r"^    pub fn live\(.*?^    }\n")
 live_mut = one(source, r"^    pub fn live_mut\(.*?^    }\n")
 record = one(source, r"^    pub fn record_viewport\(.*?^    }\n")
-submit = one(source, r"^pub fn report_coalesced\(.*?^    drop\(s\);\n")
-digest = sha256((live_mut + record + submit).encode()).hexdigest()
-if digest != "ab57f612fc641f45b4d24dde12ff3083bc8a46ee26319d449ff3c1a3f622bc4d":
-    raise SystemExit("Review VIEWPORT attachment and coalescing path: " + digest)
+action = one(source, r"^enum ReportAction \{.*?^impl Session \{.*?^}\n")
+submit = one(source, r"^pub fn report_viewport\(.*?^    drop\(s\);\n")
+digest = sha256((live + live_mut + record + action + submit).encode()).hexdigest()
+if digest != "26fe66c1c3a5ebb84bf652167bc3606a87dedcf683e893e01b04563c4d68c183":
+    raise SystemExit("Review VIEWPORT eligibility, attachment, application and coalescing: " + digest)
 
+eligible = one(action, r"let eligible = (match self.size_owner \{.*?^                \});")
+action = action.replace(eligible, "self.eligible(from)")
 select = one(record, r"\.find\(\|a\| ([^\n]+)\) \{")
 _, submit = submit.split("    let mut s = session.lock().unwrap();\n")
 submit, _ = submit.split("    live.pending = Some(")
 submit = submit.replace("s.record_viewport(from, &report.size)", "record(found, &report.size)")
+publish = """            let changed = s.to_proto(false);
+            let events = s.changes(session, Some(changed));
+            drop(s);
+            events.publish(registry);"""
+if submit.count(publish) != 1:
+    raise SystemExit("Review immediate VIEWPORT summary capture, reservation, unlock and publication")
+submit = submit.replace(publish, "            return true;").replace("return;", "return false;")
 size = Path("size.rs")
 size.write_text(size.read_text() + f"""
+use proto::ViewportIntent;
+{action}
 impl Session {{
-{live_mut}}}
+    fn eligible(&self, from: u64) -> bool {{ {eligible} }}
+{live}{live_mut}}}
 
 fn selected(a: &Attachment, id: u64) -> bool {{ {select} }}
 
-fn submit(s: &mut Session, found: Option<&mut Attachment>, from: u64, report: Viewport, schedule: &mut bool) {{
+fn submit(s: &mut Session, found: Option<&mut Attachment>, from: u64, report: Viewport, schedule: &mut bool) -> bool {{
 {submit}    queue(live, from, report, recorded, schedule);
+    false
 }}
 """)

@@ -250,4 +250,95 @@ theorem twoMarkers :
     (Resize.mk none none none).apply s = none ∧
     (Resize.mk none (some 0) none).apply s = none := by decide
 
+inductive Intent where
+  | follow | claim
+  deriving DecidableEq, Repr
+
+inductive Decision where
+  | ignore | delay | immediate
+  deriving DecidableEq, Repr
+
+def mayFollow (writers : List Nat) (owner pending : Option Nat) (id : Nat) : Bool :=
+  (owner == some id || (owner.isNone && writers.all (· == id))) &&
+    pending.all (· == id)
+
+def decideReport (policy : Policy) (writers : List Nat) (owner pending : Option Nat)
+    (live : Bool) (id : Nat) : Option Intent → Decision
+  | none => .delay
+  | some intent =>
+    if id ∉ writers then .ignore
+    else if policy ≠ .latest then .delay
+    else match intent with
+      | .claim => .immediate
+      | .follow => if live && mayFollow writers owner pending id then .delay else .ignore
+
+def Window.plan (w : Window) (writers : List Nat) (id : Nat) (intent : Option Intent) :=
+  decideReport w.state.policy writers w.state.owner (w.pending.map Pending.id) true id intent
+
+def Window.claim (w : Window) (id : Nat) (r : Report) (running resized : Bool) : Window × Bool :=
+  let recorded := w.state.record id r.dimensions
+  let target := if running then recorded.select (.viewer id) r.dimensions else recorded
+  let changed := decide (recorded.viewers ≠ w.state.viewers) || w.pending.any Pending.recorded ||
+    (running && (resized || decide (target.owner ≠ w.state.owner)))
+  (⟨target, none, w.armed⟩, changed)
+
+def Window.receive (w : Window) (writers : List Nat) (id : Nat) (intent : Option Intent)
+    (r : Report) (running resized : Bool) : Window × Bool × Bool :=
+  match w.plan writers id intent with
+  | .ignore => (w, false, false)
+  | .delay => let (next, arm) := w.submit id r; (next, arm, false)
+  | .immediate => let (next, send) := w.claim id r running resized; (next, false, send)
+
+theorem follow (w : Window) (writers : List Nat) (id : Nat) (latest : w.state.policy = .latest) :
+    w.plan writers id (some .follow) = .delay ↔
+      id ∈ writers ∧ (w.state.owner = some id ∨ (w.state.owner = none ∧ ∀ k ∈ writers, k = id)) ∧
+        ∀ p ∈ w.pending, p.id = id := by
+  cases h : w.pending <;> simp [Window.plan, decideReport, latest, mayFollow, h] <;> grind
+
+theorem blocked (w : Window) (writers : List Nat) (id : Nat) (r : Report) (running resized : Bool)
+    (latest : w.state.policy = .latest) (other : ∃ p ∈ w.pending, p.id ≠ id) :
+    w.receive writers id (some .follow) r running resized = (w, false, false) := by
+  obtain ⟨p, hp, different⟩ := other
+  change w.pending = some p at hp
+  simp [Window.receive, Window.plan, decideReport, latest, mayFollow, hp, different]
+
+theorem immediate (w : Window) (writers : List Nat) (id : Nat) (r : Report) (running resized : Bool)
+    (latest : w.state.policy = .latest) (writer : id ∈ writers) :
+    w.receive writers id (some .claim) r running resized =
+      ((w.claim id r running resized).1, false, (w.claim id r running resized).2) := by
+  simp [Window.receive, Window.plan, decideReport, latest, writer]
+
+theorem ordinary (w : Window) (writers : List Nat) (id : Nat) (intent : Intent) (r : Report)
+    (running resized : Bool) (policy : w.state.policy ≠ .latest) (writer : id ∈ writers) :
+    w.receive writers id (some intent) r running resized = w.receive writers id none r running resized := by
+  simp [Window.receive, Window.plan, decideReport, policy, writer]
+
+theorem drag :
+    let small : Dimensions := ⟨80, 24⟩
+    let large : Dimensions := ⟨110, 32⟩
+    let r : Report := ⟨large, none, none, none⟩
+    let clients : List Viewer := [⟨1, some small⟩, ⟨2, none⟩]
+    let w : Window := ⟨⟨small, .latest, clients, none⟩, none, false⟩
+    let queued : Window := ⟨{w.state with viewers := [⟨1, some large⟩, ⟨2, none⟩]}, some ⟨1, r, true⟩, true⟩
+    let owned : Window := {w with state.owner := some 1}
+    let next : Window := {queued with state.owner := some 1}
+    owned.receive [1, 2] 1 (some .follow) r true false = (next, true, false) ∧
+      w.receive [1] 1 (some .follow) r true false = (queued, true, false) ∧
+      w.receive [1, 2] 1 (some .follow) r true false = (w, false, false) ∧
+      queued.wake true = (⟨{next.state with current := large}, none, false⟩, [large]) := by decide
+
+theorem handoff :
+    let d : Dimensions := ⟨80, 24⟩
+    let r : Report := ⟨d, none, none, none⟩
+    let s : State := ⟨d, .latest, [⟨1, some d⟩, ⟨2, some d⟩], some 2⟩
+    let w : Window := ⟨s, none, false⟩
+    let moved : Window := {w with state.owner := some 1}
+    let recorded := s.record 1 ⟨110, 32⟩
+    let pending : Window := ⟨recorded, some ⟨1, {r with dimensions := ⟨110, 32⟩}, true⟩, true⟩
+    w.receive [1, 2] 1 (some .follow) r true false = (w, false, false) ∧
+    w.receive [1, 2] 1 (some .claim) r true false = (moved, false, true) ∧
+    moved.receive [1, 2] 1 (some .claim) r true false = (moved, false, false) ∧
+    pending.receive [1, 2] 2 (some .follow) r true false = (pending, false, false) ∧
+    pending.receive [1, 2] 2 (some .claim) r false false = (⟨recorded, none, true⟩, false, true) := by decide
+
 end V2.Size

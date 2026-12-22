@@ -434,3 +434,116 @@ async fn create_sets_the_initial_size_policy() {
         ((80, 30), SizePolicy::Smallest, None)
     );
 }
+
+async fn two_equal_writers(server: &Server) -> (Client, Client, Session) {
+    let mut ctl = client(server).await;
+    let mut viewers = client(server).await;
+    let id = ctl.create(json!({"argv":["/bin/cat"]})).await.id;
+    for channel in [7, 8] {
+        viewers
+            .open(
+                channel,
+                json!({"session":id,"viewport":{"cols":80,"rows":24}}),
+            )
+            .await;
+        viewers.bootstrap(channel).await;
+    }
+    let before = ctl.inspect(&id).await;
+    (ctl, viewers, before)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_transfers_equal_size_and_blocks_a_late_follow() {
+    let server = start(fast_limits());
+    let (mut ctl, mut viewers, before) = two_equal_writers(&server).await;
+    let id = before.id;
+    let owner = before.attachments[0].channel;
+    viewers
+        .send_json(
+            FrameType::Viewport,
+            8,
+            &json!({"cols":99,"rows":30,"intent":"follow"}),
+        )
+        .await;
+    viewers
+        .send_json(
+            FrameType::Viewport,
+            7,
+            &json!({"cols":80,"rows":24,"intent":"claim"}),
+        )
+        .await;
+    viewers
+        .send_json(
+            FrameType::Viewport,
+            8,
+            &json!({"cols":70,"rows":20,"intent":"follow"}),
+        )
+        .await;
+    let s = viewers.inspect(&id).await;
+    assert_eq!((s.size.owner, s.marker), (Some(owner), before.marker));
+    assert_eq!(s.attachments[1].viewport, Some(viewport(99, 30)));
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(ctl.inspect(&id).await, s);
+    ctl.ok("resize", json!({"session":id,"policy":"smallest"}))
+        .await;
+    assert_eq!(size_of(&ctl.inspect(&id).await), (80, 24));
+    viewers
+        .send_json(
+            FrameType::Viewport,
+            8,
+            &json!({"cols":70,"rows":20,"intent":"claim"}),
+        )
+        .await;
+    inspect_until(&mut ctl, &id, |s| size_of(s) == (70, 20)).await;
+    ctl.ok("resize", json!({"session":id,"policy":"fixed"}))
+        .await;
+    viewers
+        .send_json(
+            FrameType::Viewport,
+            7,
+            &json!({"cols":60,"rows":16,"intent":"claim"}),
+        )
+        .await;
+    let s = inspect_until(&mut ctl, &id, |s| {
+        s.attachments[0].viewport == Some(viewport(60, 16))
+    })
+    .await;
+    assert_eq!(size_of(&s), (70, 20));
+}
+
+#[tokio::test]
+async fn the_owner_cannot_follow_over_another_writers_pending_report() {
+    let server = start(fast_limits());
+    let (mut ctl, _viewers, before) = two_equal_writers(&server).await;
+    let id = before.id;
+    let other = &before.attachments[0];
+    let owner = &before.attachments[1];
+    assert_eq!(before.size.owner, Some(owner.channel));
+    let start = ctl.ok("subscribe", json!({})).await["latest"]
+        .as_u64()
+        .unwrap();
+    let shared = server.registry.get(&id).unwrap();
+    for (from, report) in [
+        (other.channel, json!({"cols":110,"rows":32})),
+        (
+            owner.channel,
+            json!({"cols":70,"rows":20,"intent":"follow","cell_width":9,"profile":{"scheme":"dark"}}),
+        ),
+    ] {
+        server::session::report_viewport(
+            &server.registry,
+            &shared,
+            from,
+            serde_json::from_value(report).unwrap(),
+        );
+    }
+    let s = changed_until(&mut ctl, &id, |_| true).await;
+    assert_eq!(s.size.owner, Some(other.channel));
+    assert_eq!(size_of(&s), (110, 32));
+    assert_eq!(s.attachments[1].viewport, owner.viewport);
+    assert_eq!(ctl.ok("subscribe", json!({})).await["latest"], start + 1);
+    let s = shared.lock().unwrap();
+    let effects = s.live().unwrap().term.handler();
+    assert_eq!(effects.size.cell_width, None);
+    assert_eq!(effects.scheme, None);
+}

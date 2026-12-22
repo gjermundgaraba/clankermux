@@ -198,7 +198,7 @@ private def old : proto.message.Size := ⟨80#u16, 24#u16, none, none⟩
 
 private def viewer (l : entry.size.Live) (d : proto.message.Size) : entry.size.Session :=
   ⟨⟨old, none, none, false, false⟩, none, .Live l,
-    .from [⟨5#u64, some ⟨d.cols, d.rows⟩⟩] (by scalar_tac), .Latest, some 5#u64⟩
+    .from [⟨5#u64, some ⟨d.cols, d.rows⟩, false⟩] (by scalar_tac), .Latest, some 5#u64⟩
 
 private def engine (s : entry.stream.Stream) : Live :=
   let term : Terminal := ⟨⟨80#u16, 24#u16, none, none⟩, 80#u16, 24#u16, false, none⟩
@@ -206,7 +206,7 @@ private def engine (s : entry.stream.Stream) : Live :=
 
 private def Sent (input : proto.message.Size) (count : Nat) : Prop :=
   ∃ l closed rest p stream changed out d result next,
-    entry.size.queue ⟨none, false⟩ 5#u64 ⟨input, none⟩ true false = ok (l, true) ∧
+    entry.size.queue ⟨none, false⟩ 5#u64 ⟨input, none, none⟩ true false = ok (l, true) ∧
     (viewer l input).remove_attachment 5#u64 = ok closed ∧ closed.body = .Live l ∧
     entry.size.wake l = ok (some p, rest) ∧
     ({closed with body := .Live rest, trace := {closed.trace with resized := decide (count = 1)}} :
@@ -219,7 +219,7 @@ private def Sent (input : proto.message.Size) (count : Nat) : Prop :=
 private theorem sent (d : proto.message.Size) :
     Sent d (V2.Size.changes (Sizing.dimensions old) (Sizing.dimensions d)).length := by
   obtain ⟨stream, start⟩ := constructSuccess 8#usize 1#usize
-  let p : entry.size.Pending := ⟨⟨d, none⟩, 5#u64, true⟩
+  let p : entry.size.Pending := ⟨⟨d, none, none⟩, 5#u64, true⟩
   let l : entry.size.Live := ⟨some p, true⟩
   let w : Session := ⟨.Live (engine stream), (), 0#u64⟩
   obtain ⟨closed, rest, changed, out, target, result, next, remove, body, _, wake, run,

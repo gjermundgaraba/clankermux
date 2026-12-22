@@ -153,20 +153,28 @@ theorem fallback (recheck : Connection) (ch : Std.U32) (code : gate.proto.messag
 
 theorem report (first second : Connection) (ch : Std.U32) (decoded : Decoded) (running : Bool)
     (session : gate.Session) (id : Std.U64) (v : entry.proto.message.Viewport)
-    (called : view first second ch decoded running = ok (.Report session id v))
-    (live : entry.size.Live) (recorded : Bool) :
-    V2.Channel.openNow (slot first ch) = true ∧ decode decoded = some (Sizing.report v) ∧
+    (called : view first second ch decoded running = ok (.Report session id v)) :
+    V2.Channel.openNow (slot first ch) = true ∧ decoded = .Ok v ∧
     V2.Size.valid (Sizing.report v).dimensions ∧
-    V2.Access.channelWrite (slot second ch) = .writable id.val session.id ∧ running = true ∧
-    ∃ p, entry.size.queue live id v recorded false = ok (⟨some p, true⟩, !live.timer_running) ∧
-      Sizing.pending p = V2.Size.merge (live.pending.map Sizing.pending) ⟨id.val, Sizing.report v, recorded⟩ := by
+    V2.Access.channelWrite (slot second ch) = .writable id.val session.id ∧ running = true := by
   obtain ⟨out, received, equal⟩ := viewport first second ch decoded running
   rw [called, ok.injEq] at received
   subst out
   obtain ⟨openNow, observed, valid, authority, ready⟩ :=
     (V2.Channel.reportsOnlyWhenLive _ _ _ _ _ id.val session.id (Sizing.report v)).mp
       (Option.some.inj equal.symm)
-  exact ⟨openNow, observed, valid, authority, ready, Sizing.coalesced live id v recorded⟩
+  refine ⟨openNow, ?_, valid, authority, ready⟩
+  cases decoded with
+  | Err _ => cases observed
+  | Ok u =>
+    have same : Sizing.report u = Sizing.report v := Option.some.inj observed
+    rw [← same] at valid
+    have dims : V2.Size.valid (Sizing.dimensions u.size) := valid
+    obtain ⟨w, write, _⟩ := Admission.write second ch
+    rw [view, firstCheck, openNow, ready] at called
+    cases w <;> simp [continueWith, Sizing.checkSize, Sizing.validation, dims, Connection.after_size,
+      write, sizeAnswer, observedRunning, Connection.refuse_read_only] at called
+    rw [called.2.2]
 
 open Rendezvous
 

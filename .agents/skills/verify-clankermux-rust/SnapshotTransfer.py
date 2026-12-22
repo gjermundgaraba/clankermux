@@ -36,7 +36,7 @@ chunk = take("    fn send_snapshot_chunk", "    fn note_finished")
 note = source[source.index("    fn note_finished"):source.index("    fn pull")]
 delay = take("coalesce_until(\n                self.last_output", " {\n                return Pull::Wait")
 charge = take("            if budget ", "            self.done = s.status()")
-if sha256(context.encode()).hexdigest() != "6803a0a4aac92865c99232952eca757edc268de2182437f10ba8594c4237fb43":
+if sha256(context.encode()).hexdigest() != "ce4fa4b5b831d1a18e7434e29e666543c6b7474a51a6e38c28249c71f68fda21":
     raise SystemExit("Review attach.rs: task fields, bootstrap, high water, serve priority, pull and send boundaries")
 
 Path("transfer.rs").write_text("""

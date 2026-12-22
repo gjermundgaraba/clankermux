@@ -107,6 +107,8 @@ reviewed = {
         ("entry::size::Session::smallest", "filter_map", slice_iter, "TraitDefault"),
         ("entry::size::Session::smallest", "fold", "core::iter::adapters::filter_map::FilterMap", "TraitImpl"),
         ("entry::size::Session::decide", "any", slice_iter, "TraitImpl"),
+        ("entry::size::Session::eligible", "any", slice_iter, "TraitImpl"),
+        ("entry::size::Session::report_action", "any", slice_iter, "TraitImpl"),
         ("entry::size::Session::apply_report", "any", slice_iter, "TraitImpl"),
         ("entry::vt::prefix_len", "fold", slice_iter, "TraitImpl"),
     ],

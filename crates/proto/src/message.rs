@@ -333,8 +333,7 @@ pub struct AttachmentInfo {
     /// control characters replaced by `?`.
     pub client: Peer,
     pub read_only: bool,
-    /// Its latest viewport report, in `OPEN` or `VIEWPORT`; absent until
-    /// it makes one.
+    /// Its latest accepted viewport report, in `OPEN` or `VIEWPORT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viewport: Option<Cells>,
     /// When it opened, RFC 3339.
@@ -355,7 +354,7 @@ pub struct Cells {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SizePolicy {
-    /// The most recent report wins.
+    /// The most recent accepted report wins.
     #[default]
     Latest,
     /// The smallest columns and rows among the attachments' reports.
@@ -1000,11 +999,21 @@ pub struct Size {
     pub cell_height: Option<u32>,
 }
 
-/// The `VIEWPORT` payload: a size and a profile in one flat object.
+pub const ACTIVE_SIZE: &str = "active-size";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewportIntent {
+    Follow,
+    Claim,
+}
+
+/// The `VIEWPORT` payload. Omit `intent` unless WELCOME advertises `active-size`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(from = "ViewportWire", into = "ViewportWire")]
 pub struct Viewport {
     pub size: Size,
+    pub intent: Option<ViewportIntent>,
     pub profile: Option<Profile>,
 }
 
@@ -1021,6 +1030,8 @@ struct ViewportWire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "optional_object")]
     profile: Option<Profile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    intent: Option<ViewportIntent>,
 }
 
 impl From<ViewportWire> for Viewport {
@@ -1033,6 +1044,7 @@ impl From<ViewportWire> for Viewport {
                 cell_height: w.cell_height,
             },
             profile: w.profile,
+            intent: w.intent,
         }
     }
 }
@@ -1045,6 +1057,7 @@ impl From<Viewport> for ViewportWire {
             cell_width: v.size.cell_width,
             cell_height: v.size.cell_height,
             profile: v.profile,
+            intent: v.intent,
         }
     }
 }

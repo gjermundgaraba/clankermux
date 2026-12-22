@@ -22,9 +22,9 @@ structure Attached (x : Login) (s : Attachment H) (conn : Connection) (factory :
   calls : ∃ n info,
     let pos := offered s
     let task := entry.opening.Task.mk 1#u32 seed none
-    login h d x s conn = ok ((1#u32, cli x s), put s conn.welcome n) ∧
-    (cli x s).resume = some s.cursor ∧
-    entry.opening.offer ⟨conn.welcome.incarnation⟩ (input x s) before = ok (.Ok (some pos)) ∧
+    login h d true x s conn = ok ((1#u32, cli true conn.welcome x s), put s conn.welcome n) ∧
+    (cli true conn.welcome x s).resume = some s.cursor ∧
+    entry.opening.offer ⟨conn.welcome.incarnation⟩ (input true conn.welcome x s) before = ok (.Ok (some pos)) ∧
     task.start after (some pos) = ok (true, ⟨1#u32, pos,
       some (.Attached, 1#u32, ⟨pos.offset, pos.marker, info.cols, info.rows, info, none⟩)⟩) ∧
     Pages.project info = (Pages.full after).view false ∧

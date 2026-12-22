@@ -189,7 +189,7 @@ theorem outcome (l : gate.Connection) (raw : Option V2.Json) (d : Decoded)
     simp only [obj, bind_ok, ↓reduceIte]
     rw [← Aeneas.Std.bind_assoc, actual, bind_ok]
     simp only [lift, bind_ok, checkVersion, decide_eq_true_eq, version,
-      core.convert.IntoFrom.into, bytesRoundtrip, alloc.string.String.Insts.CoreCloneClone.clone,
+      core.convert.IntoFrom.into, gate.proto.message.ACTIVE_SIZE, bytesRoundtrip, alloc.string.String.Insts.CoreCloneClone.clone,
       scope, core.option.Option.is_some, hs]
     split
     · rename_i bad
@@ -212,7 +212,7 @@ theorem outcome (l : gate.Connection) (raw : Option V2.Json) (d : Decoded)
         · exact ⟨rfl, rfl, h, rfl, rfl⟩
       · rename_i simple
         refine ⟨_, _, rfl, ?_, ?_⟩
-        · simp [reply, project, welcome, server, simple, gate.proto.VERSION, V2.protocolVersion]
+        · simp [reply, project, welcome, server, simple, gate.proto.VERSION, V2.protocolVersion]; rfl
         · exact ⟨rfl, rfl, h, rfl, rfl⟩
 
 def requestResult :
