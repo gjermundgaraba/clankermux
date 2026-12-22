@@ -27,7 +27,7 @@ rules=(
   Errors Access
   Input Write
   Lossy WaitMark WaitArm Decision WaitDriver WaitTrace WaitAckRecord
-  SnapshotTransfer Serve
+  SnapshotTransfer SnapshotStep Serve
   Log SessionState Lifecycle MarkerFile Drain OutputLog StreamSource
   WaitGrowth WaitGrowthExample
   Printable AttachmentEnd
@@ -36,11 +36,11 @@ rules=(
   Read Recent HistoryRows ReadText Utf8Code Utf8Tag Last Tail Buffered Recorded TailRules
   Connection ControlJson Channel
   Carrier Listener Origin WebSocket Verdict
-  Detach Inbox ClientReply Receive Replay Screen
+  Detach Inbox ClientReply Receive Replay Screen WebMount
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
   SnapshotCapture
-  Opening Welcome RegistryIds Registration Activation Channels
+  Opening Welcome RegistryIds Registration Activation Channels Scoped
   Parking Persist SaveCut SaveFile SaveTurn SaveCapture
   ShutdownGate
   Signals ChildClock

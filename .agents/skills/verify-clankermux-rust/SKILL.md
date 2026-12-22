@@ -1197,6 +1197,65 @@ rejected resume can change those fields.
   This does not prove admission, transfer or metadata decoding.
   In a disposable copy, put the current end in the resume packet or
   drop the client terminal. Re-extract and check which side fails.
+- [NativeReconnect.retained](NativeReconnect.lean) joins that hit to
+  [one fresh batch](ResumedBatch.lean). Start from a retained, aligned
+  cursor on a reachable stream. Keep it retained across the writes.
+  Require legal finality, room for the 65,536-byte pull and marker
+  arithmetic, and a matching WELCOME frame limit from 9 to 1,048,576.
+  If bytes or markers remain, the batch cannot be empty. An exited
+  ATTACHED description still leaves the native terminal Streaming.
+- [NativeBatch.output](NativeOutput.lean) takes any OUTPUT linked by
+  [the server batch](BatchWire.lean). Supply the exact bytes from the
+  [owned encoder](Writer.lean) at the decoder's unread position, followed
+  by any suffix. At the same frame limit, [next_frame](Decode.lean)
+  returns OUTPUT with the original channel, correct length and payload,
+  leaving precisely the suffix unread. Use those fields unchanged in
+  the [client frame](../../../crates/client/src/connection.rs). This
+  derives the OUTPUT receipt, not delivery or routing.
+- [NativeBatch.receive](NativeBatch.lean) applies a matching batch in order.
+  Supply the received frames, matching session ID, exit and exited status,
+  decoded marker fields and successful resize replies on reached states. Check each translated dispatch,
+  terminal work, final cursor and callback arguments in order. The
+  [observer](ClientStep/FunsExternal.lean) leaves the terminal untouched;
+  this excludes mutations by the CLI's paint callback. The client ends
+  exactly when the batch includes EXITED. In a disposable copy, start replay
+  from the description's status instead of Streaming. The join must fail.
+  This does not prove JSON decoding, delivery, scheduling, held frames
+  during bootstrap or terminal rendering.
+- [NativeReconnect.Example.replay](NativeExample.lean) uses the writes
+  from the [scoped example](ScopedJourney.lean), not its web connection.
+  Start with a streaming native terminal after A at (1,0). On channel 1,
+  check a retained offer and ATTACHED, decode the batch's B from its
+  encoded bytes, then apply B and EXITED 17 to end at (2,1). The
+  example supplies synthetic pages, including a newly registered
+  viewer on the later page. Registration, session transfer and the
+  marker's typed decode are inputs. Change the channel in the decoder result or
+  consume the first byte of the suffix to break the general check.
+- [HeldReplay.receive](HeldReplay.lean) starts instead with a visible
+  terminal and empty queue during bootstrap, non-exited session metadata,
+  and a fresh batch starting at the same cursor. Supply the matching
+  stream frames, marker decodes and room for the marker plus the frame count.
+  [HeldPrefix.prepare](HeldPrefix.lean) dispatches OUTPUT until the
+  first marker. Check the terminal writes, callbacks and cursor there.
+  [HeldQueue.enqueue](HeldQueue.lean) queues the rest, including later
+  OUTPUT, in arrival order. Count payload bytes plus 40 bytes per frame.
+  Exactly 4 MiB fits. The first excess ends this attachment with Desync.
+  Supply the decoder’s separate `into_terminal` result for that branch
+  after any immediate writes. Desync does not prove that the returned
+  terminal retains those writes.
+- On a fit, give the decoder one more SNAPSHOT chunk and SNAPSHOT_END.
+  Only the tags are checked here, not correspondence to server chunks.
+  Supply successful append, drain, visible terminal, FINISH and ownership
+  transfer. Append sees the terminal after the immediate writes.
+  Replay starts with the transferred terminal's work log; the decoder
+  may change it. Check the held callbacks and final offset, marker
+  and phase. A refused resize consumes its marker and records the resize
+  attempt, but emits no callback for it or the remaining frames.
+  The attempt list pads the unvisited tail with decoded bodies, not
+  calls. In disposable copies, charge the whole batch, move the failed
+  cursor back or report the rejected resize. Each proof must fail.
+  These checks assume the same read-only observer and do not verify the
+  decoder, rendering, transport, JSON or arbitrary chunk interleavings.
 - `Handshake.afterHeld`, `discarded`, `terminal` and `keep` describe the
   offer **if** the caller opens the same attachment again. No transport
   outcome, retry policy, delivery or progress follows.
@@ -1389,7 +1448,9 @@ The [drain model](Wire/FunsExternal.lean) accepts only an unbounded start and an
 
 [The server](../../../crates/server/src/attach.rs) splits a snapshot at READY. [The native client](../../../crates/client/src/attachment.rs) feeds it to a [decoder](../../../crates/ghostty-vt/src/snapshot.rs) that cannot retry a short read. Check which bytes have to arrive before each step. The bytes needed to decide and the bytes consumed can differ.
 
-[The extraction](snapshot.py) copies the constants and four Rust functions verbatim, without linking Ghostty. Compare snapshot.rs with native.rs in the check directory and inspect all three loops in Plain/Funs.lean. Check that [lib.rs](../../../crates/ghostty-vt/src/lib.rs) still declares the module in the [2024 edition](../../../Cargo.toml). The digest covers everything outside the two ranges, including tests. If it changes, inspect the excluded diff, imports, attributes and call sites before updating it. Never patch the extracted Rust.
+[The extraction](snapshot.py) copies the constants and four Rust functions verbatim, without linking Ghostty. Compare snapshot.rs with native.rs in the check directory and inspect all three loops in Plain/Funs.lean. Check that [lib.rs](../../../crates/ghostty-vt/src/lib.rs) still declares the module in the [2024 edition](../../../Cargo.toml). The digest covers everything outside the two scanner ranges, including the decoder and tests. If it changes, inspect the excluded diff, imports, attributes and call sites before updating it. Never patch the extracted Rust.
+
+The same adapter copies `Source` and lifts `compact`, `push` and two assignments to `next_record` onto it, replacing each `self.source_mut()` borrow with `self`. Check that the real calls still return the same live, exclusively borrowed source. Aeneas does not translate the raw pointer dereference. Compare the lifted code with `Source.compact`, `Source.push`, `Source.store_ready` and `Source.store_step` in Plain/Funs.lean.
 
 For buffer B and position P, a complete header needs ten bytes at P. The first two give the tag and the next four give length L, both little-endian. Ignore four checksum bytes. A complete record also needs L bytes of payload. Its end is E = P + 10 + L. The claims hold on arbitrary bytes, not only valid snapshots.
 
@@ -1402,7 +1463,255 @@ For buffer B and position P, a complete header needs ten bytes at P. The first t
 | `stepFrontier` | From P, scan to the first complete FINISH (6), image payload (9) or PAGE (3). Return its end for 6 or 9. For 3 continue with the rule below. |
 | `lookFrontier` | After PAGE, skip complete unknown records (0 or above 10). Include placements (10) through the end. For tags 1–9 require only a complete header and return its **start**, which may be P itself. |
 
-Each scan returns None at the first missing required byte. Continuing consumes at least ten bytes. The [library model](Plain/FunsExternal.lean) assumes the widths of u16 and u32. [Shared contracts](Library.lean) handle inclusive range membership using the supplied comparisons and propagate Option failure. This does not prove snapshot validity, checksum or version checks, FFI behavior, page application, compaction, capture consistency, rendering or browser behavior. Run `ZIG=$(mise which zig) cargo test --locked -p ghostty-vt` for real snapshots, including Kitty image history in chunks of 1, 7 and 4,096 bytes.
+Each scan returns None at the first missing required byte. Continuing consumes at least ten bytes. The [library model](Plain/FunsExternal.lean) assumes the widths of u16 and u32. [Shared contracts](Library.lean) handle inclusive range membership using the supplied comparisons and propagate Option failure. This does not prove snapshot validity, checksum or version checks, FFI behavior, page application, capture consistency, rendering or browser behavior. Run `ZIG=$(mise which zig) cargo test --locked -p ghostty-vt` for real snapshots, including Kitty image history in chunks of 1, 7 and 4,096 bytes.
+
+### Scoped journey
+
+Follow [one interact session](ScopedJourney.lean) across two connections.
+Check the [canonical session and incarnation UUIDs](ScopedFixture.lean),
+proxy decision, callback and both WELCOME calls. Channel 7 names a
+different installed viewer and close sender on each connection. Check
+that each new row's `since` matches the registration clock. The viewer IDs
+differ by registry issuance, not by a connection epoch. Start with a live
+page for `/bin/sh` and the default 2,048-byte text limit. The proof
+does not cover launch or derive this page from a spawned child.
+
+1. Start without a resume cursor. [Capture the registered page](ScopedStart.lean)
+   at (0,0). ATTACHED advertises 30 bytes. The boundary scanner finds
+   READY at byte 20. An idle pull admits the last ten bytes, SNAPSHOT_END
+   and the commit. Use the resulting task and cursor for the first batch.
+   [Check the scanner](SnapshotStepProof.lean) against each prefix of
+   those writer offers. From byte 20, the native next step needs all
+   ten FINISH bytes and stops at 30. With READY consumed and removed
+   before the last push, scan the retained FINISH at zero and stop at
+   ten. This tests framing, not whether Ghostty would decode the image.
+2. Use [the installed slot](ScopedEntry.lean) to enqueue `q`. Check that
+   the selected viewer receives the last-input timestamp and carry that
+   row into withdrawal. Append `A`, [pull and apply it](ScopedBatch.lean),
+   and check that the client has not ended.
+3. Supply a disconnect, not a CLOSE frame. [Check cleanup](ScopedLoss.lean):
+   the projected pending owner is cleared, late completions are silent,
+   the task sees a disconnected receiver and the installed viewer leaves.
+   Check the retained page and disconnected close event. Append `B` and
+   check [Session.end](Life.lean) on that stream. Its projected stream,
+   timestamp and exit 17 update the withdrawn page for the second OPEN.
+   The lifecycle projection uses empty terminal effects and revision zero.
+4. Offer the applied (1,0). Check ATTACHED at (1,0) **without** a snapshot.
+   Only EXITED at (2,1), not the description, completes replay.
+   [The laws](../../../spec/V2/Scoped.lean) derive playability and pin
+   `AB` and exit 17 through later link changes until page detach.
+
+[The retained case](ScopedJourney.lean) also takes an arbitrary valid
+live history, its end cursor, and any byte suffix followed by one exit.
+Supply the corresponding reachable stream, exited page with no viewers,
+default negotiated limits, room for cursor arithmetic, scoped admission
+inputs and retention at that cursor. No intervening resize or new
+incarnation. The proof derives the offer, registered viewer, echoed
+cursor and [batch calls](ScopedBatch.lean). A caller's accepted offset
+and marker alone do not establish this history.
+
+While EXITED is pending, [preflight](Preflight.lean) on the retained
+stream returns neither GAP nor a coalescing delay. Each translated
+fresh pull has a 65,536-byte budget. At or below that limit, including
+no bytes, the batch contains the one exit descriptor. For a longer
+suffix the batch offers exactly 65,536 bytes, leaves the marker
+unchanged and keeps the task incomplete. Feed the returned cursor and
+activation state into another pull on the same stream. This projection
+does not carry the runtime's updated `last_output` clock. The pending
+exit makes the pull urgent regardless of that clock. The [combined
+outcome](../../../spec/V2/Scoped.lean) applies the same rule at 131,072
+bytes. Replay assumes the events reach the client in order and their
+operations succeed. No second poll or delivery is guaranteed.
+
+For both pulls, [match every OUTPUT descriptor](BatchWire.lean) to its
+event in order. Preserve channel, offset and both slices through the
+[owned writer twin](Writer.lean) and parse the resulting frame. Also check
+[the snapshot chunks, READY and END](SnapshotPackets.lean), including
+empty marker bodies. For each offer use the negotiated default limit,
+a writer with `closing = false` at or below high water and a supplied
+queue outcome. These are individual offers, not a queue history or
+delivery proof. The original nested borrow and JSON serialization
+remain outside the join.
+
+[The stale branch](ScopedReplace.lean) contrasts two calls at the same
+lost boundary: a live pull would detect GAP, whereas OPEN declines resume.
+Check the replacement cut against the exited view and its screen witness.
+The [fresh pull at the captured cursor](ScopedReplace.lean) has an empty
+frame list, unchanged budget and task on that stream. Require room for
+the offset plus the budget and a frame limit above eight bytes. This
+does not prove the snapshot arrived or that the viewer ran the pull.
+
+Supply decoded requests, live input state, queue acceptance, PTY writes,
+exit and the order of observations. The proof does not infer output from
+input. The owner and channel projections are separate: supply the pending
+map, the sender lifetime and the receiver observation. Neither Rust state
+drop nor scheduling, parking, transport, the browser or pixels follow.
+The stale branch needs a coherent replacement image.
+
+In disposable copies change the scope to watch, the UUID to a short key,
+the READY tag, advertised length, END flag, sender, disconnect observation,
+retained viewer, second page or resumed offset. Swap the two OUTPUT slices,
+omit a writer attempt or change EXITED to a nonterminal result. Require
+the corresponding proof to fail each time.
+
+### Web mount
+
+Use the existing worker tests with the pinned WASM. From
+`web/packages/clankermux`, run
+`pnpm exec vitest run test/client/{worker,link,profile}.test.ts`.
+The new tests use the socket fixture and actual worker, attachment, frame
+codec and terminal. They check the emitted packed frames, not a painted
+canvas. For the scoped link an observation means EXITED, or the screen
+action from a snapshot describing an exited session. A resume whose
+description already says exited still has to process the stream. The
+Lean link starts with one attached mount. Its Boolean records whether any
+OPEN was issued. Detach ends this trace. No automatic reopen follows an
+observed exit, even when the shared connection becomes available again.
+
+For a live terminal, supply page activity separately from terminal focus.
+Only a writable, active mount reports to the session. Neither reporting
+nor a local repaint changes the live grid. This excludes applying a new
+snapshot. The tests use a complete foreground/background pair: a bare WASM
+snapshot without a server's initial defaults can render differently.
+
+**Counterexample to matching local defaults.** On a visible focused
+browser mount, let `colors()` return foreground `#dbccaa`, background
+`#102030` and cursor `#234567`. Change only the background to
+`rgb(13.5 22 60)` and call `terminal.report()`. Check that the worker
+received a new profile without `bg`. The server replaces that missing
+colour with `#282c34`; the worker sets only supplied colours. With no
+program override a blank cell retains `#102030`, but the PTY receives
+`rgb:2828/2c2c/3434` from OSC 11. A resize alone does not repair it.
+An OSC 11 override masks the difference until OSC 111 resets it. A
+fresh attachment gets the current server defaults. This is distinct
+from omitting the whole profile. The model takes parsed colours:
+`sameDefaults` requires equality after a reset, while `Observed.missing`
+describes a setter that skips omitted colours. Neither proves a parser,
+setter, query response or renderer.
+
+### Web attachment traces
+
+After `just wasm`, use the pinned Node and the same `out` directory
+from the formal runner:
+
+```bash
+skill=.agents/skills/verify-clankermux-rust
+PATH="$PWD/.evidence/verify-clankermux-rust/lean/bin:$PATH" LEAN_PATH="$out" \
+  node "$skill/verify-web-attachment.mjs"
+```
+
+The [driver](verify-web-attachment.mjs) runs the real TypeScript
+[attachment](../../../web/packages/clankermux/src/client/attachment.ts)
+with the WASM engine. It supplies an empty terminal's snapshot to the
+[Lean vectors](WebAttachmentVectors.lean). Compare the byte where the
+screen action fires with [the requested timing](../../../spec/V2/Screen.lean).
+Require one screen action on the packet completing READY or on
+SNAPSHOT_READY, consistently for split snapshots and whole snapshots
+after reopen. Both timings run the replay checks. A separate final
+assertion flags stale evidence if the action moves to SNAPSHOT_READY.
+**Counterexample:** like native, web currently emits the action when
+READY completes, before SNAPSHOT_READY. An action is not a paint.
+
+Try three stream frames with SNAPSHOT_END in each of four positions.
+Vary one- and two-byte output, resize, exit, wrong offset and wrong
+marker. Stop on the first error and collapse identical traces.
+For each of 600 distinct traces, compare the returned actions,
+screen text and dimensions, terminal identity, end state and resume
+cursor. A failing held batch can already have changed the terminal
+without returning its earlier actions. For successful streaming
+traces also check resume, a new incarnation with a fresh snapshot,
+and discarding the terminal on GAP.
+
+Check the queue charge one byte below, at and above 4 MiB including
+64 bytes per held frame. Check both running and exited snapshot
+cuts with and without the final FINISH byte. Reverse the held list
+or reject a frame at exact capacity in disposable TypeScript copies.
+Each edit must fail the comparison. Restore and rerun.
+
+These are bounded client calls on decoded frames with small cursors.
+They do not prove TypeScript, receipt, scheduling, network recovery,
+worker painting or integer precision beyond the JS safe range.
+
+### Native and web snapshot steps
+
+A reader can need more bytes than it returns. After a PAGE, the
+[next known header](../../../spec/V2/SnapshotStep.lean) takes ten bytes.
+Unless the native decoder must also read placements, the next step
+starts at the **first** byte of that header. The web decoder skips
+Kitty records, including image payloads and placements.
+
+- Compare the absolute offsets `required` (buffer length) and `next`
+  (the returned position). For either reader and any buffer, `cutAt`
+  gives the result on every shorter prefix and `stable` rules out
+  changing a successful step by appending bytes.
+- [whenBuffered](SnapshotStepProof.lean) checks the translated native
+  `step_end` on any prefix of a buffer with a known step. Supply
+  the [same usize bounds](#native-snapshot-boundaries) on that prefix.
+  [offeredPrefix](SnapshotStepProof.lean) derives the buffer from any
+  prefix of a complete model transfer, dropping interleaved stream
+  frames. [wireHeader](SnapshotTransferProof.lean) also serves the READY proof.
+- `rebase` subtracts a dropped prefix from both positions for either
+  reader. [afterPush](SnapshotStepProof.lean) uses absolute image
+  positions: add all previously dropped bytes to both Source indices.
+  In `retainedHeader`, dropping 21 bytes instead of 11 loses the
+  FINISH header. The payload byte alone cannot complete the step.
+- [offeredPush](SnapshotStepProof.lean) starts with the prior offered
+  bytes minus that dropped prefix. Supply `next_record ≤ pos ≤ data.len()`.
+  The translated push drops through `next_record` (not `pos`), subtracts
+  that count from `pos`, resets `next_record` and appends the new chunk.
+  [retained](../../../spec/V2/SnapshotStep.lean) identifies both the new
+  buffer and the unread bytes. With [scanner room](#native-snapshot-boundaries),
+  the translated scanner at zero agrees with the absolute cut shifted
+  by the total dropped count. Ghostty's actual read position is an input.
+- Check the two stores in [the decoder](../../../crates/ghostty-vt/src/snapshot.rs)
+  after `check(result)?` in `ready` and after `step_next()?` in `next_page`.
+  [readyStore](SnapshotStepProof.lean) writes the foreign read position.
+  [buffered](ScopedStart.lean) supplies 20 there, the end of READY.
+  [stepPush](SnapshotStepProof.lean) uses the same bytes and old
+  `next_record` before and after the foreign call. Supply the new
+  `pos` at or past the returned boundary. The store writes the scanner's
+  end, even if `pos` is farther ahead. Use that result for a subsequent
+  push, **if** one occurs. The store runs for either successful boolean
+  result, before any budget restoration. The proof does not cover the
+  call, its control flow, errors or `NeedMore`.
+- Inspect [the adapter](Plain/FunsExternal.lean) to [Wire's drain
+  model](Wire/FunsExternal.lean). For `Vec<u8>` and an in-bounds
+  `..end`, the model gives the prefix and the suffix left once Rust
+  immediately drops the unused drain. No leaked iterator, later use or
+  element destructors are modeled. Require the resulting length to fit
+  usize and allocation to succeed within Rust's capacity limits.
+- The formal runner checks [the native scanner](verify-steps.rs) on
+  [pairs of record tags and truncated payloads](SnapshotStepVectors.lean).
+  For successful steps, set `pos` to the required boundary, store the
+  scanner result, [push the rest](verify-steps.rs) and compare the rebased
+  data, indices and next step. This simulates lookahead, not FFI reads.
+  For the [web scanner](../../../web/packages/clankermux/src/engine/decoder.ts),
+  use the pinned Node and the runner's **same** output directory:
+
+```bash
+set -o pipefail
+skill=.agents/skills/verify-clankermux-rust
+LEAN_PATH="$out" .evidence/verify-clankermux-rust/lean/bin/lean \
+  -DwarningAsError=true --run "$skill/SnapshotStepVectors.lean" |
+  node "$skill/verify-steps.mjs"
+```
+
+Each reader sees 25,228 prefixes, including empty and incomplete
+headers, unknown tags and u32::MAX lengths. The web comparison is
+bounded, not a TypeScript proof. In disposable copies, change the
+web last known tag to 10, then separately let native step_end skip
+image payloads. Require the respective comparisons to fail. Re-extract
+native: `stepFrontier` must also fail. Restore and rerun.
+
+In a scratch decoder, replace the store after `step_next()?` with
+`let _ = end; let source = self.source_mut(); source.next_record = source.pos;`.
+Keep `end` used so the Rust probe compiles with warnings denied.
+Require the digest to reject the change. Allow just that edit in the
+scratch adapter and re-extract. Require `stepPush` to fail, then run
+the Rust comparison separately. On PAGE followed by FINISH the probe's
+three-byte prefix shifts 11 and 21 to 14 and 24. Storing 24 loses the
+header at 14. Separately reset `next_record` to zero at READY. Require
+`readyStore` and the 20-byte probe to fail. Restore and rerun.
 
 ### Request dispatch
 

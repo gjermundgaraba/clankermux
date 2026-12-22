@@ -115,9 +115,13 @@ inductive Playable : Bool → List Attempt → List StreamEvent → Prop
   | read {e xs events} (tail : Playable (exits e) xs events) :
       Playable false (⟨some e,true⟩ :: xs) (e :: events)
 
+def attempts (events : List StreamEvent) : List Attempt :=
+  events.map (fun e => ⟨some e, true⟩)
+
 theorem playable (ended : Bool) (events : List StreamEvent) :
-    Playable ended (events.map fun e => ⟨some e,true⟩) events ↔
+    Playable ended (attempts events) events ↔
       (run (if ended then .exited else .streaming) (events.map StreamEvent.tag)).isSome := by
+  unfold attempts
   induction events generalizing ended with
   | nil => exact ⟨fun _ => rfl, fun _ => .empty⟩
   | cons e rest ih =>

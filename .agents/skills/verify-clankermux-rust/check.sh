@@ -261,6 +261,7 @@ audit() {
           $claim == V2.Withdrawal.removed || $claim == Sizing.eqID ||
           $claim == V2.Limits.frameFits32 || $claim == V2.headerWidths || $claim == V2.offsetLength ||
           $claim == V2.Method.uniqueNames || $claim == V2.ErrorCode.uniqueNames ||
+          $claim == V2.Client.WebMount.independent || $claim == V2.Client.WebMount.markers || $claim == V2.Client.WebMount.Observed.missing ||
           $claim == V2.Client.Handshake.zero ||
           $claim == V2.Client.Handshake.resume ||
           $claim == Screen.fields ||
@@ -279,6 +280,7 @@ audit() {
     elif [[ $claim == V2.ExitOrder.absent || $claim == V2.ExitOrder.race || $claim == V2.ExitOrder.startup ||
           $claim == V2.Shutdown.blockedAdmission ||
           $claim == V2.Refresh.restart || $claim == V2.Refresh.resumed ||
+          $claim == V2.Client.Scoped.decision || $claim == V2.Client.WebMount.sends || $claim == V2.Client.WebMount.sameDefaults || $claim == V2.Client.WebMount.before ||
           $claim == V2.Refresh.prefixApplied || $claim == ConsumerProof.fields ||
           $claim == SendProof.fields || $claim == V2.Dispatch.scheduling || $claim == Operation.selected ||
           $claim == WriterServeProof.distinctHandles || $claim == Slots.retained ||
@@ -397,6 +399,7 @@ audit() {
           $claim == Carrier.unixPeer || $claim == Carrier.localBind || $claim == Carrier.upgrade ||
           $claim == Carrier.certFiles || $claim == Carrier.outbound || $claim == Carrier.transport ||
           $claim == V2.Refresh.reset || $claim == V2.Refresh.caughtUp || $claim == V2.Refresh.rescan ||
+          $claim == V2.Client.Scoped.replaced || $claim == V2.Client.WebMount.keeps ||
           $claim == V2.Client.Screen.early || $claim == V2.Client.Screen.split ||
           $claim == V2.Client.Screen.signal ||
           $claim == V2.Refresh.interrupted || $claim == V2.Refresh.appliedPrefix || $claim == V2.Refresh.afterDelay ||
@@ -472,6 +475,10 @@ audit() {
           $claim == Journal.nextNumbers || $claim == V2.Journal.longest ||
           $claim == V2.Journal.continuous || $claim == V2.Journal.replayBeforeLive ||
           $claim == Offer.endpoints ||
+          $claim == V2.Client.Scoped.join || $claim == V2.Client.Scoped.unchanged || $claim == BatchWire.ready ||
+          $claim == NativeBatch.roomFor ||
+          $claim == SnapshotStepProof.readyStore || $claim == V2.Client.SnapshotStep.images ||
+          $claim == V2.Client.SnapshotStep.retained || $claim == V2.Client.SnapshotStep.retainedHeader ||
           $claim == V2.Queries.floorHigh ||
           $claim == V2.Input.bound || $claim == WriteProof.receiptFields ]]; then
       axioms="propext, Quot.sound"
@@ -682,6 +689,8 @@ audit Search V2.Wait.noOverlap V2.Wait.splitProjection V2.Wait.restart V2.Wait.e
 
 echo 'import V2.Colors' > ColorRules.lean
 audit ColorRules V2.Queries.{reported,override,reset,independent,profileDefaults}
+echo 'import V2.WebMount' > WebRules.lean
+audit WebRules V2.Client.WebMount.{sends,independent,markers,sameDefaults,Observed.missing,keeps,before}
 
 cp "$skill/Rows.lean" .
 audit Rows V2.Read.defaults V2.Read.scrollbackOnly Read.formatOf Read.select
@@ -1037,21 +1046,29 @@ audit Record Record.completed Record.launch Record.selection Record.Example.crlf
   Record.Example.overBudget Record.Example.damaged Record.Example.missing
 
 mkdir Plain
-cp "$skill/Plain/FunsExternal.lean" Plain/
+cp "$skill"/Plain/{TypesExternal,FunsExternal}.lean Plain/
 cp "$skill/Snapshot.lean" .
 extract Plain \
+  --start-from crate::_::store_ready --start-from crate::_::store_step \
+  --start-from crate::_::push --opaque core::ops::range::Bound \
   --start-from crate::ready_end --start-from crate::step_end \
   --include core::option::_::branch --include core::bool::_::then_some -- \
   --crate-type lib --edition 2024 -A dead_code snapshot.rs
-translate Plain Types FunsExternal Funs
+translate Plain TypesExternal Types FunsExternal Funs
 audit Snapshot scannerRoom headerLen envelopeLen recordShort recordFull lookFrontier \
   readyFrontier stepFrontier SnapshotExample.lookahead SnapshotExample.firstReady
 
 compile SnapshotTransfer FunsExternal Funs
 audit SnapshotTransferProof \
   V2.SnapshotTransfer.{scanBounds,Started.frontier,During.conserves,Complete.conserves,InFlight.interrupt,Complete.interrupt} \
-  SnapshotTransferProof.{wireBytes,scan,ready,priority,charge,chargedPriority,inactive,delay,boundary,advertise,start,chunk} \
+  SnapshotTransferProof.{wireBytes,wireHeader,scan,ready,priority,charge,chargedPriority,inactive,delay,boundary,advertise,start,chunk} \
   SnapshotTransferProof.{liveBatch,Served.follows,progress,complete,Example.history,Example.truncated,Example.urgent}
+
+cp "$skill"/{SnapshotStepProof.lean,SnapshotStepVectors.lean,verify-steps.rs} .
+audit SnapshotStepProof V2.Client.SnapshotStep.{bounds,cutAt,rebase,stable,received,images,retained,retainedHeader} \
+  SnapshotStepProof.{cursor,nativeStep,afterPage,whenBuffered,offeredPrefix,afterPush,compact,push,offeredPush,readyStore,stepPush}
+rustc --edition 2024 -Dwarnings verify-steps.rs
+lean -DwarningAsError=true --run SnapshotStepVectors.lean | ./verify-steps
 
 cp "$skill"/{SnapshotCapture,SnapshotCaptureTransfer}.lean .
 audit SnapshotCapture \
@@ -1535,6 +1552,19 @@ audit Retirement V2.Withdrawal.{hidden,other,pendingWrite,rejectedCapture} \
   Withdrawal.{remove,afterRetirement,removedSave,stopping,Example.erase}
 audit WithdrawalExample Withdrawal.Example.{single,smallerLeaves}
 
+echo 'import V2.Scoped' > ScopedRules.lean
+cp "$skill"/{BatchWire,SnapshotPackets}.lean "$skill"/Scoped{Entry,Batch,Fixture,Start,Loss,Journey,Replace}.lean .
+audit ScopedRules V2.Client.Scoped.{writable,offered,applied,decision,observe,replaced,unchanged,join,outcome}
+audit BatchWire BatchWire.{ready,offer,outputs}
+audit SnapshotPackets BatchWire.transfer
+audit ScopedEntry ScopedEntry.{send,again}
+audit ScopedBatch ScopedBatch.{pull,Served.state,continueAt}
+audit ScopedFixture ScopedFixture.{proxy,valid,connection}
+audit ScopedStart ScopedStart.{buffered,transfer}
+audit ScopedLoss ScopedLoss.disconnect
+audit ScopedJourney ScopedJourney.{online,retained,reconnect,journey}
+audit ScopedReplace ScopedReplace.{quiet,stale}
+
 mkdir Recovery
 cp "$skill"/Recovery/*.lean Recovery/
 cp "$skill/Recovery.lean" .
@@ -1781,6 +1811,16 @@ cp "$skill/Interleave.lean" .
 audit Interleave NativeReceive.{immediate,interleaved,Example.early,Example.resumed,Example.rejected}
 cp "$skill/Echo.lean" .
 audit Echo Handshake.echo
+cp "$skill"/{ResumedBatch,NativeBatch,NativeReconnect,NativeOutput,NativeExample}.lean .
+audit ResumedBatch ResumedBatch.{send,pending}
+audit NativeBatch NativeBatch.{decoded,roomFor,receive}
+audit NativeReconnect NativeReconnect.retained
+audit NativeOutput NativeBatch.output
+audit NativeExample NativeReconnect.Example.replay
+cp "$skill"/{HeldPrefix,HeldQueue,HeldReplay}.lean .
+audit HeldPrefix HeldPrefix.{aligned,partition,prefixRun,prepare}
+audit HeldQueue HeldQueue.enqueue
+audit HeldReplay HeldReplay.{outcome,receive}
 
 cp -R "$skill/Query" .
 cp "$skill"/{QueryProof.lean,QueryVectors.lean,verify-colors.rs} .
@@ -1825,124 +1865,26 @@ rustc --edition 2024 -Dwarnings verify-rgb.rs
 lean -DwarningAsError=true --run HexVectors.lean | ./verify-rgb
 
 
-lean -DwarningAsError=true --stdin <<'LEAN'
-import ReadSender
-import DispatchSignal
-import DispatchRaw
-import CallErrors
-import DispatchRegistration
-import DispatchReadClass
-import DispatchClaims
-import ReadCache
-import ReadEffects
-import TailSender
-import SendExample
-import WaitRunExample
-import WaitAckRecord
-import ParkedExample
-import RelockExample
-import WaitTickets
-import Pending
-import CodecWindow
-import CodecFields
-import CodecResult
-import CodecWitness
-import Conn
-import Settings
-import Listener
-import WebSocket
-import Browser
-import Verdict
-import Reconnect
-import Bootstrap
-import StreamSourceProof
-import AttachmentEnd
-import StreamProof
-import Backedge
-import Decode
-import Output
-import Forwarding
-import Writer
-import Commands
-import Shell
-import LastReplay
-import RecentProof
-import ReadCharges
-import ReadRegions
-import Utf8Run
-import Record
-import Payload
-import Discovery
-import Search
-import TextFilter
-import TailStream
-import PlainExample
-import FilterExample
-import Subscription
-import TrafficExample
-import JournalJoin
-import BudgetLate
-import SnapshotTransferProof
-import Rows
-import ResizeControl
-import Life
-import SnapshotCaptureTransfer
-import Beginning
-import Publish
-import CleanBridge
-import OpeningExample
-import CapturedExample
-import PublicationRetirement
-import ExitDelivery
-import ExitSave
-import Threshold
-import Closed
-import Pause
-import Preflight
-import RefreshExample
-import RefreshWriter
-import ConsumerExample
-import WriteProof
-import ChannelExample
-import ChannelSend
-import ChannelInstall
-import ChannelReuse
-import LiveTrace
-import Replacement
-import DetachProof
-import InboxProof
-import ClientLoss
-import Reopen
-import Screen
-import HeldBridge
-import Interleave
-import Echo
-import ClientTurn
-import RGBProof
-import ProfileTurn
-import ProfileReport
-import QueryProof
-import MarkerFile
-import OutputLog
-import Launch
-import Shutdown
-import SaveCaptureProof
-import Retirement
-import WithdrawalExample
-import RestartExample
-import IdentityRestore
-import ShutdownGateProof
-import SignalTurn
-import SenderJoin
-import PagesDispatch
-import SessionSender
-import PublicationVocabulary
-import PublicationPieces
-import AckProof
-import V2.AutoAck
-import AttentionProof
-import Observed
+for source in "$skill"/*.lean; do
+  file=${source##*/}
+  if [[ ! -s ${file%.lean}.olean ]] && ! grep -q '^def main ' "$source"; then
+    echo "Missing compiled module for $file" >&2
+    exit 1
+  fi
+done
+{
+  modules=(*.olean)
+  printf 'import %s\n' "${modules[@]%.olean}" | LC_ALL=C sort
+  cat <<'LEAN'
+run_cmd do
+  let env ← Lean.getEnv
+  let root ← IO.currentDir
+  for file in ← root.walkDir do
+    if file.extension == some "olean" then
+      let mod ← Lean.moduleNameOfFileName file (some root)
+      unless (env.getModuleIdx? mod).isSome do Lean.logError s!"Joint import missed {mod}"
 LEAN
+} | lean -DwarningAsError=true --stdin
 
 cmp ghostty-lib.rs "$repo/crates/ghostty-vt/src/lib.rs"
 cmp ghostty-build.rs "$repo/crates/ghostty-vt-sys/build.rs"

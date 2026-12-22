@@ -3454,3 +3454,169 @@ test("readOnly mounts suppress mouse tracking notifications and mouse input", as
 
   worker.send({ type: "unmount", mount: 1 });
 });
+
+test.each(["marker", "interrupted marker", "snapshot"])(
+  "a scoped mount keeps its %s exit across removal, disconnect and explicit reconnect",
+  async (via) => {
+    const worker = await start();
+    const id = "kept";
+    const sessionScoped = ["session-scoped"];
+    worker.mount(1, id);
+    const first = await socket(0);
+    await first.welcome("i", ENGINE, sessionScoped);
+    const channel = await first.opened(id);
+    bootstrap(first, channel, session(id, { offset: 5 }), "prior");
+    worker.to(1, { type: "text", text: "finish" });
+    await vi.waitFor(() => {
+      expect(channelInputs(first)).toEqual([[channel, "finish"]]);
+    });
+    first.close();
+    let next = await socket(1);
+    await next.welcome(via === "snapshot" ? "j" : "i", ENGINE, sessionScoped);
+    let reopened = await next.opened(id);
+    expect(next.bodies(FrameType.Open)[0]?.body.resume).toEqual({
+      incarnation: "i",
+      offset: 5,
+      marker: 0,
+    });
+    const exit = { code: 17 };
+    const exited = session(id, {
+      status: "exited",
+      exit,
+      offset: 11,
+      marker: 1,
+    });
+    if (via === "snapshot") {
+      bootstrap(next, reopened, exited, "final");
+    } else {
+      const resume = (offset: number) => {
+        next.push(FrameType.Attached, reopened, {
+          offset,
+          marker: 0,
+          cols: 10,
+          rows: 3,
+          session: exited,
+        });
+        expect(worker.links().at(-1)).toEqual({
+          state: "connected",
+          session: exited,
+        });
+      };
+      resume(5);
+      next.pushRaw(
+        encodeFrame(FrameType.Output, reopened, output(5, "\rfinal"))
+      );
+      if (via === "interrupted marker") {
+        next.close();
+        next = await socket(2);
+        await next.welcome("i", ENGINE, sessionScoped);
+        reopened = await next.opened(id);
+        expect(next.bodies(FrameType.Open)[0]?.body.resume).toEqual({
+          incarnation: "i",
+          offset: 11,
+          marker: 0,
+        });
+        resume(11);
+      }
+      next.push(FrameType.Exited, reopened, { seq: 1, offset: 11, exit });
+    }
+    const frames = () => worker.of("frame");
+    const repaint = () => {
+      const count = frames().length;
+      worker.to(1, { type: "repaint" });
+      expect(frames()).toHaveLength(count + 1);
+      return frames().at(-1)!.frame;
+    };
+    const final = repaint();
+    expect(final.full).toBe(true);
+    const { cells } = final.lines[0]!;
+    expect(
+      Array.from({ length: 5 }, (_, x) => packedText(cells, x)).join("")
+    ).toBe("final");
+    const links = worker.links();
+    expect(links.at(-1)).toEqual({
+      state: "ended",
+      reason: "exited",
+      exit,
+      retry: false,
+    });
+    next.push(FrameType.Closed, reopened, { reason: "removed" });
+    next.close();
+    expect(worker.connectionLinks().at(-1)).toEqual({
+      state: "ended",
+      reason: "closed",
+      retry: false,
+    });
+    expect(repaint()).toEqual(final);
+
+    worker.send({ type: "reconnect" });
+    const another = await socket(via === "interrupted marker" ? 3 : 2);
+    await another.welcome("k", ENGINE, sessionScoped);
+    await vi.waitFor(() => {
+      expect(worker.connectionLinks().at(-1)?.state).toBe("connected");
+    });
+    expect(another.bodies(FrameType.Open)).toEqual([]);
+    expect(worker.links()).toEqual(links);
+    expect(repaint()).toEqual(final);
+    worker.to(1, { type: "detach" });
+    const count = frames().length;
+    worker.to(1, { type: "repaint" });
+    expect(frames()).toHaveLength(count);
+    worker.to(1, { type: "attach", session: id });
+    await another.opened(id);
+    expect(another.bodies(FrameType.Open)[0]?.body.resume).toBeUndefined();
+  }
+);
+
+test.each([false, true])(
+  "only active writable mounts report; RESIZED alone changes the live grid (read-only: %s)",
+  async (readOnly) => {
+    const worker = await start();
+    const server = await socket(0);
+    await server.serve([session("s")]);
+    for (const active of [false, true]) {
+      worker.mount(1, "s", { active, readOnly });
+      const channel = await server.opened("s");
+      const opened = server.bodies(FrameType.Open).at(-1)!;
+      expect(opened.body).toEqual({
+        session: "s",
+        ...(readOnly && { read_only: true }),
+        ...(active &&
+          !readOnly && { viewport: { cols: 80, rows: 24 }, profile: {} }),
+      });
+      bootstrap(server, channel, session("s"));
+      const size = { cols: 60, rows: 25, cell_width: 5, cell_height: 9 };
+      const profile = { fg: "#dbccaa", bg: "#102030", scheme: "dark" } as const;
+      const sent = () =>
+        server.bodies(FrameType.Viewport).filter((f) => f.channel === channel);
+      const frame = () => worker.of("frame").at(-1)!.frame;
+      worker.to(1, { type: "viewport", size, profile, active: !active });
+      expect(frame()).toMatchObject({
+        cols: 10,
+        rows: 3,
+        background: 0x10_20_30,
+        foreground: 0xdb_cc_aa,
+      });
+      const reported =
+        !active && !readOnly ? [{ channel, body: { ...size, profile } }] : [];
+      expect(sent()).toEqual(reported);
+      server.push(FrameType.Resized, channel, {
+        seq: 1,
+        offset: 0,
+        cols: 12,
+        rows: 4,
+      });
+      expect(frame()).toMatchObject({
+        cols: 12,
+        rows: 4,
+        background: 0x10_20_30,
+      });
+      worker.to(1, { type: "text", text: "x" });
+      await Promise.resolve();
+      expect(sent()).toEqual([...reported, ...reported]);
+      const input = channelInputs(server).filter(([ch]) => ch === channel);
+      expect(input).toEqual(readOnly ? [] : [[channel, "x"]]);
+      worker.send({ type: "unmount", mount: 1 });
+    }
+  }
+);

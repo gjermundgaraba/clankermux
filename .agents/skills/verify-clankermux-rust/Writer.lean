@@ -184,6 +184,10 @@ theorem output (ch : Std.U32) (offset : Std.U64) (first second : Slice Std.U8)
     (by simpa [V2.offsetLength, V2.outputOffsetLen] using fits)
     (by simpa [V2.offsetLength, V2.outputOffsetLen] using bound)
 
+structure Packet (bytes : Bytes) (h : V2.Header) (body : V2.WireBytes) (limit : Nat) : Prop where
+  wire : bytes.val.map U8.bv = V2.encodeHeader h ++ body
+  size : h.length.toNat = body.length
+  fits : body.length ≤ limit
 
 theorem roundTrip (ch : Std.U32) (offset : Std.U64) (first second : Slice Std.U8)
     (fits : 10 + (8 + (first.val.length + second.val.length)) ≤ Std.Usize.max)
@@ -192,7 +196,8 @@ theorem roundTrip (ch : Std.U32) (offset : Std.U64) (first second : Slice Std.U8
     ∃ bytes h body, proto.frame.encode_output_frame twin ch offset first second = ok bytes ∧
       V2.parseFrame (bytes.val.map U8.bv) maxFrame = .ok (h, body) ∧
       h.kind = .output ∧ h.channel = ch.bv ∧
-      V2.parseOutput body = some (offset.bv, (first.val ++ second.val).map U8.bv) := by
+      V2.parseOutput body = some (offset.bv, (first.val ++ second.val).map U8.bv) ∧
+      Packet bytes h body maxFrame ∧ body = V2.offsetBytes offset.bv ++ (first.val ++ second.val).map U8.bv := by
   obtain ⟨v, success, bytes⟩ := output ch offset first second fits bound
   let body := V2.offsetBytes offset.bv ++ (first.val ++ second.val).map U8.bv
   have len : body.length = 8 + (first.val.length + second.val.length) := by
@@ -201,7 +206,7 @@ theorem roundTrip (ch : Std.U32) (offset : Std.U64) (first second : Slice Std.U8
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt]
     scalar_tac
   refine ⟨v, ⟨.output, ch.bv, BitVec.ofNat 32 body.length⟩, body, success, ?_, rfl, rfl,
-    V2.offsetRoundTrip _ _⟩
+    V2.offsetRoundTrip _ _, ⟨bytes, size, len.le.trans room⟩, rfl⟩
   rw [bytes]
   exact V2.frameRoundTrip _ body _ (size.le.trans (len.le.trans room)) size
 
