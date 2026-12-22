@@ -115,7 +115,10 @@ theorem label {r : Registry} (h : ValidRows r.state) (w : Writer) (id : Std.I64)
       unfold updated at returned ⊢
       simp [dispatch, pages.label, alloc.string.String.len, checkedMk n, okCap, cmp, over,
         Registry.edit_metadata, getCall, eq, core.result.Result.Insts.CoreOpsTry.branch, Registry.is_stopping, stop,
-        pages.label.closure.Insts.CoreOpsFunctionFnOnceTupleSessionPairPairSessionBoolSession.call_once,
+        pages.label.closure.Insts.CoreOpsFunctionFnOnceTupleSessionPairTupleTupleBoolOptionSessionSession.call_once,
+        Session.changes, core.option.Option.map,
+        Session.changes.closure.Insts.CoreOpsFunctionFnOnceTupleSessionEvent.call_once,
+        Drain.change, Drain.publish, core.option.OptionShared0T.cloned, core.option.Option.expect,
         sessionCopy, Writer.emit, Writer.reply, VecDeque.push_back, trace, returned]
 
 open V2.Pages (encoded Envelope DefaultItem)

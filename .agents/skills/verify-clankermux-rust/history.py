@@ -51,7 +51,7 @@ fields = [line(session, prefix) for prefix in (
     "    pub id: String,", "    pub events:", "    pub body:", "    pub commands:", "    pub commands_limit:")]
 live = [line(session, prefix) for prefix in ("    pub stream:", "    pub prompts:")]
 effects = span(session, "    pub offset: u64,", "    pub held:")
-body = span(session, "pub enum Body {", "pub struct Session {")
+body = span(session, "pub enum Body {", "#[must_use]\npub(crate) struct Drain<'a> {")
 notices = span(session, "    PromptStart(PromptKind),", "    Bell,")
 handlers = span(session, "    fn semantic_prompt(", "    fn bell(")
 limit = line(session, "const PROMPTS:")
@@ -61,7 +61,7 @@ arms = span(session, "                Notice::PromptStart(prompt) =>", "        
 event = span(session, "            let event = match notice {", "                Notice::Report(")
 push = span(session, "            };\n            self.events.push(event);", "        }")
 guard(session, [*fields, *live, effects, body, notices, handlers, limit, prompt, mark, arms, event, push],
-      "01b071f9e5edd39ba50868886fb097b7ead5898dc24e898ea81cbf8453fd85cb", "session notices")
+      "e58245f88847fae123f9aab0dfdbe414849408cc2c65bb5d35abb45b215d00ab", "session notices")
 
 Path("shell.rs").write_text(
     "mod ghostty_vt {\n" + kinds + "}\n"

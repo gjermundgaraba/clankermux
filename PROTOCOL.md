@@ -391,11 +391,11 @@ reply. See [known omissions](spec/coverage/connection.md).
   retains (`latest + 1` when it retains none), and `latest`, the `seq`
   of the latest event (0 before the first). With `{}` as `params` the
   reply also holds the first page of current sessions, as `sessions` and
-  `next?` of a Page, and events are sent only for changes after the
-  moment of subscription; later pages come from `list`. With `after` and
-  `incarnation`, required together, the reply holds `gap` instead, and
-  the retained events with `seq` above `after` follow it, in order,
-  before any later event. `after` is the `seq` of the last event the
+  `next?` of a Page. Only events numbered after `latest` follow it. The
+  page can already show their effects. Later pages come from `list`.
+  With `after` and `incarnation`, required together, the reply holds
+  `gap` instead. The retained events with `seq` above `after` follow it
+  in order before any later event. `after` is the `seq` of the last event the
   client applied, or `latest` of a reply; `incarnation` the `WELCOME`'s
   it was counted in. `gap` is true when `incarnation` is not the
   server's (`seq` counts from 1 again on every start) or when events
@@ -620,6 +620,28 @@ them. The server retains the latest `limits.events` events in memory for
 | `attachment_opened`      | `id, channel, client, read_only` | An `OPEN` attached. |
 | `attachment_closed`      | `id, channel, reason`            | The attachment ended. |
 <!-- end generated -->
+
+Start with `subscribe {}`. Apply its page, subsequent `list` pages and
+numbered events in wire order on that connection. For each session in
+one server incarnation, the summaries in those pages and in
+`session_created`, `session_changed` and `session_exited` never go back
+to an older state.
+
+To continue after a disconnect, resume from the last applied cursor
+**before** applying new `list` pages. The same order holds if there is
+no gap. A `list` reply alone does not advance the cursor. Replaying from
+an earlier cursor or mixing replies from different connections can show
+older state.
+
+Overlapping changes can skip an intermediate state or repeat a newer one.
+For example, if two renames overlap, both events can show the second label.
+The first label can reappear after the second only if it was set again.
+A `session_changed` can already show `exited` before `session_exited`.
+
+This order does not give a snapshot across sessions. It does not cover
+`ATTACHED`, other request replies or events without a session summary.
+For example, a program status event still reports the record that changed,
+even if a page already shows the effect of a later acknowledgement.
 
 `id` is the session id in every event that carries it. For a terminal
 started in this server incarnation, the server numbers exactly one

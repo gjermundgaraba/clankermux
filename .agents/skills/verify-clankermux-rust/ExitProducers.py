@@ -9,10 +9,13 @@ sites = re.compile(rf"""
   | \b(?:Registry\s*::\s*new|park\s*::\s*load|read_output|send_replace|send_modify|send_if_modified)\b
   | (?:\.|::)\s*(?:prepare|restore|terminal|blank|register|edit_metadata
                   |remove_now|remove_after_grace|retire|emit|emit_session|emit_all
-                  |publish|take_events|add_marker|flush_effects|apply_status_report
+                  |publish|publish_with|publish_summary|change|changes|drain|slot_mut|select(?!\s*!)|observe
+                  |ack|set_policy|resize_to|remove_attachment|insert_entry
+                  |to_proto|take_events|add_marker|flush_effects|apply_status_report
                   |announce|drop_transient_records|apply_report)\b
   | (?:\.(?=\s*\w+\s*\()|::)\s*(?:end|ended|output|create|run|remove)\b
   | \b(?:exit_publication|park_lock|launches|publishing)\b
+  | \.\s*(?:issued|published|floor)\b
   | \bNumbered\b
   | \b(?:FrameType\s*::\s*Event|Event\s*::\s*\w+|Session(?:Created|Changed|Exited|Removed))\b
   | \bStatus\s*::\s*(?:Running|Restored|Exited)\b
@@ -38,34 +41,49 @@ reviewed = {
         "cursor": ".retained.front",
         "new": "launches .create .create park::load .restore .sessions Status::Running",
         "sessions": ".sessions.values ::terminal",
-        "restore": "on_exit: exited_at: ::blank .sessions.insert Entry::Standalone "
-                   ".emit Event::ProgramStatusRemoved",
+        "restore": "on_exit: exited_at: ::blank .to_proto .sessions.insert Entry::Standalone .emit "
+                   "Event::ProgramStatusRemoved",
         "park_locked": "::remove",
         "stop": "launches launches park_lock park_lock park_lock .sessions ::remove .sessions",
         "get": ".terminal",
         "subscribe": ".sessions .retained.iter .subscribers.push",
-        "page_of": ".sessions.range .terminal",
-        "emit": "Event::SessionChanged .terminal .seq+= FrameType::Event Numbered "
-                ".subscribers.retain .retained.push_back .retained.len events .retained.pop_front",
+        "page_of": ".sessions.range_mut .slot_mut .to_proto .issued .observe",
+        "emit": "Event::SessionChanged .terminal .publish",
         "emit_all": "events: events .emit",
         "emit_session": "events: .emit_all events .emit Event::SessionChanged",
         "create": ".prepare ::create .terminal .register ::publish .ended",
-        "register": ".sessions.insert Entry::Standalone .emit Event::SessionCreated",
-        "ended": "launches exit_publication publishing publishing .end events= .take_events .emit_all events .emit Event::SessionExited "
-                 "::remove .remove_after_grace",
-        "edit_metadata": "Status::Running events= .take_events .emit_all events",
+        "register": ".to_proto .insert_entry Entry::Standalone",
+        "ended": "publishing exit_publication .end events= .drain Event::SessionExited events.publish "
+                 "publishing launches ::remove .remove_after_grace",
+        "edit_metadata": "Status::Running events= .changes events.change events.publish_with",
         "remove_after_grace": "launches .remove_now",
         "remove": "launches exit_publication Status::Running .removed= .remove_now .remove_after_grace",
         "remove_now": "launches park_lock .retire .removed= ::remove .emit Event::SessionRemoved",
-        "read_output": "events= .output .take_events .emit_all events",
+        "read_output": "events= .output .drain events.publish",
         "park_when_due": "Status::Running",
         "stopping_during_an_accepted_edit_still_saves_it":
             "launches Registry::new .create on_exit: .edit_metadata park::load",
+        "observe": ".published .floor",
+        "select": ".published .published .floor .published .floor .observe",
+        "publish_summary": "Event::SessionChanged Event::SessionExited .sessions.get_mut ::slot_mut .select "
+                           "Event::SessionChanged .publish",
+        "insert_entry": ".sessions.insert .publish Event::SessionCreated",
+        "publish": ".seq+= FrameType::Event Numbered .subscribers.retain .retained.push_back .retained.len "
+                   "events .retained.pop_front",
+        "test_registry": "Registry::new",
+        "metadata_reply_keeps_its_capture_when_a_page_replaces_the_publication":
+            ".create .edit_metadata .to_proto .to_proto .changes .sessions .publish Event::SessionChanged",
+        "pages_and_newer_offers_keep_delayed_changes_current":
+            ".create .to_proto .changes .publish .output .publish .publish .publish Event::SessionCreated "
+            "Event::SessionChanged .sessions.get_mut .slot_mut .floor",
+        "close_drains_pending_errors_before_the_event_and_only_removal_skips_the_change":
+            ".create Event::AttachmentClosed Event::SessionChanged Event::SessionChanged .issued "
+            ".sessions.get_mut .slot_mut .published .floor",
     },
     "server/src/registry/runner.rs": {
         "<module>": "read_output",
-        "run": ".prepare ::create .terminal .managed= .sessions.insert Entry::Command "
-               ".emit Event::SessionCreated ::publish send_replace .ended .retire",
+        "run": ".prepare ::create .terminal .managed= .to_proto .insert_entry Entry::Command ::publish "
+               "send_replace .ended .retire",
         "retire": "Entry::Command .sessions.get_mut terminal.take .sessions.remove .terminal",
         "stop_command": "Entry::Command .sessions.get",
         "wait_for_commands": ".sessions.values Entry::Command Entry::Standalone",
@@ -77,7 +95,7 @@ reviewed = {
         "blank": "exit_publication park_lock managed: on_exit: exited_at: events: removed:",
         "status": "Status::Exited Status::Running Status::Restored",
         "live_mut": "&mutself.body",
-        "to_proto": "on_exit: exited_at:",
+        "to_proto": "on_exit: exited_at: ::to_proto",
         "take_events": "events",
         "output": "&mutself.body .flush_effects",
         "flush_effects": "&mutself.body .apply_status_report Event::CommandStarted Event::CommandEnded "
@@ -85,30 +103,43 @@ reviewed = {
         "apply_status_report": ".records.apply events.push Event::ProgramStatusChanged "
                                "events.push Event::ProgramStatusRemoved",
         "prompt_started": "&mutself.body .drop_transient_records",
-        "announce": "events.push Event::SessionChanged",
+        "announce": ".to_proto events.push Event::SessionChanged",
         "drop_transient_records": ".records.drop_transient events.push Event::ProgramStatusRemoved",
         "ack": ".records.ack events.push Event::ProgramStatusChanged .announce",
-        "apply_report": "&mutself.body",
+        "apply_report": "&mutself.body .resize_to",
+        "set_policy": ".resize_to",
+        "remove_attachment": ".resize_to",
         "resize_to": "&mutself.body .add_marker .flush_effects",
         "set_profile": "&mutself.body",
-        "end": ".exited_at= .exit= .flush_effects .add_marker MarkerKind::Exited .drop_transient_records",
-        "report_coalesced": "events .apply_report .take_events .emit_session events",
+        "end": ".exited_at= .exit= .flush_effects .add_marker MarkerKind::Exited .drop_transient_records "
+               ".to_proto",
+        "report_coalesced": "events= .apply_report .to_proto .changes events.publish",
+        "Drain": "events:",
+        "change": "Event::SessionChanged",
+        "publish": ".publish_with",
+        "publish_with": "events Event::SessionChanged .publish_summary .emit .publish_summary",
+        "changes": ".drain Event::SessionChanged",
+        "drain": "events= .take_events .issued events Event::SessionChanged .issued events",
+        "park_file": ".to_proto",
     },
     "server/src/attach.rs": {
-        "open": "events Event::AttachmentOpened events.push .apply_report .take_events .emit_session events .run",
-        "run": "events Status::Running .take_events .emit_all events "
-               ".emit Event::AttachmentClosed .emit Event::SessionChanged",
+        "open": "events= Event::AttachmentOpened events.push .apply_report .to_proto .changes events.publish "
+                ".run",
+        "run": "events .remove_attachment Status::Running .to_proto .changes events.publish_with .emit "
+               "Event::AttachmentClosed",
         "pull": "Status::Running MarkerKind::Exited",
+        "resume_session": ".to_proto",
+        "bootstrap": ".to_proto .to_proto",
     },
     "server/src/control.rs": {
         "finish": ".remove",
-        "dispatch": ".run .create .remove",
+        "dispatch": ".run .create .to_proto .remove",
         "cancel": ".remove",
         "send": "::run",
         "wait": "::run",
-        "ack": ".edit_metadata",
-        "label": ".edit_metadata .emit Event::SessionChanged",
-        "resize": ".apply_report events= .take_events .emit_session events",
+        "ack": ".edit_metadata .ack",
+        "label": ".edit_metadata .to_proto",
+        "resize": ".set_policy .apply_report .to_proto events= .changes events.publish",
     },
     "server/src/connection.rs": {
         "end": ".end",
@@ -136,12 +167,19 @@ reviewed = {
         "the_filter_stops_at_boundaries": ".run .run",
         "pages_commit_only_the_text_before_the_returned_cursor": ".run .run .run",
         "a_sequence_can_hide_the_cr_from_the_next_page": ".run .run .run",
-        "tail_pages_reassemble_across_control_sequences": ".run",
+        "tail_pages_reassemble_across_control_sequences": "::select .run",
+        "fit_json": ".drain",
     },
-    "server/src/records.rs": {"apply": ".remove .remove", "drop_transient": ".remove"},
+    "server/src/records.rs": {
+        "apply": ".remove .remove",
+        "drop_transient": ".remove",
+        "done_and_error_stay_unseen_until_acked_or_replaced": ".ack .ack .ack",
+        "attention_is_the_most_urgent_unseen_record": ".ack .ack",
+    },
     "server/src/stream.rs": {
         "ring_drops_oldest_bytes_and_markers": ".add_marker",
         "oversized_appends_keep_suffix_and_lifetime_offsets": ".add_marker .add_marker",
+        "append": ".drain",
     },
     "server/src/stream/retention.rs": {
         "check_history": "Event::Output Event::Resize .add_marker",
@@ -151,9 +189,15 @@ reviewed = {
     "server/src/wait.rs": {
         "find": ".end",
         "output_arriving_during_a_search_belongs_to_the_next_observation":
-            "Registry::new .create .output .output .apply_report",
+            "Registry::new .create .output .observe .output .apply_report",
+        "drop_front": ".drain",
+        "run": ".observe",
     },
-    "clankermux/src/attach.rs": {"apply": "Status::Restored Status::Exited", "next": ".ended"},
+    "clankermux/src/attach.rs": {
+        "apply": "Status::Restored Status::Exited",
+        "next": ".ended",
+        "keys": ".drain",
+    },
     "clankermux/src/main.rs": {
         "Cli": "events events",
         "following_pages": ".sessions",

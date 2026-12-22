@@ -43,7 +43,7 @@ theorem candidates (s : State) (after : Option String) :
 
 open closure_1.Insts
 
-private noncomputable abbrev choose :=
+noncomputable abbrev choose :=
   CoreOpsFunctionFnMutTuplePairShared0StringShared1EntryOptionGuardSession
 
 private theorem collectRows (rs : List Row) :
@@ -57,7 +57,7 @@ private theorem collectRows (rs : List Row) :
         runner.Entry.terminal, entry.core.option.Option.as_ref, core.option.OptionShared0T.cloned,
         GuardSession.Insts.CoreCloneClone.clone, visible, terminal] at ih ⊢ <;> simp [ih]
 
-private theorem selection (s : State) (after : Option String) :
+theorem selection (s : State) (after : Option String) :
     let xs := visible (eligible s after)
     ∃ cap : xs.length ≤ Std.Usize.max,
       (do
@@ -83,7 +83,7 @@ def page (p : proto.message.Page) : V2.Pages.Page := ⟨p.sessions.val.map proje
 
 open closure_2.Insts closure_2.closure.Insts
 
-private theorem finish (out : Output) (more : Bool) :
+theorem finish (out : Output) (more : Bool) :
     (do
       let q ← core.bool.Bool.then CoreOpsFunctionFnOnceTupleOptionString more out
       let next ← core.option.OptionOption.flatten q

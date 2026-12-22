@@ -41,6 +41,8 @@ pty = at(b"pub struct PtyIo {")
 pending = at(b"    pub pending: Option<Pending>,")
 prompts = at(b"    pub prompts: VecDeque<u64>,")
 body = at(b"pub enum Body {")
+drain = at(b"#[must_use]\npub(crate) struct Drain<'a> {")
+declared = at(b"pub struct Session {")
 managed = at(b"    pub(crate) managed:")
 exited = at(b"    pub exited_at: Option<String>,")
 attached = at(b"    pub attached: Vec<Attachment>,")
@@ -68,13 +70,24 @@ take = after(b"                live.pending.take()")
 (delay,) = re.findall(rb"^        tokio::time::sleep\((.+)\)\.await;$", source[queued:wake], re.M)
 decision = at(b"            let changed = pending")
 notify = at(b"                .then(|| s.to_proto(false));")
+if not source[queued:wake].endswith(b"""        let events = {
+            let mut s = session.lock().unwrap();
+            let pending = s.live_mut().and_then(|live| {
+""") or source[take:decision] != b"            });\n" or not source[notify:].startswith(b"""                .then(|| s.to_proto(false));
+            s.changes(&session, changed)
+        };
+        events.publish(&registry);
+    });
+}
+"""):
+    raise SystemExit("Review the viewport timer lock, reservation and publication")
 guard(source, [
     (check, unparked), (attachment, client), (viewport, since), (origin, pty),
-    (pending, prompts), (body, managed), (exited, after(b"    pub exited_at: Option<String>,")),
+    (pending, prompts), (body, drain), (declared, managed), (exited, after(b"    pub exited_at: Option<String>,")),
     (attached, records), (field, after(b"    pub body: Body,")), (running, gone), cursor.span(1),
     (cells, find), (found, smallest), (smallest, apply), (apply, resize), (resize, policy),
     (policy, profile), (queue, queued), (wake, take), (decision, notify),
-], "30ea21dacadefb274c54d5d3558b89be201f433fdf74822645d7ad81ee628516", "the live cursor, size policy and recorded viewports in session.rs")
+], "c4d17031e283cd5c46d1024a219a61b4ea833b2111c4b8df4ba9f628616540dd", "the live cursor, size policy and recorded viewports in session.rs")
 
 validation = control.index(b"\n") + 1
 lookup = at(b"    let session = registry.get(", control)
@@ -84,8 +97,19 @@ axes = at(b"    if p.cols.is_some()", control)
 current = at(b"        let current = s.size();", control)
 report = at(b"        let report = Viewport {", control)
 set_size = at(b"        changed |= s.apply_report(", control)
+if control[lookup:route] != b"""    let session = registry.get(&p.session)?;
+    let mut s = session.lock().unwrap();
+    s.running()?;
+""" or control[events:] != b"""    let changed = changed.then(|| s.to_proto(false));
+    let events = s.changes(&session, changed);
+    drop(s);
+    events.publish(registry);
+    Ok(proto::Empty {})
+}
+""":
+    raise SystemExit("Review the resize lock, reservation and publication")
 guard(control, [(validation, lookup), (axes, current), (report, set_size)],
-      "91f9007a85fb5ba6b8d7aeb5093f5c9bae69a19269e7b53cb37315359ca8cb1c", "control.rs resize ordering")
+      "ee8f5275b19273f81da72cf7fac62964a56a1b53be3d447018dfc7c79a8f0279", "control.rs resize ordering")
 
 Path("cursor.rs").write_bytes(cursor.group(1))
 Path("resize_to.rs").write_bytes(b"impl Session {\n" + source[resize:policy] + b"}\n")
@@ -101,7 +125,8 @@ pub type Fail = (ErrorCode, String);
     + b"pub struct Live {\n"
     + source[pending:prompts]
     + b"}\npub struct Parked;\n"
-    + source[body:managed]
+    + source[body:drain]
+    + source[declared:managed]
     + b"    trace: Trace,\n"
     + source[exited:after(b"    pub exited_at: Option<String>,")]
     + source[field:after(b"    pub body: Body,")]

@@ -5,7 +5,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use ghostty_vt::keys::{KeyEncoder, KeyPress, encode_paste};
 use proto::catalog::Call;
-use proto::{Closed, ClosedReason, ErrorCode, Event, Request, Sent, Size, Viewport};
+use proto::{Closed, ClosedReason, ErrorCode, Request, Sent, Size, Viewport};
 use rustix::process::Signal;
 use serde::Serialize;
 use tokio::sync::oneshot;
@@ -310,10 +310,10 @@ fn send_signal(registry: &Registry, id: &str, signal: Signal) -> Result<proto::E
 }
 
 fn ack(registry: &Arc<Registry>, p: &proto::AckParams) -> Result<proto::Acked, Fail> {
-    let record_ids = registry.edit_metadata(&p.session, |s| {
+    let (record_ids, _) = registry.edit_metadata(&p.session, |s| {
         let ids = s.ack(p.record_ids.as_deref());
         let changed = !ids.is_empty();
-        (ids, changed)
+        (ids, changed, None)
     })?;
     Ok(proto::Acked { record_ids })
 }
@@ -322,14 +322,11 @@ fn label(registry: &Arc<Registry>, p: proto::LabelParams) -> Result<proto::Sessi
     if p.label.len() > proto::cap(registry.config.limits.label) {
         return Err((ErrorCode::LimitExceeded, "label too long".into()));
     }
-    let out = registry.edit_metadata(&p.session, |s| {
+    let ((), reply) = registry.edit_metadata(&p.session, |s| {
         s.label = p.label;
-        (s.to_proto(false), true)
+        ((), true, Some(s.to_proto(false)))
     })?;
-    registry.emit(Event::SessionChanged {
-        session: out.clone(),
-    });
-    Ok(out)
+    Ok(reply.expect("label captures a change"))
 }
 
 fn resize(registry: &Registry, p: &proto::ResizeParams) -> Result<proto::Empty, Fail> {
@@ -363,9 +360,9 @@ fn resize(registry: &Registry, p: &proto::ResizeParams) -> Result<proto::Empty, 
         changed |= s.apply_report(report, Source::Resize);
     }
     let changed = changed.then(|| s.to_proto(false));
-    let events = s.take_events();
+    let events = s.changes(&session, changed);
     drop(s);
-    registry.emit_session(events, changed);
+    events.publish(registry);
     Ok(proto::Empty {})
 }
 

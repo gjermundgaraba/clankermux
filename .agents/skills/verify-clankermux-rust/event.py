@@ -21,7 +21,7 @@ terminal = at(b"    fn terminal(&self, id:")
 cursor = at(b"    fn cursor(")
 registry = at(b"impl Registry {\n    pub fn new(")
 bounds = at(b"        let (oldest, latest) = state.cursor();")
-page_read = at(b"                let page = self.page_of(&state, None);")
+page_read = at(b"                let page = self.page_of(&mut state, None);")
 response = at(b"        match result {")
 loop = at(b"            for (_, bytes) in state.retained.iter().filter(")
 register = at(b"        state.subscribers.push(")
@@ -34,6 +34,8 @@ points = [cap, page, state, sessions, seq, terminal, cursor, registry, bounds, p
           response, loop, register, page_of, increment, encode, retain, batch]
 if points != sorted(set(points)):
     raise SystemExit("Review the order of registry.rs fields and event handling")
+if source[page_of:source.index(b"\n    pub fn emit(", page_of)].count(b"state") != 2:
+    raise SystemExit("Review page_of: a page may update terminal slots, not the journal")
 after_page = source.index(b"\n", page_read) + 1
 end_loop = register - len(b"        }\n")
 
@@ -43,7 +45,7 @@ call, = re.findall(rb"^            \*subscribed \|?= registry\.subscribe\(writer
 context = (source[:cap] + source[page:state] + source[sessions:seq] + source[terminal:cursor]
            + source[registry:increment]
            + source[encode:retain] + source[batch:] + dispatch.replace(call, b"", 1))
-if sha256(context).hexdigest() != "2dddece45749bd74179f2d916fc737a6fac3e7dce4d5f8cb321920cf7043de9f":
+if sha256(context).hexdigest() != "ef75ed0454d1efbb9362ed5f342428aaf91cbdc6678ce0db1f7f41a80ffbdd12":
     raise SystemExit("Review registry.rs and control.rs, including selection, writer clones and replay returns")
 
 selection, count = re.subn(rb'("[^"\n]*")\.into\(\)', rb'literal(\1)', source[after_page:response])

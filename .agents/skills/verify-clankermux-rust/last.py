@@ -17,7 +17,7 @@ session = Path("session.rs").read_text()
 live = line(part(session, "pub struct Live {", "impl Live {"), "    pub stream: Stream,")
 declaration = part(session, "pub struct Session {", "impl Session {")
 fields = line(declaration, "    pub commands: Commands,") + line(declaration, "    pub body: Body,")
-body = part(session, "pub enum Body {", "pub struct Session {")
+body = part(session, "pub enum Body {", "#[must_use]\npub(crate) struct Drain<'a> {")
 read = Path("server-read.rs").read_text()
 unavailable = part(read, "fn unavailable(", "struct Text {")
 last = part(read, "fn last_command_bytes(", "fn replay(")
@@ -40,7 +40,7 @@ context = (
     + fail + internal
 )
 digest = sha256(context.encode()).hexdigest()
-if digest != "e8aca787f6477905d9487e5a9abc3d2eff08ba7879404d6d6f79473ac362242f":
+if digest != "adfae59084a7812d54c118d6e2c9212a252cedb7020cc8039534f26b300ee29f":
     raise SystemExit("Review command source projection, error conversion and terminal observer")
 
 Path("last.rs").write_text(

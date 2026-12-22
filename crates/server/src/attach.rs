@@ -113,7 +113,7 @@ pub fn open(
     let (close_tx, close_rx) = mpsc::unbounded_channel();
     let finished = Arc::new(AtomicBool::new(false));
     let ended = Arc::new(AtomicBool::new(false));
-    let (events, snapshot) = {
+    let events = {
         let mut s = session.lock().unwrap();
         if s.attached.len() as u64 >= limits.attachments {
             return Err((ErrorCode::LimitExceeded, "too many attachments".into()));
@@ -163,9 +163,10 @@ pub fn open(
                 }
             }
         }
-        (s.take_events(), s.to_proto(false))
+        let changed = s.to_proto(false);
+        s.changes(session, Some(changed))
     };
-    registry.emit_session(events, Some(snapshot));
+    events.publish(registry);
     let task = Task {
         id,
         channel,
@@ -242,19 +243,6 @@ struct Task {
 impl Task {
     async fn run(mut self, resume: Option<StreamCursor>) {
         let end = self.serve(resume).await;
-        let (events, snapshot, last) = {
-            let mut s = self.session.lock().unwrap();
-            s.remove_attachment(self.id);
-            self.ended.store(true, Ordering::Release);
-            let last = s.attached.is_empty() && s.status() == Status::Running;
-            (s.take_events(), s.to_proto(false), last)
-        };
-        self.registry.emit_all(events);
-        if last {
-            let registry = self.registry.clone();
-            let session = self.session.clone();
-            tokio::spawn(async move { registry.park(&session).await });
-        }
         let removed = matches!(
             &end,
             End::Frame(Ending::Closed(Closed {
@@ -262,29 +250,42 @@ impl Task {
                 ..
             }))
         );
-        let reason = match &end {
-            End::Frame(Ending::Closed(closed)) => closed.reason.to_string(),
-            End::Frame(Ending::Error(code, _)) => code.to_string(),
-            End::Disconnected => "disconnected".into(),
+        let session = self.session.clone();
+        let (events, id, last) = {
+            let mut s = self.session.lock().unwrap();
+            s.remove_attachment(self.id);
+            self.ended.store(true, Ordering::Release);
+            let last = s.attached.is_empty() && s.status() == Status::Running;
+            let changed = (!removed).then(|| s.to_proto(false));
+            (s.changes(&session, changed), s.id.clone(), last)
         };
-        if let End::Frame(ending) = end {
-            self.send_ending(ending);
-        }
-        self.close.close();
-        while let Ok(ending) = self.close.try_recv() {
-            if let Ending::Error(..) = ending {
+        let registry = self.registry.clone();
+        events.publish_with(&registry, || {
+            if last {
+                let registry = self.registry.clone();
+                let session = self.session.clone();
+                tokio::spawn(async move { registry.park(&session).await });
+            }
+            let reason = match &end {
+                End::Frame(Ending::Closed(closed)) => closed.reason.to_string(),
+                End::Frame(Ending::Error(code, _)) => code.to_string(),
+                End::Disconnected => "disconnected".into(),
+            };
+            if let End::Frame(ending) = end {
                 self.send_ending(ending);
             }
-        }
-        self.registry.emit(Event::AttachmentClosed {
-            id: snapshot.id.clone(),
-            channel: self.id,
-            reason,
+            self.close.close();
+            while let Ok(ending) = self.close.try_recv() {
+                if let Ending::Error(..) = ending {
+                    self.send_ending(ending);
+                }
+            }
+            self.registry.emit(Event::AttachmentClosed {
+                id,
+                channel: self.id,
+                reason,
+            });
         });
-        if !removed {
-            self.registry
-                .emit(Event::SessionChanged { session: snapshot });
-        }
     }
 
     fn send_ending(&self, ending: Ending) {

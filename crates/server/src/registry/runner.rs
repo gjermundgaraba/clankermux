@@ -5,14 +5,15 @@ use std::time::Duration;
 use tokio::io::unix::AsyncFd;
 use tokio::sync::Notify;
 
-use proto::{ErrorCode, Event, Exit, FollowParams, Progress, RunParams, Started};
+use proto::{ErrorCode, Exit, FollowParams, Progress, RunParams, Started};
 use rustix::process::{Pid, Signal};
 use tokio::process::Child;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Fail, Registry, Terminal, exit_of, internal, keep_log, read_output, spawn_error, write_input,
+    Fail, Registry, Slot, Terminal, exit_of, internal, keep_log, read_output, spawn_error,
+    write_input,
 };
 use crate::log::{self, Completion};
 use crate::pty;
@@ -21,9 +22,9 @@ use crate::session::{Shared, blocking};
 const STOP_AFTER: Duration = Duration::from_secs(5);
 
 pub(super) enum Entry {
-    Standalone(Shared),
+    Standalone(Slot),
     Command {
-        terminal: Option<Shared>,
+        terminal: Option<Slot>,
         stop: CancellationToken,
         done: watch::Receiver<Option<Completion>>,
     },
@@ -32,8 +33,15 @@ pub(super) enum Entry {
 impl Entry {
     pub(super) fn terminal(&self) -> Option<&Shared> {
         match self {
-            Self::Standalone(session) => Some(session),
-            Self::Command { terminal, .. } => terminal.as_ref(),
+            Self::Standalone(slot) => Some(&slot.shared),
+            Self::Command { terminal, .. } => terminal.as_ref().map(|slot| &slot.shared),
+        }
+    }
+
+    pub(super) fn slot_mut(&mut self) -> Option<&mut Slot> {
+        match self {
+            Self::Standalone(slot) => Some(slot),
+            Self::Command { terminal, .. } => terminal.as_mut(),
         }
     }
 }
@@ -64,25 +72,23 @@ impl Registry {
         let (done, rx) = watch::channel(None);
         let stop = self.stop_commands.child_token();
         let registry = self.clone();
-        let screen = match &output {
+        let (screen, initial) = match &output {
             Output::Terminal(term) => {
-                term.session.lock().unwrap().managed = true;
-                Some(term.session.clone())
+                let mut session = term.session.lock().unwrap();
+                session.managed = true;
+                (Some(term.session.clone()), Some(session.to_proto(false)))
             }
-            Output::Pipe(_) => None,
+            Output::Pipe(_) => (None, None),
         };
-        self.state.lock().unwrap().sessions.insert(
+        self.insert_entry(
             id.clone(),
             Entry::Command {
-                terminal: screen.clone(),
+                terminal: screen.clone().map(Slot::new),
                 stop: stop.clone(),
                 done: rx,
             },
+            initial,
         );
-        if let Some(screen) = &screen {
-            let session = screen.lock().unwrap().to_proto(false);
-            self.emit(Event::SessionCreated { session });
-        }
         tokio::spawn(async move {
             let mut result = output.wait(&registry, child, Some(log), Some(stop)).await;
             let dir = registry.config.log_dir.as_deref().unwrap();
@@ -106,7 +112,7 @@ impl Registry {
         if let Entry::Command { terminal, done, .. } = state.sessions.get_mut(id)?
             && done.borrow().as_ref().is_some_and(|result| result.unsaved)
         {
-            return terminal.take();
+            return terminal.take().map(|slot| slot.shared);
         }
         state.sessions.remove(id)?.terminal().cloned()
     }

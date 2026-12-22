@@ -1,4 +1,5 @@
 module
+public import Sealed.Types
 public import IdentityModel.Types
 @[expose] public section
 open Aeneas Aeneas.Std

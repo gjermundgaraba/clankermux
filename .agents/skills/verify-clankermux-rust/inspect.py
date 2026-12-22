@@ -23,7 +23,7 @@ context = (
     + span(session, "pub fn blocking<", "\n}\n")
     + span(session, "pub struct Live {", "    pub fn status(&self)")
 )
-if sha256(context.encode()).hexdigest() != "03bf302c7f97710c43e025b32fcf3f1f919266f78a47b44e0f53d573b398d6de":
+if sha256(context.encode()).hexdigest() != "253ea7620280e5a723db3b79a67e77483e5eea0d1eae3ea4e632cfe7d8bb811e":
     raise SystemExit("Review Registry::get, Session, blocking and terminal callback projections")
 
 driver = span(read, "pub fn read(", "fn past_end(").rstrip() + "\n"

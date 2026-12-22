@@ -10,10 +10,10 @@ def reviewed(name, digest):
     return data.decode()
 
 
-registry = reviewed("registry", "a981570b936339a034e18d77469a2bc7682b96fd4fcb5f8fd6ac330caf37a3a3")
-runner = reviewed("runner", "0b2cb7bc9690d00442d15d2b6425f1012a9162b99b16140e9b9f2076550fbff3")
-session = reviewed("session", "6e5df467842609f681c154a319e4b3517e413e84fd9df05443bc30621f3e51f5")
-attach = reviewed("attach", "abbd741f56e6f911a9cc0411a734472baedf64a430f678a5332c64f815b15097")
+registry = reviewed("registry", "420ac205c7fc3d28a82809cde3a3193a1463193ffbf79efbbb59b23a5234c6cb")
+runner = reviewed("runner", "774167e35a5e6b0dd8ba9c78de4e939940827166420e5714f8fe37cbfddb02b8")
+session = reviewed("session", "5938ed27660b6323b08f4ac7f937b884c21985370faf6997b301cc69bef96d96")
+attach = reviewed("attach", "8533083d92b0ff0fab390debe6f3a1300248baf7d9193c50801f874376ea8f74")
 terminal = reviewed("terminal", "4d2610c79c596b210fd75669d8bc4c72d1fc95e6881d3bb4fd957ae379094a88")
 
 
@@ -30,17 +30,39 @@ def projected(body, cuts):
     return body
 
 
-def locked(source, signature, first):
-    body = span(source, signature, "\n    }\n")
-    guard = "        let mut state = self.state.lock().unwrap();\n"
-    if not body.split("\n", 1)[1].startswith(guard + first) or re.search(
-        r"\b(?:drop|forget|await)\b|&mut state\b|let (?:mut )?state =", body.split(guard, 1)[1]
+def locked(source, signature, first, lead="", publish=None, diverge=None):
+    body = span(source, signature, "\n    }\n").split("\n", 1)[1]
+    guard = lead + "        let mut state = self.state.lock().unwrap();\n"
+    held = body.removeprefix(guard)
+    for step in filter(None, (publish, diverge)):
+        if held.count(step) != 1:
+            raise SystemExit(f"Review the guarded step in {signature}")
+        held = held.replace(step, "")
+    if not body.startswith(guard + first) or re.search(
+        r"\b(?:drop|forget|await)\b|&mut state\b|let (?:mut )?state =", held
     ):
         raise SystemExit(f"Review state guard through {signature}")
 
 
-locked(registry, "    pub fn emit(&self,", "        if let Event::SessionChanged")
+append = "self.publish(&mut state, event);"
+locked(registry, "    pub fn emit(&self,", "        if let Event::SessionChanged", publish=append)
+locked(registry, "    pub(crate) fn publish_summary(", "        let slot = state\n", """\
+        let (Event::SessionChanged { session: row } | Event::SessionExited { session: row }) =
+            &mut event
+        else {
+            unreachable!()
+        };
+""", append, """drop(state);
+            unreachable!("exit gate holds membership");""")
+locked(registry, "    fn insert_entry(&self,", "        state.sessions.insert(id, entry);",
+       publish="self.publish(&mut state, Event::SessionCreated { session });")
 locked(runner, "    pub(super) fn retire(&self,", "        if let Entry::Command")
+sources = registry + runner + session + attach + Path("control.rs").read_text()
+for site, count in [(r"\bself\.publish\(", 3), (r"\bfn publish\(&self, state: &mut State, event: Event\)", 1),
+                    (r"\.seq \+= ", 1), (r"\.retained\.push_back\(", 1), (r"\.subscribers\.retain\(", 1),
+                    (r"\.emit_(?:all|session)\(", 1), (r"\bemit\(", 7)]:
+    if len(re.findall(site, sources)) != count:
+        raise SystemExit(f"Review event numbering and raw emission at {site}")
 constructor = span(registry, "        let registry = Arc::new(Registry {", "        for loaded in")
 if constructor.count("runtime: tokio::runtime::Handle::current(),") != 1:
     raise SystemExit("Review the runtime used to join a busy save")
@@ -65,11 +87,11 @@ critical = projected(
         ("s.exit_publication = Some(publication.clone());",
          "let installed = Some(publication.clone()); trace.push_back(Edge::Install(publication));"),
         ("let snapshot = s.end(exit);", "trace.push_back(Edge::Seal);"),
-        ("let events = s.take_events();", "trace.push_back(Edge::Drain);"),
+        ("let events = s.drain(session, Some(Event::SessionExited { session: snapshot }));",
+         "trace.push_back(Edge::Drain); let tail = Some(Event::SessionExited { session: snapshot });"),
         ("drop(s);", "trace.push_back(Edge::UnlockSession);"),
-        ("self.emit_all(events);", "self.emit_all(events); trace.push_back(Edge::Flush);"),
-        ("self.emit(Event::SessionExited { session: snapshot });",
-         "self.emit(Event::SessionExited { session: snapshot }); trace.push_back(Edge::Publish);"),
+        ("events.publish(self);",
+         "self.emit_all(events); trace.push_back(Edge::Flush); self.finish(tail); trace.push_back(Edge::Publish);"),
         ("drop(publishing);", "trace.push_back(Edge::Release(publishing));"),
         ("let _admission = remove.then(|| self.launches.token());",
          "if remove { trace.push_back(Edge::Automatic); }"),
@@ -106,9 +128,90 @@ def completion(source, start, end, selected):
 
 completion(registry, "        let shared = terminal.session.clone();",
            "        Ok(snapshot)", "let snapshot = self.register(&shared);")
-completion(runner, "        let screen = match &output {",
-           "        Ok(started)", "terminal: screen.clone(),")
-stamp = span(registry, "        if let Event::SessionChanged", "        state.subscribers.retain")
+completion(runner, "        let (screen, initial) = match &output {",
+           "        Ok(started)", "terminal: screen.clone().map(Slot::new),")
+
+entry = projected(span(runner, "pub(super) enum Entry", "    pub(super) fn slot_mut("), [
+    ("Standalone(Slot)", "Standalone(Shared)"),
+    ("Option<Slot>", "Option<Shared>"),
+    ("Some(&slot.shared)", "Some(slot)"),
+    ("terminal.as_ref().map(|slot| &slot.shared)", "terminal.as_ref()"),
+])
+if span(session, "    pub(crate) fn publish(self", "\n    }\n").split("\n", 1)[1] != (
+    "        self.publish_with(registry, || {});"
+):
+    raise SystemExit("Review publication without work before the last event")
+capture = span(session, "    pub(crate) fn drain<'a>(", "\n    }\n").split("\n", 1)[1]
+if not capture.startswith("        let events = self.take_events();\n") or not capture.endswith("""
+        Drain {
+            source,
+            events,
+            before,
+            tail,
+        }""") or len(re.findall(r"\btail\b", capture)) != 2 or (
+    len(re.findall(r"\bevents\b", capture)) != 3 or "&mut events" in capture
+):
+    raise SystemExit("Review the captured events and last event")
+ordered = span(session, "    pub(crate) fn publish_with(", "\n    }\n").split("\n", 1)[1]
+offers, last = ordered.split("        before_tail();\n") if ordered.count("before_tail();\n        if let") == 1 else (ordered, "")
+offers = projected(offers, [
+    ("        let mut position = self.before;\n", ""),
+    ("in self.events", "in events"),
+    ("                position += 1;\n", ""),
+    ("registry.publish_summary(self.source, position, event);", "self.emit(event);"),
+    ("registry.emit(event);", "self.emit(event);"),
+])
+last = projected(last, [
+    ("= self.tail", "= tail"),
+    ("registry.publish_summary(self.source, position + 1, event);", "self.emit(event);"),
+])
+change = projected(span(session, "        self.drain(\n            source,", "\n    }\n"), [
+    ("self.drain(\n            source,\n", ""),
+    (",\n        )", ""),
+])
+insert = projected(span(registry, "        if let Some(session) = initial {", "\n    }\n"), [
+    ("self.publish(&mut state, Event::SessionCreated { session });", "self.emit(Event::SessionCreated { session });"),
+])
+created = projected(span(registry, "        self.insert_entry(", "        tokio::spawn(park_when_due"), [
+    ("""            snapshot.id.clone(),
+            runner::Entry::Standalone(Slot::new(shared.clone())),
+""", ""),
+])
+managed = projected(span(runner, "        self.insert_entry(", "        tokio::spawn(async move"), [
+    ("""            id.clone(),
+            Entry::Command {
+                terminal: screen.clone().map(Slot::new),
+                stop: stop.clone(),
+                done: rx,
+            },
+""", ""),
+])
+if span(runner, "        let (screen, initial) = match &output {", "        self.insert_entry(") != """\
+        let (screen, initial) = match &output {
+            Output::Terminal(term) => {
+                let mut session = term.session.lock().unwrap();
+                session.managed = true;
+                (Some(term.session.clone()), Some(session.to_proto(false)))
+            }
+            Output::Pipe(_) => (None, None),
+        };
+""":
+    raise SystemExit("Review the initial command snapshot")
+withdrawn = projected(span(attach, "            let changed = (!removed)", "        };\n        let registry"), [
+    ("(!removed).then(|| s.to_proto(false));", "(!removed).then_some(snapshot.clone());"),
+    ("(s.changes(&session, changed), s.id.clone(), last)",
+     "let tail = Pending::changes(changed); let id = snapshot.id.clone();"),
+])
+handler = span(attach, "        events.publish_with(&registry, || {", "\n    }\n")
+if not handler.startswith("""        events.publish_with(&registry, || {
+            if last {""") or not handler.endswith("""
+            });
+        });""") or handler.count("registry.emit(") != 1:
+    raise SystemExit("Review the attachment close before its session change")
+stamp = projected(
+    span(registry, "        if let Event::SessionChanged", "\n    }\n")
+    + span(registry, "        state.seq += 1;", "        state.subscribers.retain"),
+    [(append, "")])
 fanout = span(registry, "        state.subscribers.retain", "        state.retained_bytes +=")
 with Path("journal.rs").open("a") as file:
     file.write("""
@@ -121,7 +224,7 @@ mod runner {
     use super::{Shared, Completion};
     type CancellationToken = ();
     mod watch { pub type Receiver<T> = T; }
-""" + span(runner, "pub(super) enum Entry", "impl Registry {") + """
+""" + entry + """}
 }
 use runner::Entry;
 struct Slots<T>(VecDeque<(String, T)>);
@@ -157,7 +260,19 @@ enum Edge {
 struct Pending(VecDeque<Event>);
 impl Pending {
     fn emit(&mut self, event: Event) { self.0.push_back(event); }
-""" + span(registry, "    pub fn emit_all(", "    pub fn create(").replace("&self,", "&mut self,") + """
+    pub fn emit_all(&mut self, events: Vec<Event>) {
+""" + offers + """    }
+    fn finish(&mut self, tail: Option<Event>) {
+""" + last + """
+    }
+    fn changes(changed: Option<proto::Session>) -> Option<Event> {
+""" + change + """
+    }
+    pub fn emit_session(&mut self, events: Vec<Event>, changed: Option<proto::Session>) {
+        let tail = Self::changes(changed);
+        self.emit_all(events);
+        self.finish(tail);
+    }
 }
 use proto::{OnExit, Attention, Closed, ClosedReason, ErrorCode, Peer};
 """ + span(session, "#[derive(Default, PartialEq)]\npub struct Announced", "/// Relative luminance")
@@ -180,19 +295,28 @@ fn opened(s: &mut Attached, id: u64, open: Open) {
 }
 struct Task { registry: Pending, id: u64 }
 impl Task {
-    fn closed(&mut self, end: End, snapshot: proto::Session) {
-""" + span(attach, "        let removed = matches!(", "        if let End::Frame(ending) = end")
+    fn finished(&mut self, end: End, events: Vec<Event>, snapshot: proto::Session) {
+""" + span(attach, "        let removed = matches!(", "        let session = self.session.clone();")
+    + withdrawn + """        self.registry.emit_all(events);
+""" + span(handler, "            let reason = match &end {", "            if let End::Frame(ending) = end")
         .replace("closed.reason.to_string()", "closed_text(closed.reason)")
         .replace("code.to_string()", "error_text(*code)")
         .replace('"disconnected".into()', 'super::literal("disconnected")')
-    + span(attach, "        self.registry.emit(Event::AttachmentClosed", "    fn send_ending(") + """
+    + handler[handler.index("            self.registry.emit("):].removesuffix("        });") + """        self.registry.finish(tail);
+    }
+    fn closed(&mut self, end: End, snapshot: proto::Session) {
+        self.finished(end, Vec::new(), snapshot);
+    }
 }
 fn closed_text(_c: ClosedReason) -> String { unreachable!() }
 fn error_text(_e: ErrorCode) -> String { unreachable!() }
 
 impl Pending {
+    fn insert_entry(&mut self, initial: Option<proto::Session>) {
+""" + insert + """
+    }
     fn register(&mut self, snapshot: proto::Session) -> proto::Session {
-""" + span(registry, "        self.emit(Event::SessionCreated", "        tokio::spawn(park_when_due") + """
+""" + created + """
         snapshot
     }
     fn withdraw(&mut self, id: String, publication: Option<u64>, winner: Option<u64>,
@@ -214,10 +338,8 @@ impl Pending {
     fn removed(&mut self, id: String) {
 """ + span(registry, "        self.emit(Event::SessionRemoved", "\n    }").replace("id.to_string()", "id") + """
     }
-    fn command(&mut self, screen: Option<proto::Session>) {
-""" + span(runner, "        if let Some(screen) = &screen", "        tokio::spawn(async move")
-        .replace("&screen {", "screen {")
-        .replace("screen.lock().unwrap().to_proto(false)", "screen") + """
+    fn command(&mut self, initial: Option<proto::Session>) {
+""" + managed + """
     }
 }
 use std::time::{Duration, Instant};

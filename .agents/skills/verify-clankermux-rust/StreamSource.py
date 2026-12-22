@@ -20,7 +20,7 @@ blank = field(r"fn blank\(.*?^    }")
 output = field(r"fn output\(.*?^    }")
 terminal = span(registry, r"    fn terminal\(\n.*?^    }")
 context = terminal, blank, output
-if sha256("\0".join(context).encode()).hexdigest() != "be6dced2e5c8df18c50e92477e85df18618a9e750508bdfdb00d19447230bc62":
+if sha256("\0".join(context).encode()).hexdigest() != "f951af9ae0a56e9226ee4a4a59fb1064e1c4543705c6f54ba73c924455a47f75":
     raise SystemExit("Review live stream initialization, output control flow and omitted terminal effects")
 
 Path("source.rs").write_text(

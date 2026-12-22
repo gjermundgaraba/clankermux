@@ -1,6 +1,8 @@
 from hashlib import sha256
 from pathlib import Path
 
+import slots
+
 session, registry, runner, log = [Path(name + ".rs").read_text() for name in ("session", "registry", "runner", "log")]
 
 
@@ -13,9 +15,9 @@ stream = Path("stream.rs").read_text()
 kind = part(stream, "pub enum MarkerKind {", "pub struct Marker {")
 live_mut = part(session, "    pub fn live_mut(", "    pub fn parked(")
 end = part(session, "    pub(crate) fn end(", "    pub fn park_file(")
-body = part(session, "pub enum Body {", "pub struct Session")
+body = part(session, "pub enum Body {", "#[must_use]\npub(crate) struct Drain")
 gates = part(session, "    pub fn status(&", "    pub fn live(&")
-entry = part(runner, "pub(super) enum Entry {", "impl Registry {")
+entry = slots.entry(runner)
 terminal = part(registry, "    fn terminal(&self, id:", "    fn cursor(&self)")
 retire = part(runner, "        if let Entry::Command { terminal, done, .. }", "\n    }")
 stop = part(runner, "        let Some(Entry::Command { stop, done, .. })", "\n    }")
@@ -27,8 +29,10 @@ fields = "\n".join(line for line in result.splitlines() if not line.strip().star
 
 get = part(registry, "    pub fn get(&self,", "    pub fn reply_page(")
 registration = part(registry, "    fn register(self:", "    fn ended(")
-create = part(registration, "        self.state.lock().unwrap().sessions.insert(", "        self.emit(Event::SessionCreated")
-run = part(runner, "        self.state.lock().unwrap().sessions.insert(", "        if let Some(screen) = &screen")
+create = part(registration, "        self.insert_entry(", "        tokio::spawn(park_when_due(")
+created = slots.insertion(registry, create, ("Slot::new(shared.clone())", "shared.clone()"), "Some(snapshot.clone())")
+run = part(runner, "        self.insert_entry(", "        tokio::spawn(async move {\n            let mut result")
+started = slots.insertion(registry, run, ("screen.clone().map(Slot::new)", "screen.clone()"), "initial")
 keep = part(registry, "fn keep_log(", "fn spawn_error(")
 ended = part(registry, "        let snapshot = s.end", "    pub(crate) fn edit_metadata")
 remove = part(registry, "        let Some(session) = self.retire(", "\n}\n\nstruct Launch")
@@ -38,7 +42,6 @@ callers = (
     part(session, "pub struct Effects", "pub enum Notice"),
     part(session, "pub struct Live", "impl Session {").replace(body, ""),
     part(session, "    pub fn cursor(", "    pub fn queue_input("),
-    part(session, "    pub fn take_events(", "    pub fn output("),
     part(session, "    pub fn flush_effects(", "    pub fn ack("),
     part(session, "pub fn announced(", "pub fn luminance("),
     part(registry, "struct State {", "    fn terminal(&self, id:"),
@@ -48,8 +51,10 @@ callers = (
     part(runner, "    pub(crate) fn run(", "    pub(super) async fn wait_for_commands(")
         .replace(run, "").replace(retire, "").replace(stop, ""),
     result,
+    *slots.storage(registry, runner),
+    *slots.publication(session, registry),
 )
-expected = "88b4ed7b5b396921d3404c5210ac44d2c705ff0d820937584090e8b9e13441d0"
+expected = "bef440813b9a866224900a4fc79bed7fdaa3a1c7a66df92326de89827ab18018"
 if sha256("\0".join(callers).encode()).hexdigest() != expected:
     raise SystemExit("Review session fields, effect assumptions, task boundaries and registry lock scopes")
 
@@ -147,7 +152,8 @@ impl State {
 
 pub fn retire(state: &mut State, id: &str) -> Option<Shared> {
     let Some(current) = state.sessions.get_mut(id) else { return None };
-""" + retire.replace("state.sessions.get_mut(id)?", "current") + """
+""" + slots.replace(slots.replace(retire, "state.sessions.get_mut(id)?", "current"),
+                      "terminal.take().map(|slot| slot.shared)", "terminal.take()") + """
 }
 
 pub fn stop_command(state: &mut State, id: &str) -> Result<(), Fail> {
@@ -177,11 +183,11 @@ impl State {
 }
 pub struct Created { pub id: String }
 pub fn register(state: &mut State, snapshot: Created, shared: Shared) {
-""" + create.replace("self.state.lock().unwrap()", "state") + """
+""" + created + """
 }
 pub fn register_command(state: &mut State, id: String, screen: Option<Shared>,
     stop: CancellationToken, rx: watch::Receiver<Option<Completion>>) {
-""" + run.replace("self.state.lock().unwrap()", "state") + """
+""" + started + """
 }
 pub struct File { pub key: u64, pub retained: bool }
 pub mod tempfile {
@@ -212,10 +218,13 @@ impl<T> Trace<T> {
 }
 pub fn ended(s: &mut Session, session: Shared, exit: Exit, stamp: String, drained: u64,
     stopping: bool, out: &mut Trace<Event>) {
-""" + ended.replace("s.end(exit)", "s.end(exit, stamp)")
-    .replace("let events = s.take_events();\n        drop(s);\n        self.emit_all(events);", "out.emit(Event::Drained(drained));")
+""" + slots.replace(ended, """let events = s.drain(session, Some(Event::SessionExited { session: snapshot }));
+        drop(s);
+        events.publish(self);
+""", """out.emit(Event::Drained(drained));
+        out.emit(Event::SessionExited { session: snapshot });
+""").replace("s.end(exit)", "s.end(exit, stamp)")
     .replace("        drop(publishing);\n        let _admission = remove.then(|| self.launches.token());\n", "")
-    .replace("self.emit(", "out.emit(")
     .replace("self.is_stopping()", "stopping")
     .replace("park::remove(&self.sessions_dir(), &id);", "out.emit(Event::Erase(id.clone()));")
     .replace("self.remove_after_grace(id, None);", "out.emit(Event::Defer(id));")

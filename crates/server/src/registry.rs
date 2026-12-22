@@ -113,6 +113,44 @@ pub struct Registry {
     pub(crate) snapshots: Recent<String, Vec<u8>>,
 }
 
+struct Slot {
+    shared: Shared,
+    published: u64,
+    floor: Option<Box<(u64, proto::Session)>>,
+}
+
+impl Slot {
+    fn new(shared: Shared) -> Self {
+        Self {
+            shared,
+            published: 0,
+            floor: None,
+        }
+    }
+
+    fn observe(&mut self, issued: u64, row: &proto::Session) {
+        if issued > self.published {
+            self.floor = Some(Box::new((issued, row.clone())));
+        }
+    }
+
+    fn select(&mut self, position: u64, row: &mut proto::Session) {
+        self.published = self.published.checked_add(1).expect("publication overflow");
+        if let Some(floor) = self.floor.take()
+            && position <= floor.0
+        {
+            if self.published == floor.0 {
+                *row = floor.1;
+            } else {
+                *row = floor.1.clone();
+                self.floor = Some(floor);
+            }
+        } else {
+            self.observe(position, row);
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
     sessions: BTreeMap<String, runner::Entry>,
@@ -252,7 +290,7 @@ impl Registry {
         session.announced = crate::session::announced(&session.to_proto(false));
         self.state.lock().unwrap().sessions.insert(
             info.id.clone(),
-            runner::Entry::Standalone(Arc::new(Mutex::new(session))),
+            runner::Entry::Standalone(Slot::new(Arc::new(Mutex::new(session)))),
         );
         if !dropped.is_empty() {
             self.emit(Event::ProgramStatusRemoved {
@@ -393,8 +431,8 @@ impl Registry {
     }
 
     pub fn reply_page(&self, writer: &Writer, id: i64, after: Option<&str>) {
-        let state = self.state.lock().unwrap();
-        let page = self.page_of(&state, after);
+        let mut state = self.state.lock().unwrap();
+        let page = self.page_of(&mut state, after);
         writer.reply(id, page);
     }
 
@@ -409,7 +447,7 @@ impl Registry {
         let (oldest, latest) = state.cursor();
         let (result, replay) = match (params.after, params.incarnation) {
             (None, None) => {
-                let page = self.page_of(&state, None);
+                let page = self.page_of(&mut state, None);
                 let subscribed = Subscribed {
                     sessions: Some(page.sessions),
                     next: page.next,
@@ -467,26 +505,29 @@ impl Registry {
         true
     }
 
-    fn page_of(&self, state: &State, after: Option<&str>) -> Page {
+    fn page_of(&self, state: &mut State, after: Option<&str>) -> Page {
         let page = proto::cap(self.config.limits.page);
         let budget = proto::cap(self.config.limits.max_frame).saturating_sub(PAGE_MARGIN);
         let mut sessions = Vec::new();
         let mut encoded = Vec::new();
         let mut bytes = 0;
         let mut more = false;
-        for s in state
+        for slot in state
             .sessions
-            .range::<str, _>((
+            .range_mut::<str, _>((
                 after.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded),
                 std::ops::Bound::Unbounded,
             ))
-            .filter_map(|(_, s)| s.terminal())
+            .filter_map(|(_, entry)| entry.slot_mut())
         {
             if sessions.len() == page {
                 more = true;
                 break;
             }
-            let session = s.lock().unwrap().to_proto(false);
+            let (session, issued) = {
+                let s = slot.shared.lock().unwrap();
+                (s.to_proto(false), s.issued)
+            };
             encoded.clear();
             serde_json::to_writer(&mut encoded, &session).expect("serializable");
             bytes += encoded.len() + 1;
@@ -494,6 +535,7 @@ impl Registry {
                 more = true;
                 break;
             }
+            slot.observe(issued, &session);
             sessions.push(session);
         }
         let next = more
@@ -509,6 +551,41 @@ impl Registry {
         {
             return;
         }
+        self.publish(&mut state, event);
+    }
+
+    pub(crate) fn publish_summary(&self, source: &Shared, position: u64, mut event: Event) {
+        let (Event::SessionChanged { session: row } | Event::SessionExited { session: row }) =
+            &mut event
+        else {
+            unreachable!()
+        };
+        let mut state = self.state.lock().unwrap();
+        let slot = state
+            .sessions
+            .get_mut(&row.id)
+            .and_then(runner::Entry::slot_mut)
+            .filter(|slot| Arc::ptr_eq(&slot.shared, source));
+        if let Some(slot) = slot {
+            slot.select(position, row);
+        } else if matches!(event, Event::SessionChanged { .. }) {
+            return;
+        } else {
+            drop(state);
+            unreachable!("exit gate holds membership");
+        }
+        self.publish(&mut state, event);
+    }
+
+    fn insert_entry(&self, id: String, entry: runner::Entry, initial: Option<proto::Session>) {
+        let mut state = self.state.lock().unwrap();
+        state.sessions.insert(id, entry);
+        if let Some(session) = initial {
+            self.publish(&mut state, Event::SessionCreated { session });
+        }
+    }
+
+    fn publish(&self, state: &mut State, event: Event) {
         state.seq += 1;
         let seq = state.seq;
         let bytes = encode_json_frame(FrameType::Event, 0, &Numbered { seq, event });
@@ -681,13 +758,11 @@ impl Registry {
             let session = shared.lock().unwrap();
             (session.to_proto(false), session.park_due.clone())
         };
-        self.state.lock().unwrap().sessions.insert(
+        self.insert_entry(
             snapshot.id.clone(),
-            runner::Entry::Standalone(shared.clone()),
+            runner::Entry::Standalone(Slot::new(shared.clone())),
+            Some(snapshot.clone()),
         );
-        self.emit(Event::SessionCreated {
-            session: snapshot.clone(),
-        });
         tokio::spawn(park_when_due(
             Arc::downgrade(self),
             Arc::downgrade(shared),
@@ -703,12 +778,11 @@ impl Registry {
         let mut s = session.lock().unwrap();
         s.exit_publication = Some(publication.clone());
         let snapshot = s.end(exit);
-        let events = s.take_events();
-        drop(s);
-        self.emit_all(events);
         let id = snapshot.id.clone();
         let remove = snapshot.on_exit == OnExit::Remove;
-        self.emit(Event::SessionExited { session: snapshot });
+        let events = s.drain(session, Some(Event::SessionExited { session: snapshot }));
+        drop(s);
+        events.publish(self);
         drop(publishing);
         let _admission = remove.then(|| self.launches.token());
         if self.is_stopping() {
@@ -727,27 +801,30 @@ impl Registry {
     pub(crate) fn edit_metadata<T>(
         self: &Arc<Self>,
         id: &str,
-        edit: impl FnOnce(&mut Session) -> (T, bool),
-    ) -> Result<T, Fail> {
+        edit: impl FnOnce(&mut Session) -> (T, bool, Option<proto::Session>),
+    ) -> Result<(T, Option<proto::Session>), Fail> {
         let session = self.get(id)?;
         let mut s = session.lock().unwrap();
         if self.is_stopping() {
             return Err(internal("server stopping"));
         }
-        let (result, changed) = edit(&mut s);
+        let (result, changed, summary) = edit(&mut s);
         let dirty = changed && !s.gone();
         if dirty {
             s.touch();
         }
         let park_now = dirty && s.status() != Status::Running;
-        let events = s.take_events();
+        let events = s.changes(&session, summary);
         drop(s);
-        self.emit_all(events);
-        if park_now {
-            let registry = self.clone();
-            tokio::spawn(async move { registry.park_if(&session, true).await });
-        }
-        Ok(result)
+        let reply = events.change().cloned();
+        events.publish_with(self, || {
+            if park_now {
+                let registry = self.clone();
+                let session = session.clone();
+                tokio::spawn(async move { registry.park_if(&session, true).await });
+            }
+        });
+        Ok((result, reply))
     }
 
     fn remove_after_grace(self: &Arc<Self>, id: String, publication: Option<Arc<Mutex<()>>>) {
@@ -950,9 +1027,9 @@ async fn read_output(
                     let events = {
                         let mut s = session.lock().unwrap();
                         s.output(&buf[..n]);
-                        s.take_events()
+                        s.drain(session, None)
                     };
-                    registry.emit_all(events);
+                    events.publish(registry);
                 }
                 if log.is_some() {
                     continue;
@@ -1063,6 +1140,8 @@ pub fn internal(err: impl std::fmt::Display) -> Fail {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use testkit::Client;
 
     const TIMING: ParkTiming = ParkTiming {
         interval: Duration::from_secs(300),
@@ -1070,6 +1149,213 @@ mod tests {
         gap: Duration::from_secs(5),
         busy: Duration::from_secs(30),
     };
+
+    fn test_registry(dir: &tempfile::TempDir) -> Arc<Registry> {
+        let socket = AbsolutePath::new(&dir.path().join("sock")).unwrap();
+        Registry::new(Config {
+            state_dir: dir.path().to_owned(),
+            ..crate::default_config(socket)
+        })
+        .unwrap()
+    }
+
+    async fn client(registry: &Arc<Registry>) -> Client {
+        let (server, peer) = tokio::net::UnixStream::pair().unwrap();
+        registry
+            .connections
+            .spawn(crate::connection::serve_connection(
+                server,
+                registry.clone(),
+                Instant::now(),
+            ));
+        let mut client = Client::over(peer);
+        client.hello().await;
+        client
+    }
+
+    #[tokio::test]
+    async fn metadata_reply_keeps_its_capture_when_a_page_replaces_the_publication() {
+        use std::sync::mpsc::channel;
+        use std::thread;
+
+        let dir = tempfile::tempdir().unwrap();
+        let registry = test_registry(&dir);
+        let mut live = client(&registry).await;
+        let id = live.create(json!({"argv": ["/bin/cat"]})).await.id;
+        live.ok("subscribe", json!({})).await;
+        let shared = registry.get(&id).unwrap();
+        let timeout = Duration::from_secs(5);
+        let (reply, newer) = thread::scope(|scope| {
+            let (captured, ready) = channel();
+            let (release, resume) = channel();
+            let editor = &registry;
+            let edit = scope.spawn(move || {
+                editor.edit_metadata(&id, |s| {
+                    s.label = "first".into();
+                    let row = s.to_proto(false);
+                    captured.send(()).unwrap();
+                    resume.recv_timeout(timeout).unwrap();
+                    ((), true, Some(row))
+                })
+            });
+            ready.recv_timeout(timeout).unwrap();
+            let mut state = registry.state.try_lock().unwrap();
+            release.send(()).unwrap();
+            let deadline = Instant::now() + timeout;
+            let newer = loop {
+                if let Ok(mut s) = shared.try_lock() {
+                    s.label = "new".into();
+                    let row = s.to_proto(false);
+                    break s.changes(&shared, Some(row));
+                }
+                assert!(Instant::now() < deadline, "edit still holds session");
+                thread::yield_now();
+            };
+            assert_eq!(registry.page_of(&mut state, None).sessions[0].label, "new");
+            drop(state);
+            let ((), reply) = edit.join().unwrap().unwrap();
+            (reply.unwrap(), newer)
+        });
+        newer.publish(&registry);
+        assert_eq!(reply.label, "first");
+        for seq in 2..=3 {
+            let frame = live.numbered().await;
+            assert_eq!(frame.seq, seq);
+            assert!(
+                matches!(frame.event, Event::SessionChanged { session } if session.label == "new")
+            );
+        }
+        drop(live);
+        registry.stop().await;
+    }
+
+    #[tokio::test]
+    async fn pages_and_newer_offers_keep_delayed_changes_current() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = test_registry(&dir);
+        let mut live = client(&registry).await;
+        live.ok("subscribe", json!({})).await;
+        let initial = live.create(json!({"argv": ["/bin/cat"]})).await;
+        let shared = registry.get(&initial.id).unwrap();
+        let change = |label: &str| {
+            let mut s = shared.lock().unwrap();
+            s.label = label.into();
+            let row = s.to_proto(false);
+            s.changes(&shared, Some(row))
+        };
+        let oldest = change("oldest");
+        let middle = change("middle");
+        live.ok("label", json!({"session": initial.id, "label": "latest"}))
+            .await;
+        middle.publish(&registry);
+        let delayed = change("page");
+        let before = live.ok("list", json!({})).await;
+        shared.lock().unwrap().output(b"hello");
+        let observed = live.ok("subscribe", json!({})).await;
+        assert_eq!(before["sessions"][0]["offset"], 0);
+        assert_eq!(observed["sessions"][0]["offset"], 5);
+        delayed.publish(&registry);
+        oldest.publish(&registry);
+        change("oldest").publish(&registry);
+
+        let mut resume = client(&registry).await;
+        resume
+            .ok(
+                "subscribe",
+                json!({"after": 0, "incarnation": registry.incarnation}),
+            )
+            .await;
+        let mut rows = Vec::new();
+        for seq in 1..=6 {
+            let frame = live.numbered().await;
+            assert_eq!(frame.seq, seq);
+            assert_eq!(resume.numbered().await, frame);
+            match frame.event {
+                Event::SessionCreated { session } | Event::SessionChanged { session } => {
+                    rows.push(session);
+                }
+                other => panic!("unexpected event: {other:?}"),
+            }
+        }
+        assert_eq!(rows[0], initial);
+        assert_eq!(rows[1].label, "latest");
+        assert_eq!(rows[2], rows[1]);
+        assert_eq!(json!(rows[3]), observed["sessions"][0]);
+        assert_eq!(rows[4], rows[3]);
+        assert_eq!(rows[5].label, "oldest");
+        {
+            let mut state = registry.state.lock().unwrap();
+            let slot = state
+                .sessions
+                .get_mut(&initial.id)
+                .unwrap()
+                .slot_mut()
+                .unwrap();
+            assert!(slot.floor.is_none());
+        }
+        drop(resume);
+        drop(live);
+        registry.stop().await;
+    }
+
+    #[tokio::test]
+    async fn close_drains_pending_errors_before_the_event_and_only_removal_skips_the_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = test_registry(&dir);
+        for reason in [ClosedReason::Removed, ClosedReason::Closed] {
+            let mut viewer = client(&registry).await;
+            let id = viewer.create(json!({"argv": ["/bin/cat"]})).await.id;
+            viewer.open(1, json!({"session": id})).await;
+            viewer.bootstrap(1).await;
+            viewer.ok("subscribe", json!({})).await;
+
+            let shared = registry.get(&id).unwrap();
+            let channel = {
+                let s = shared.lock().unwrap();
+                let a = &s.attached[0];
+                s.close_attachments(reason);
+                let close = a.close.upgrade().unwrap();
+                assert!(
+                    close
+                        .send(crate::attach::Ending::Error(
+                            ErrorCode::ChannelInUse,
+                            "busy".into()
+                        ))
+                        .is_ok()
+                );
+                a.id
+            };
+            assert_eq!(viewer.expect_closed(1).await, reason);
+            assert_eq!(viewer.expect_error(1).await, ErrorCode::ChannelInUse);
+            assert_eq!(
+                viewer.event().await,
+                Event::AttachmentClosed {
+                    id: id.clone(),
+                    channel,
+                    reason: reason.to_string(),
+                }
+            );
+            if reason != ClosedReason::Removed {
+                assert!(
+                    matches!(viewer.event().await, Event::SessionChanged { session }
+                    if session.id == id && session.attachments.is_empty())
+                );
+            }
+            viewer
+                .ok("label", json!({"session": id, "label": "next"}))
+                .await;
+            assert!(
+                matches!(viewer.event().await, Event::SessionChanged { session }
+                if session.id == id && session.label == "next")
+            );
+            let issued = shared.lock().unwrap().issued;
+            let mut state = registry.state.lock().unwrap();
+            let slot = state.sessions.get_mut(&id).unwrap().slot_mut().unwrap();
+            assert_eq!(slot.published, issued);
+            assert!(slot.floor.is_none());
+        }
+        registry.stop().await;
+    }
 
     fn secs(n: u64) -> Duration {
         Duration::from_secs(n)
@@ -1101,7 +1387,7 @@ mod tests {
             .edit_metadata(&session.id, |s| {
                 s.label = "accepted".into();
                 registry.launches.close();
-                ((), true)
+                ((), true, None)
             })
             .unwrap();
         registry.stop().await;

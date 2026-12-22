@@ -26,7 +26,7 @@ blocking = section(Path("session.rs").read_text(), "pub fn blocking<T>", "\n}")
 context = (log[:log.index(completed)], outside, wait, blocking,
            section(registry, "pub type Fail =", "\n"),
            section(registry, "pub fn internal(", "\n}"))
-if sha256("\0".join(context).encode()).hexdigest() != "87ade1b9493087b5c3bbd52b1ec505decd252db83d60b0fe7074d0af840484f1":
+if sha256("\0".join(context).encode()).hexdigest() != "06e962e1353d5d452b96721d459eaad8e4316da8dafb69e5560a742f1823669f":
     raise SystemExit("Review the completion type, log access, internal error and follow caller")
 
 projection = fields.replace(", Serialize, Deserialize", "")

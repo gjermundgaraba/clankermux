@@ -21,7 +21,7 @@ end = between(session, "    pub(crate) fn end(", "\n    }")
 terminal = between(registry, "    fn terminal(\n", "\n    }")
 wait = between(runner, "    pub(super) async fn wait(", "\n    }")
 digest = sha256("\0".join((clock, blank, end, terminal, wait)).encode()).hexdigest()
-if digest != "8f6b1bdb9e142aa8dc8811deb2ca24641c286d8d0825ef9b6d52249e727805a0":
+if digest != "be371580af0b048045eb7485c998a0f0d461d01fa0b5ab34016f74b78c808b3d":
     raise SystemExit(f"Review terminal, blank, end, now and Output::wait: {digest}")
 
 Path("observed.rs").write_text(clock + "\n")

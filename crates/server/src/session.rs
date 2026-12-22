@@ -344,6 +344,43 @@ pub enum Body {
     Parked(Parked),
 }
 
+#[must_use]
+pub(crate) struct Drain<'a> {
+    source: &'a Shared,
+    events: Vec<Event>,
+    before: u64,
+    tail: Option<Event>,
+}
+
+impl Drain<'_> {
+    pub(crate) fn change(&self) -> Option<&proto::Session> {
+        match &self.tail {
+            Some(Event::SessionChanged { session }) => Some(session),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn publish(self, registry: &Registry) {
+        self.publish_with(registry, || {});
+    }
+
+    pub(crate) fn publish_with(self, registry: &Registry, before_tail: impl FnOnce()) {
+        let mut position = self.before;
+        for event in self.events {
+            if matches!(event, Event::SessionChanged { .. }) {
+                position += 1;
+                registry.publish_summary(self.source, position, event);
+            } else {
+                registry.emit(event);
+            }
+        }
+        before_tail();
+        if let Some(event) = self.tail {
+            registry.publish_summary(self.source, position + 1, event);
+        }
+    }
+}
+
 pub struct Session {
     pub(crate) managed: bool,
     pub id: String,
@@ -365,6 +402,7 @@ pub struct Session {
     pub records: Records,
     pub commands: Commands,
     pub events: Vec<Event>,
+    pub(crate) issued: u64,
     pub removed: bool,
     pub announced: Announced,
     pub last_bell: Option<Instant>,
@@ -402,6 +440,7 @@ impl Session {
             records: Records::default(),
             commands: Commands::default(),
             events: Vec::new(),
+            issued: 0,
             removed: false,
             announced: Announced::default(),
             last_bell: None,
@@ -538,6 +577,35 @@ impl Session {
         } else {
             self.unparked = Some(Unparked::at(now));
             self.park_due.notify_one();
+        }
+    }
+
+    pub(crate) fn changes<'a>(
+        &mut self,
+        source: &'a Shared,
+        changed: Option<proto::Session>,
+    ) -> Drain<'a> {
+        self.drain(
+            source,
+            changed.map(|session| Event::SessionChanged { session }),
+        )
+    }
+
+    pub(crate) fn drain<'a>(&mut self, source: &'a Shared, tail: Option<Event>) -> Drain<'a> {
+        let events = self.take_events();
+        let before = self.issued;
+        let mut count = u64::from(tail.is_some());
+        for event in &events {
+            if matches!(event, Event::SessionChanged { .. }) {
+                count += 1;
+            }
+        }
+        self.issued = before.checked_add(count).expect("capture overflow");
+        Drain {
+            source,
+            events,
+            before,
+            tail,
         }
     }
 
@@ -1031,7 +1099,7 @@ pub fn report_coalesced(registry: &Arc<Registry>, session: &Shared, from: u64, r
     let session = session.clone();
     tokio::spawn(async move {
         tokio::time::sleep(COALESCE).await;
-        let (changed, events) = {
+        let events = {
             let mut s = session.lock().unwrap();
             let pending = s.live_mut().and_then(|live| {
                 live.timer_running = false;
@@ -1040,9 +1108,9 @@ pub fn report_coalesced(registry: &Arc<Registry>, session: &Shared, from: u64, r
             let changed = pending
                 .is_some_and(|p| s.apply_report(p.report, Source::Attachment(p.from)) || p.recorded)
                 .then(|| s.to_proto(false));
-            (changed, s.take_events())
+            s.changes(&session, changed)
         };
-        registry.emit_session(events, changed);
+        events.publish(&registry);
     });
 }
 

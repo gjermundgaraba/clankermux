@@ -20,10 +20,10 @@ def require(text, expected, context):
         raise SystemExit(f"Review {context}: expected exactly one {expected!r}")
 
 
-s = source("session", "6e5df467842609f681c154a319e4b3517e413e84fd9df05443bc30621f3e51f5")
-r = source("registry", "a981570b936339a034e18d77469a2bc7682b96fd4fcb5f8fd6ac330caf37a3a3")
-a = source("attach", "abbd741f56e6f911a9cc0411a734472baedf64a430f678a5332c64f815b15097")
-c = source("control", "d0a40f2bc4e85a0b85c65b2346b18fadc6eedfe970b6c7b6c6b8d12507daa0ee")
+s = source("session", "5938ed27660b6323b08f4ac7f937b884c21985370faf6997b301cc69bef96d96")
+r = source("registry", "420ac205c7fc3d28a82809cde3a3193a1463193ffbf79efbbb59b23a5234c6cb")
+a = source("attach", "8533083d92b0ff0fab390debe6f3a1300248baf7d9193c50801f874376ea8f74")
+c = source("control", "bc20b0839d5f95740a0cb590ebf0a267d91644177d63fba29f99a55146a61263")
 
 selectors = between(s, "    pub fn attachments_finished", "\n}\n\npub fn report_coalesced")
 selectors = (selectors
@@ -122,9 +122,9 @@ handoff = (handoff.replace("if all_finished {", "let when = if all_finished {")
 
 closed = between(a, "        let _ = self.close.send(", "\n    }")
 error = between(a, "            .send(Ending::Error(", "\n            .map_err")
-choice = between(a, "        let removed = matches!", "        let reason = match")
-first = between(a, "        if let End::Frame(ending) = end {", "        self.close.close();")
-pending = between(a, "            if let Ending::", "        }\n        self.registry.emit(")
+choice = between(a, "        let removed = matches!", "        let session = self.session.clone();")
+first = between(a, "            if let End::Frame(ending) = end {", "            self.close.close();")
+pending = between(a, "                if let Ending::", "            }\n            self.registry.emit(")
 stop = between(between(r, "    pub async fn stop(self:", "        self.attachments.close()"), "            s.close_attachments(", "\n")
 
 reason = between(c, "    if p.reason", "    let session = registry.get(&p.session)")
