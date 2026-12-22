@@ -1,0 +1,27 @@
+{"snapshot": {"text": "old", "offset": 300, "marker": 2},
+ "server": "i",
+ "resume":
+ {"viewport": {"rows": 6, "profile": {}, "cols": 14},
+  "size": {"rows": 6, "cols": 14},
+  "sent": [18, 17],
+  "overflow": {"message": "full", "code": "input_overflow"},
+  "output": {"payloads": [[47, 1, 0, 0, 0, 0, 0, 0, 100, 101, 102]], "line": "oldABcdef"},
+  "next": {"offset": 306, "marker": 2, "incarnation": "i"},
+  "key": "q",
+  "input": [113],
+  "code": "KeyQ",
+  "attached": {"offset": 303, "marker": 2}},
+ "restart":
+ {"snapshot": {"text": "old", "offset": 300, "marker": 2},
+  "server": "j",
+  "next": {"offset": 300, "marker": 2, "incarnation": "j"}},
+ "recovery":
+ {"snapshot": {"text": "new", "offset": 5000000, "marker": 3},
+  "retry": true,
+  "reopen": null,
+  "next": {"offset": 5000000, "marker": 3, "incarnation": "i"},
+  "interrupted": null,
+  "gap": {"to": 5000000, "from": 303},
+  "error": {"message": "lost", "code": "too_slow"}},
+ "output": {"payloads": [[44, 1, 0, 0, 0, 0, 0, 0, 65, 66], [46, 1, 0, 0, 0, 0, 0, 0, 99]], "line": "oldABc"},
+ "offer": {"offset": 303, "marker": 2, "incarnation": "i"}}

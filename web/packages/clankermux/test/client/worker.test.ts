@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
+import browser from "../../../../../spec/V2/browser.json";
 import type { ToMount } from "../../src/client/mount.ts";
 import { runWorker } from "../../src/client/worker.ts";
 import type { Link, ToPage, ToWorker } from "../../src/client/worker.ts";
@@ -3620,3 +3621,148 @@ test.each([false, true])(
     }
   }
 );
+
+async function openTrace(index: number, incarnation: string) {
+  const server = await socket(index);
+  await server.welcome(incarnation, ENGINE, ["session-scoped"]);
+  const channel = await server.opened("s");
+  return { server, channel };
+}
+
+async function reconnectTrace(
+  previous: FakeSocket,
+  incarnation: string,
+  expected: typeof browser.offer | null
+) {
+  const index = FakeSocket.all.length;
+  previous.close();
+  const next = await openTrace(index, incarnation);
+  expect(next.server.bodies(FrameType.Open)[0]!.body.resume).toEqual(
+    expected ?? undefined
+  );
+  return next;
+}
+
+async function startTrace() {
+  const worker = await start();
+  worker.mount(1, "s", { active: false });
+  const { server, channel } = await openTrace(0, browser.server);
+  const { text, ...cut } = browser.snapshot;
+  const snapshot = startSnapshot(server, channel, session("s", cut), text);
+  for (const part of [snapshot.subarray(0, 4), snapshot.subarray(4)]) {
+    server.pushRaw(encodeFrame(FrameType.Snapshot, channel, part));
+  }
+  server.pushRaw(
+    encodeFrame(FrameType.SnapshotReady, channel, new Uint8Array())
+  );
+  server.pushRaw(encodeFrame(FrameType.SnapshotEnd, channel, new Uint8Array()));
+
+  const line = () => {
+    worker.to(1, { type: "repaint" });
+    const { cols, lines } = worker.of("frame").at(-1)!.frame;
+    return Array.from({ length: cols }, (_, x) =>
+      packedText(lines[0]!.cells, x)
+    ).join("");
+  };
+  const stream = (
+    peer: FakeSocket,
+    id: number,
+    batch: typeof browser.output
+  ) => {
+    for (const payload of batch.payloads) {
+      peer.pushRaw(encodeFrame(FrameType.Output, id, Uint8Array.from(payload)));
+    }
+    expect(line()).toBe(batch.line);
+  };
+  stream(server, channel, browser.output);
+  return { worker, server, channel, line, stream };
+}
+
+test("Lean: resume at the first unread byte and keep the cursor after refused input", async () => {
+  const { worker, server: first, stream } = await startTrace();
+  const { server, channel } = await reconnectTrace(
+    first,
+    browser.server,
+    browser.offer
+  );
+  const { resume } = browser;
+  server.push(FrameType.Attached, channel, {
+    ...resume.attached,
+    cols: 10,
+    rows: 3,
+    session: session("s", resume.attached),
+  });
+  stream(server, channel, resume.output);
+  const before = server.sent.length;
+  worker.to(1, {
+    type: "viewport",
+    size: resume.size,
+    profile: {},
+    active: true,
+  });
+  worker.to(1, { type: "key", input: key(resume.code, { key: resume.key }) });
+  await vi.waitFor(() => {
+    expect(
+      server.sent.slice(before).map((f) => [f.header.type, f.header.channel])
+    ).toEqual(resume.sent.map((type) => [type, channel]));
+  });
+  expect(server.bodies(FrameType.Viewport)[0]!.body).toEqual(resume.viewport);
+  expect([...server.sent.at(-1)!.payload]).toEqual(resume.input);
+  server.push(FrameType.Error, channel, resume.overflow);
+  await reconnectTrace(server, browser.server, resume.next);
+});
+
+test("Lean: a restart replaces the screen and its cursor together", async () => {
+  const { server: first, line } = await startTrace();
+  const { restart } = browser;
+  const { server, channel } = await reconnectTrace(
+    first,
+    restart.server,
+    browser.offer
+  );
+  const { text, ...cut } = restart.snapshot;
+  bootstrap(
+    server,
+    channel,
+    session("s", { ...cut, status: "restored" }),
+    text
+  );
+  expect(line()).toBe(text);
+  await reconnectTrace(server, restart.server, restart.next);
+});
+
+test("Lean: a disconnect after GAP cannot resume the discarded screen", async () => {
+  const { server, channel } = await startTrace();
+  const { recovery } = browser;
+  server.push(FrameType.Gap, channel, recovery.gap);
+  await reconnectTrace(server, browser.server, recovery.interrupted);
+});
+
+test("Lean: resume from the replacement snapshot after GAP", async () => {
+  const { server, channel, line } = await startTrace();
+  const { recovery } = browser;
+  server.push(FrameType.Gap, channel, recovery.gap);
+  const { text, ...cut } = recovery.snapshot;
+  bootstrap(server, channel, session("s", cut), text);
+  expect(line()).toBe(text);
+  await reconnectTrace(server, browser.server, recovery.next);
+});
+
+test("Lean: too_slow interrupts a GAP bootstrap and reopens without a cursor", async () => {
+  const { server, worker, channel } = await startTrace();
+  const { recovery } = browser;
+  server.push(FrameType.Gap, channel, recovery.gap);
+  const { text, ...cut } = recovery.snapshot;
+  startSnapshot(server, channel, session("s", cut), text);
+  server.push(FrameType.Error, channel, recovery.error);
+  expect(worker.links().at(-1)).toMatchObject({
+    code: recovery.error.code,
+    retry: recovery.retry,
+  });
+  await vi.waitFor(() => {
+    expect(server.bodies(FrameType.Open)).toHaveLength(2);
+  });
+  expect(server.bodies(FrameType.Open)[1]!.body.resume).toEqual(
+    recovery.reopen ?? undefined
+  );
+});

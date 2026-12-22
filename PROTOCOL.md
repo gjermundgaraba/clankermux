@@ -887,9 +887,11 @@ emits no marker.
 `EXITED`: `{seq, offset, exit}`. See [stream finality](#stream-finality).
 Later `INPUT` and `VIEWPORT` fail with `not_running`.
 
-A client tracks its cursor as it consumes frames; an `OUTPUT` whose offset
-is not the expected one is a client-side error, recovered by `CLOSE` and a
-new `OPEN`.
+A client tracks its cursor as it consumes frames. If an `OUTPUT` starts
+at an unexpected offset, the client discards that frame and starts over
+without `resume`. It either sends `CLOSE` and a new `OPEN` on the same
+connection or drops the connection and sends `OPEN` on a new one. The
+[usual channel reuse rule](#close-and-closed) still applies.
 
 #### Stream finality
 
@@ -924,11 +926,16 @@ key encodings. From a read-only attachment it fails with `read_only`.
 
 A client never sends its own terminal's output as `INPUT`: the engine's
 write-to-PTY effect (`GHOSTTY_TERMINAL_OPT_WRITE_PTY`) must be left unset
-or discarded on a client to avoid duplicate replies. A client that
-passes PTY bytes to an outer terminal does not forward that terminal's
-answers to the program's queries either. A client never resizes its
-terminal except at a `RESIZED` marker; a local resize desynchronises it
-from the stream and discards history.
+or discarded on a client to avoid duplicate replies. A client never resizes
+its terminal except at a `RESIZED` marker; a local resize desynchronises
+it from the stream and discards history.
+
+When a client passes PTY bytes to an outer terminal, the first matching
+reply within the client's time limit never reaches the program as `INPUT`.
+The native CLI's limit is two seconds from when it recognizes the query.
+At or after that point, a reply can reach the program because the CLI
+cannot distinguish it from typing. Typing the same bytes first can also
+use up the match.
 
 `VIEWPORT` is `{cols, rows, cell_width?, cell_height?, profile?, intent?}`.
 The `profile` has the same shape as in `OPEN`. Send `intent` (`follow` or

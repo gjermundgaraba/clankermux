@@ -1509,8 +1509,8 @@ With passthrough enabled, `write_pty` arms each recognized response;
   once, consumes the first matching expectation per sequence and keeps
   plain bytes, unmatched sequences and an incomplete suffix.
 
-This timeout conflicts with the [no-forwarding rule](../../../PROTOCOL.md#input-and-viewport),
-which has no deadline. `cursorAnswer` passes ESC [ 1 ; 2 R at exactly
+Check the [CLI limit](../../../PROTOCOL.md#input-and-viewport) on both
+sides of expiry. `cursorAnswer` passes ESC [ 1 ; 2 R at exactly
 2,000,000,000 ns but consumes it one nanosecond earlier. `typedFirst`
 arms with ESC [ 10 ; 5 R. Typing ESC [ 1 ; 2 R at 251 ms
 consumes the expectation. A genuine answer at 752 ms then passes.
@@ -1757,10 +1757,9 @@ stops at the local attempts, before delivery.
 [lateCursor](KeyRouteJoin.lean) follows `ESC [ 1 ; 2 R` at age two
 seconds or more through expiry, an unarmed shortcut loop and a single
 INPUT attempt. Use a writable connection and a fresh
-classifier. Modified F3 can produce the same bytes. The [protocol](../../../PROTOCOL.md#input-and-viewport)
-forbids forwarding an outer terminal reply as INPUT, so this trace violates
-the rule if the outer terminal sent it. The proof cannot infer the source
-from the bytes. It does not check clipboard access or the browser.
+classifier. Modified F3 can produce the same bytes. The proof checks
+the [documented limit](../../../PROTOCOL.md#input-and-viewport), not
+who sent the bytes, clipboard access or the browser.
 
 The full caller with a substitute terminal stops at the match on
 the optional terminal before filter (“Unimplemented” on built MIR).
@@ -1974,6 +1973,33 @@ A full outgoing queue requests cancellation. Check the
   delivery or peer observation.
 
 ### Native reconnect
+
+[ResumeProof](ResumeProof.lean) checks the next automatic OPEN given a
+later connection and the same session. On a retryable link loss, keep
+the attachment: only Streaming offers the cursor, including its old
+incarnation even after a server restart. Supply a decoded `too_slow`
+or a streaming OUTPUT at the wrong offset instead. Both select `Fresh`.
+The bad OUTPUT produces no callback and leaves the cursor unchanged.
+The CLI takes the [disconnect alternative](../../../spec/V2/Reopening.lean):
+replace the attachment and the link, then omit `resume`. Check that
+interpretation of `Fresh` against [run](../../../crates/clankermux/src/attach.rs);
+the adapter does not run the disconnect or establish a new connection.
+With channel 1 available, check the exact request at the local queue
+offer. Success depends on that offer, not a reply from the server.
+
+[NegotiationProof](NegotiationProof.lean) starts with no peer or open
+channels. Supply a version 2 HELLO, scope and engine strings within
+the u32 byte bounds, and a matching WELCOME decode for the model's
+compact JSON within the default frame limit. Check channel 0, version 2
+and the capability list on the sender; the client does not validate the
+channel or version. Change other capabilities without changing membership
+of `active-size`: the native OPEN and attachment state must stay the same.
+For a typed automatic OPEN on channel 1, supply the lookup result and
+valid session state. Check scope before lookup and engine after lookup.
+Try a missing engine: HELLO succeeds, but OPEN for an existing permitted
+session fails with `engine_mismatch`. A decoded `version_mismatch` during
+reconnect stops the CLI before OPEN. These are separate observations,
+not proofs of JSON decoding, delivery or eventual reconnection.
 
 [The receiver](../../../crates/client/src/attachment.rs) keeps the old
 cursor's incarnation when a new WELCOME arrives. It offers a cursor

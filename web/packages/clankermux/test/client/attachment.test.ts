@@ -255,6 +255,8 @@ test("held bootstrap overflow ends without a resume and allows a fresh open", ()
 });
 
 interface Observation {
+  offset?: number;
+  seq?: number;
   kind: string;
   text?: string;
   cols?: number;
@@ -287,7 +289,6 @@ function openViewer(channel: number, bootstrap: boolean, id: string) {
     text: "",
     cols: 10,
     rows: 3,
-    marker: 0,
     pending: [] as Action[],
   };
 }
@@ -313,13 +314,12 @@ function receive(
   bad: boolean
 ) {
   const { a } = view;
-  const offset = new TextEncoder().encode(view.text).length;
   const expected: Action[] = [];
   let message: Frame;
   switch (step.kind) {
     case "output": {
       const text = step.text!;
-      message = outputFrame(offset, text);
+      message = outputFrame(step.offset!, text);
       if (!bad) {
         view.text += text;
         expected.push({
@@ -333,8 +333,8 @@ function receive(
       const cols = step.cols!;
       const rows = step.rows!;
       message = json(FrameType.Resized, {
-        offset,
-        seq: ++view.marker,
+        offset: step.offset!,
+        seq: step.seq!,
         cols,
         rows,
       });
@@ -347,7 +347,11 @@ function receive(
     }
     case "exited": {
       const exit = { code: step.code! };
-      message = json(FrameType.Exited, { offset, seq: ++view.marker, exit });
+      message = json(FrameType.Exited, {
+        offset: step.offset!,
+        seq: step.seq!,
+        exit,
+      });
       if (!bad) {
         (view.bootstrap ? view.pending : expected).push({
           type: "exited",
