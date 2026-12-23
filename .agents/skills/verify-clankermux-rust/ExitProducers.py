@@ -169,6 +169,7 @@ reviewed = {
         "the_filter_stops_at_boundaries": ".run .run",
         "pages_commit_only_the_text_before_the_returned_cursor": ".run .run .run",
         "a_sequence_can_hide_the_cr_from_the_next_page": ".run .run .run",
+        "only_the_last_cr_waits_for_more_text": ".run",
         "tail_pages_reassemble_across_control_sequences": "::select .run",
         "fit_json": ".drain",
     },

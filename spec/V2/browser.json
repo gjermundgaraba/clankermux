@@ -23,5 +23,11 @@
   "interrupted": null,
   "gap": {"to": 5000000, "from": 303},
   "error": {"message": "lost", "code": "too_slow"}},
+ "profiles":
+ [{"profile": {"fg": "#dbccaa", "cursor": "#234567", "bg": "#102030"},
+   "frame": {"foreground": 14404778, "cursor": {"color": 2311527}, "background": 1056816}},
+  {"profile": {"fg": "#dbccaa"},
+   "frame": {"foreground": 14404778, "cursor": {"color": 16777215}, "background": 2632756}},
+  {"profile": {}, "frame": {"foreground": 16777215, "cursor": {"color": 16777215}, "background": 2632756}}],
  "output": {"payloads": [[44, 1, 0, 0, 0, 0, 0, 0, 65, 66], [46, 1, 0, 0, 0, 0, 0, 0, 99]], "line": "oldABc"},
  "offer": {"offset": 303, "marker": 2, "incarnation": "i"}}

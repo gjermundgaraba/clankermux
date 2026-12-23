@@ -33,6 +33,17 @@ private def carrySteps (p : Filter) (n : Std.Usize) (pending : Option Std.Usize)
     else ok pending
   else ok pending
 
+private def remember (p : Filter) (n : Std.Usize) (b : Std.U8) : Result (Filter × Option Std.Usize) := do
+  if b = 13#u8 then
+    let pending ← if p.skip_cut then ok none else do
+      let ground ← is_ground p.vt
+      if ground then
+        let i ← n + 1#usize
+        ok (some i)
+      else ok none
+    ok (p, pending)
+  else ok (p, none)
+
 private noncomputable def move (p : Filter) (n : Std.Usize) (boundary : Boundary)
     (pending : Option Std.Usize) (b : Std.U8) (limit budget : Std.Usize) : Attempt := do
   let (action, v) ← text_filter.vt.Vt.feed p.vt b
@@ -46,15 +57,19 @@ private noncomputable def move (p : Filter) (n : Std.Usize) (boundary : Boundary
         else
           let size ← alloc.string.String.len p.out
           let t ← q.ground b '�' '\x80' '\x9f'
-          charge t n (k, size) none budget
+          let (u, next) ← remember t n b
+          charge u n (k, size) next budget
       else
         let t ← q.ground b '�' '\x80' '\x9f'
-        charge t n boundary none budget
+        let (u, next) ← remember t n b
+        charge u n boundary next budget
     | none =>
       let t ← q.ground b '�' '\x80' '\x9f'
-      charge t n boundary none budget
+      let (u, next) ← remember t n b
+      charge u n boundary next budget
   | .Escape =>
-    let t ← q.interrupt '�'
+    let previous ← if n = 0#usize then ok none else ok q.previous
+    let t ← Filter.interrupt { q with previous } '�'
     charge t n boundary pending budget
   | .Sequence =>
     let next ← carrySteps q n pending limit
@@ -77,10 +92,10 @@ private theorem unpack (p : Filter) (n : Std.Usize) (boundary : Boundary)
   · by_cases rest : p.utf8.val = []
     · cases pending with
       | none =>
-        cases cut : p.skip_cut <;> simp [move, charge, carrySteps, stop, ground, rest, sample, Scan.openGroup, state, cut] <;> rfl
-      | some m => simp [move, charge, carrySteps, stop, ground, rest, sample, Scan.openGroup, state, len]; rfl
-    · cases pending <;> simp [move, charge, carrySteps, stop, ground, rest, sample, Scan.openGroup, state, len] <;> rfl
-  · cases pending <;> simp [move, charge, carrySteps, stop, ground, sample, Scan.openGroup, state, len] <;> rfl
+        cases cut : p.skip_cut <;> simp [move, remember, charge, carrySteps, stop, ground, rest, sample, Scan.openGroup, state, cut] <;> rfl
+      | some m => simp [move, remember, charge, carrySteps, stop, ground, rest, sample, Scan.openGroup, state, len]; rfl
+    · cases pending <;> simp [move, remember, charge, carrySteps, stop, ground, rest, sample, Scan.openGroup, state, len] <;> rfl
+  · cases pending <;> simp [move, remember, charge, carrySteps, stop, ground, sample, Scan.openGroup, state, len] <;> rfl
 
 structure Valid (p : Filter) (boundary : Boundary) (text : String) (budget : Std.Usize) : Prop where
   suffix : Saved boundary text p.out
@@ -139,8 +154,12 @@ private theorem writes (p : Filter) (n : Std.Usize) (mark : Boundary) (text : St
     (bytes : p.json.val + 9 ≤ Std.Usize.max) (room : n.val < Std.Usize.max) :
     Agrees (do
         let t ← p.ground b '�' '\x80' '\x9f'
-        charge t n mark none budget) budget
-      (V2.Tail.offer budget.val { advance p n mark text none with output := (state p).input b.val.toUInt8 }) := by
+        let (u, next) ← remember t n b
+        charge u n mark next budget) budget
+      (let output := (state p).input b.val.toUInt8
+       let pending := if b.val.toUInt8 = 13 ∧ output.cut = false ∧ Wait.phase p.vt = .ground
+         then some (n.val + 1) else none
+       V2.Tail.offer budget.val { advance p n mark text none with output, hiddenCR := pending }) := by
   obtain ⟨q, call, view, vt, paid, held⟩ := input p b ready.buffered ready.paid bytes
   rw [call, bind_ok]
   have written : Saved mark text q.out := by
@@ -148,7 +167,18 @@ private theorem writes (p : Filter) (n : Std.Usize) (mark : Boundary) (text : St
     obtain ⟨m, hm⟩ := keep (state p) b.val.toUInt8
     have grown : q.out = p.out ++ m := (congrArg Text.value view).trans hm
     exact ⟨a ++ m, by rw [grown, ha, String.append_assoc], sz⟩
-  simpa [advance, sample, view, vt] using charged q n mark text none budget written held paid room
+  obtain ⟨k, inc, pos⟩ := checkedSum n 1#usize (show UScalar.inBounds .Usize (n.val + 1) by scalar_tac) (by rfl)
+  have cmp : b.val.toUInt8 = 13 ↔ b.val = 13 := by
+    have h : b.val < 256 := by scalar_tac
+    rw [← UInt8.toNat_inj, show b.val.toUInt8.toNat = b.val from Nat.mod_eq_of_lt h]
+    rfl
+  have test : b = 13#u8 ↔ b.val = 13 := ⟨fun h => h ▸ rfl, fun h => UScalar.eq_of_val_eq h⟩
+  have paidStep := fun pending => charged q n mark text pending budget written held paid room
+  simp only [← view, remember, test, cmp, groundReady, bind_ok, inc, vt]
+  by_cases cr : b.val = 13 <;> cases skip : q.skip_cut <;> by_cases ground : Wait.phase p.vt = .ground
+  all_goals first
+    | simpa [pos, advance, sample, state, vt, cr, skip, ground] using paidStep none
+    | simpa [pos, advance, sample, state, vt, cr, skip, ground] using paidStep (some k)
 
 private theorem escapes (p : Filter) (n : Std.Usize) (mark : Boundary) (text : String)
     (pending : Option Std.Usize) (budget : Std.Usize) (ready : Valid p mark text budget)
@@ -206,7 +236,9 @@ private theorem skips (p : Filter) (n : Std.Usize) (mark : Boundary) (text : Str
 
 private def transition (b : UInt8) (limit budget : Nat) (next : Scan) (plain escape : Bool) :=
   if plain then
-    let write := { next with output := next.output.input b, hiddenCR := none }
+    let output := next.output.input b
+    let pending := if b = 13 ∧ output.cut = false ∧ next.vt = .ground then some next.pos else none
+    let write := { next with output, hiddenCR := pending }
     match next.hiddenCR with
     | some pos =>
       if b = 10 then offer budget write
@@ -214,7 +246,9 @@ private def transition (b : UInt8) (limit budget : Nat) (next : Scan) (plain esc
         let boundary := { next.point with pos }
         if limit ≤ pos then Progress.stop boundary else offer budget { write with saved := boundary }
     | none => offer budget write
-  else if escape then offer budget { next with output := next.output.interrupt }
+  else if escape then
+    let t := if next.pos = 1 then { next.output with previous := none } else next.output
+    offer budget { next with output := t.interrupt }
   else if next.vt = .ground ∧ next.output.previous = some 13 ∧ next.hiddenCR.all (· < limit) then
     Progress.more { next with hiddenCR := some next.pos }
   else Progress.more next
@@ -244,7 +278,12 @@ private theorem transitionSpec (p : Filter) (n : Std.Usize) (mark : Boundary) (t
     have ground : Wait.phase p.vt = .ground := by
       rw [((esc.mp rfl).1)]; rfl
     simp only [transition, Wait.text, ground, decide_true, ↓reduceIte, Bool.false_eq_true]
-    exact escapes q n mark text pending budget ready bytes room
+    by_cases zero : n.val = 0
+    · have fresh : Valid { q with previous := none } mark text budget :=
+        ⟨ready.suffix, ready.buffered, ready.paid, ready.fits⟩
+      simpa [zero, show n = 0#usize from UScalar.eq_of_val_eq zero, advance, sample, state] using
+        escapes { q with previous := none } n mark text pending budget fresh bytes room
+    · simpa [zero, advance, sample] using escapes q n mark text pending budget ready bytes room
   | Sequence =>
     have notGround : Wait.phase p.vt ≠ .ground := by
       intro h
@@ -292,7 +331,7 @@ theorem slow (p : Filter) (n : Std.Usize) (mark : Boundary) (text : String)
   · have group : (sample p n mark "" pending).openGroup := busy
     simp only [group, busy, Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
     have result := transitionSpec p n mark text pending b limit budget size len sizeEq valid bytes room
-    cases pending <;> simpa [transition, advance, sample, Scan.point, Wait.byte, Option.all] using result
+    cases pending <;> simpa [transition, advance, sample, Scan.point, Wait.byte, state, Option.all] using result
   · have group : (sample p n mark "" pending).openGroup = false := Bool.eq_false_iff.mpr busy
     have fresh : (sample p n mark text pending).openGroup = false := Bool.eq_false_iff.mpr busy
     simp only [group, fresh, Bool.not_false, Bool.true_and, Bool.false_eq_true, ↓reduceIte]

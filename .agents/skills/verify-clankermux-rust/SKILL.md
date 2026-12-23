@@ -417,7 +417,7 @@ In disposable copies, change STOP_AFTER from five seconds to four. A blocked res
 
 ### Tail and record text
 
-A ring split is not a page boundary. [V2.Tail](../../../spec/V2/Tail.lean) folds raw bytes through the [escape scanner](../../../spec/V2/Wait.lean), keeps the last resumable point and charges compact JSON content. A cut skips the partial line through LF or up to ESC. An escape interrupts a partial character. CR emits LF; a following text LF emits nothing. A sequence ending after CR can hide it from the next page, so the filter can read past the requested count or return an earlier point as pending.
+A ring split is not a page boundary. [V2.Tail](../../../spec/V2/Tail.lean) folds raw bytes through the [escape scanner](../../../spec/V2/Wait.lean), keeps the last resumable point and charges compact JSON content. A cut skips the partial line through LF or up to ESC. An escape interrupts a partial character. CR emits LF; a following text LF emits nothing. Keep a CR that produces a line break pending through intervening escapes. The filter may pass the requested count to include LF or stop before the group while waiting for more text.
 
 - `split` checks both halves against their concatenation. `stepFits`, `foldFits`, `settled` and `bounds` check every byte string and budget, including zero. The content fits and consumption never exceeds the input. Unfinished implies a live stream and an unread suffix. `progress` checks successful pages: an incomplete page advanced and still has bytes left. `recordFits` checks the final, uncut window. This is not a bound on the encoded reply.
 - [Tail.chunks](TailStream.lean) feeds the actual translated `read_slices` and `byte_before` results to that fold. Require a reachable history, total length in u64 and a nonfuture offset. `scanByte` checks Text, Escape and Sequence against the model. `plainRun` joins the constructor and [fast path](#plain-tail-prefixes) to a whole model run for uncut printable ASCII excluding quotes and backslashes, with positive raw allowance and room in both budgets.
@@ -441,13 +441,17 @@ Compare [read.rs](../../../crates/server/src/read.rs) with tail_native.rs and te
 
 [FilterExample.lean](FilterExample.lean) checks the replies in `incompletePage`, `invalidCounterexample` and `restartWindows`. For `pending`, read the same two bytes three ways before appending the missing continuation. For `windows`, supply identical bytes to a stream with a translated exit marker and to a completed log. Check every ring split, the bytes consumed and the projected text of both replies. Try changing the pending offset or the returned text in either witness.
 
-[TailRules.lean](../../../spec/V2/TailRules.lean) checks the [tail rules](../../../PROTOCOL.md#control). The last two cases still disagree with page reassembly after eviction:
+[TailRules.lean](../../../spec/V2/TailRules.lean) checks the [tail rules](../../../PROTOCOL.md#control):
 
 - `incompletePage`: write hex 41 C3 to a live stream. With a one-byte limit, the first page returns `A` at offset 1 and says incomplete. Resume immediately: the page is empty, complete and still at 1. The next call did not return more. At limit two the first page already says complete. Append A9 and resume at 1 to get `é`.
 
 - `invalidCounterexample` rules out replacement per byte. E0 80 80 gives one U+FFFD. `controlStrings` checks the five openers and the scanner step on any byte inside a string and after ESC. In `restartWindows`, `a ESC ] x x ESC [ 0 m b BEL c` gives `abc`: the second ESC ends OSC and starts CSI. Check both inputs with `tail` and a completed `record` window.
-- `lostPredecessor`: write CR LF, then read one byte. Append A and resume at one. A two-byte ring lost the preceding CR, so the second page prints another LF. Neither page reports truncation. With three bytes of storage the LF stays suppressed.
-- `cutResume` and `changedOnResume`: write X A B C CR ESC [ to a six-byte ring. Read from zero, append K LF and resume at five. The skipped CR suppresses LF on resume. A fresh truncated read emits LF. This rules out general page reassembly after eviction.
+
+Check these CR boundaries with the [server tests](../../../crates/server/tests/read.rs):
+
+- `groupedCRLF`: write CR LF to a two-byte ring. Request one byte. Expect one newline at offset two. Append A and resume there: only A remains to read.
+- `cutResume` and `stableOnResume`: write X A B C CR ESC [ to a six-byte ring. Read from zero and from one. The cut reader skips the CR and resumes at five. The other reads ABC and resumes at four. Append K LF: each gets one newline.
+- `trailingCR`: a run of three CRs releases two line breaks. The third waits for another text byte or exit. A completed record releases it too.
 
 To challenge the claims, change one branch at a time in a disposable server-read.rs. Check the digest first, then refresh just the copy of [the adapter](TextFilter.py) after review. Run the TextFilter block through translation, the affected audit and the native probe separately. Reject one instead of zero, increase the margin by one, invert parked truncation, reject at the live end, take the minimum with the retained start, ignore unfinished or return Internal instead of LimitExceeded. Push X instead of the scalar or set the cut flag on interrupt. Each change should break the relevant proof and probe. With a frozen charge table, charging one for a quote in proto::json_char_len affects the native comparison, not the proof against the modeled helper. Regenerating the ASCII table with that change also breaks `ReadCharges.table`. Change the helper’s cost for U+00E9 instead to leave the table alone. Reject exact fits in run, emit C1 or invert the final pending test. Require the step proof or settlement to fail as well as the native comparison. Passing X instead of U+FFFD at the lifted call tests the adapter with the native probe alone. Restore and rerun.
 
@@ -2410,23 +2414,23 @@ observed exit, even when the shared connection becomes available again.
 For a live terminal, supply page activity separately from terminal focus.
 Only a writable, active mount reports to the session. Neither reporting
 nor a local repaint changes the live grid. This excludes applying a new
-snapshot. The tests use a complete foreground/background pair: a bare WASM
-snapshot without a server's initial defaults can render differently.
+snapshot.
 
-**Counterexample to matching local defaults.** On a visible focused
-browser mount, let `colors()` return foreground `#dbccaa`, background
-`#102030` and cursor `#234567`. Change only the background to
-`rgb(13.5 22 60)` and call `terminal.report()`. Check that the worker
-received a new profile without `bg`. The server replaces that missing
-colour with `#282c34`; the worker sets only supplied colours. With no
-program override a blank cell retains `#102030`, but the PTY receives
-`rgb:2828/2c2c/3434` from OSC 11. A resize alone does not repair it.
-An OSC 11 override masks the difference until OSC 111 resets it. A
-fresh attachment gets the current server defaults. This is distinct
-from omitting the whole profile. The model takes parsed colours:
-`sameDefaults` requires equality after a reset, while `Observed.missing`
-describes a setter that skips omitted colours. Neither proves a parser,
-setter, query response or renderer.
+[BrowserExport.lean](../../../spec/BrowserExport.lean) uses `localDefaults`
+to generate the expected frame colours for a full profile, one with only
+`fg` and an empty one. Check that the worker restores `#282c34` for the
+background and `#ffffff` for the cursor, then `#ffffff` for the foreground.
+The worker must send the supplied profiles, not fill them in on the wire:
+an absent `bg` must not supply a scheme. Omitting the entire profile leaves
+the session defaults unchanged. On a read-only or inactive mount, check
+that omitted colours keep their current defaults, initially the snapshot's.
+A writable mount must apply the fallbacks when it starts reporting.
+
+`sameDefaults` relates the local defaults to the server's colours after
+an OSC reset. `Observed.missing` still describes non-reporting mounts:
+skipping omitted fields keeps the previous colours. Neither theorem proves
+the setter or renderer. To check an override, set a background with OSC 11, change the
+profile to omit `bg` and check that the override lasts until OSC 111.
 
 ### Web attachment traces
 

@@ -273,11 +273,11 @@ reply. See [known omissions](spec/coverage/connection.md).
 
   For CR and LF, a text byte is any byte outside escape sequences,
   even a control the filter later drops, or a CR, LF or TAB executed
-  inside CSI. A CR at the end of a page lets the next call skip
-  a following LF. If instead a sequence ends after a CR, including a CR
-  executed inside CSI, its last byte hides the CR. Keep the sequence
-  pending until the next text byte or stream end. If that byte is LF,
-  consume it with the sequence, even across intervening sequences.
+  inside CSI. Keep a CR that produces a line break pending until the
+  next text byte or stream end. If that byte is LF, consume it with
+  the CR, even across intervening sequences or the page limit. A live
+  progress update ending in CR returns the text before the CR at once;
+  its line break waits for the next update or exit.
   An unfinished sequence or character also stays pending until it
   finishes or the stream ends.
 
@@ -307,7 +307,8 @@ reply. See [known omissions](spec/coverage/connection.md).
     (U+0080 to U+009F);
   - CR becomes LF. Drop an LF if the previous text byte was CR.
     So CR LF (with `ESC [ K` between them or not) is one newline,
-    but CR BEL LF is two.
+    but CR BEL LF is two. A retained CR immediately before `start_offset`
+    suppresses a leading LF, but not an LF after a leading escape sequence.
     A progress line redrawn after CR is a line each time; TAB is kept.
 - `record` returns a completed session's exit and final stream offset,
   even after removal, while the server retains its log. The `tail` field

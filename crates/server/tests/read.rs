@@ -439,6 +439,111 @@ async fn a_mark_whose_st_is_split_across_reads_ends_after_it() {
 }
 
 #[tokio::test]
+async fn tail_keeps_crlf_together_before_eviction() {
+    let server = start(Limits {
+        ring: 2,
+        ..fast_limits()
+    });
+    let mut c = client(&server).await;
+    let session = c
+        .create(json!({"argv": ["/bin/sh", "-c", r"stty raw -echo; printf '\r\n'; exec cat"]}))
+        .await;
+    inspect_until(&mut c, &session.id, |s| s.offset == 2).await;
+    let first = tail(
+        &mut c,
+        json!({"session": session.id, "after": 0, "max_bytes": 1}),
+    )
+    .await;
+    c.ok("send", json!({"session": session.id, "text": "x"}))
+        .await;
+    inspect_until(&mut c, &session.id, |s| s.offset == 3).await;
+    let next = tail(
+        &mut c,
+        json!({"session": session.id, "after": first.next_offset}),
+    )
+    .await;
+    assert!(!first.truncated && !next.truncated);
+    assert_eq!(first.text + &next.text, "\nx");
+    c.ok("end", json!({"session": session.id})).await;
+}
+
+#[tokio::test]
+async fn tail_distinguishes_skipped_and_pending_cr() {
+    let server = start(Limits {
+        ring: 6,
+        ..fast_limits()
+    });
+    let mut c = client(&server).await;
+    let session = c
+        .create(
+            json!({"argv": ["/bin/sh", "-c", r"stty raw -echo; printf 'XABC\r\033['; exec cat"]}),
+        )
+        .await;
+    inspect_until(&mut c, &session.id, |s| s.offset == 7).await;
+    let skipped = tail(&mut c, json!({"session": session.id, "after": 0})).await;
+    let pending = tail(&mut c, json!({"session": session.id, "after": 1})).await;
+    assert!(skipped.truncated && skipped.complete && pending.complete);
+    assert_eq!((skipped.text.as_str(), skipped.next_offset), ("", 5));
+    c.ok("send", json!({"session": session.id, "text": "K\n"}))
+        .await;
+    inspect_until(&mut c, &session.id, |s| s.offset == 9).await;
+    for offset in [skipped.next_offset, pending.next_offset] {
+        let page = tail(&mut c, json!({"session": session.id, "after": offset})).await;
+        assert!(!page.truncated && page.complete);
+        assert_eq!((page.text.as_str(), page.next_offset), ("\n", 9));
+    }
+    assert_eq!((pending.text.as_str(), pending.next_offset), ("ABC", 4));
+    c.ok("end", json!({"session": session.id})).await;
+}
+
+#[tokio::test]
+async fn tail_releases_a_live_cr_at_exit() {
+    let server = start(fast_limits());
+    let mut c = client(&server).await;
+    let script = r"stty raw -echo; printf '50%%\r'; read -r go";
+    let session = c
+        .create(json!({"on_exit": "keep", "argv": ["/bin/sh", "-c", script]}))
+        .await;
+    inspect_until(&mut c, &session.id, |s| s.offset == 4).await;
+    let first = tail(&mut c, json!({"session": session.id, "after": 0})).await;
+    assert_eq!(
+        (first.text.as_str(), first.next_offset, first.complete),
+        ("50%", 3, true)
+    );
+    let last = json!({"session": session.id, "after": 3, "max_bytes": 1});
+    let held = tail(&mut c, last.clone()).await;
+    assert_eq!(
+        (held.text.as_str(), held.next_offset, held.complete),
+        ("", 3, true)
+    );
+    c.ok("send", json!({"session": session.id, "text": "\n"}))
+        .await;
+    inspect_until(&mut c, &session.id, |s| s.status == Status::Exited).await;
+    let exit = tail(&mut c, last).await;
+    assert_eq!(
+        (exit.text.as_str(), exit.next_offset, exit.complete),
+        ("\n", 4, true)
+    );
+}
+
+#[tokio::test]
+async fn record_folds_crlf_only_within_the_selected_window_or_at_a_leading_lf() {
+    let logs = tempfile::tempdir().unwrap();
+    let server = Server::start_with_log(fast_limits(), Some(logs.path().to_owned()));
+    let mut c = client(&server).await;
+    let script = r"stty raw -echo; printf '\r\033[K\n\r\n\r'";
+    let session = c
+        .create(json!({"on_exit": "keep", "argv": ["/bin/sh", "-c", script]}))
+        .await;
+    inspect_until(&mut c, &session.id, |s| s.status == Status::Exited).await;
+    for (max, text) in [(8, "\n\n\n"), (7, "\n\n\n"), (2, "\n")] {
+        let params = json!({"session": session.id, "after": 0, "max_bytes": max});
+        let record: Recorded = serde_json::from_value(c.ok("record", params).await).unwrap();
+        assert_eq!(record.tail.text, text);
+    }
+}
+
+#[tokio::test]
 async fn tail_waits_for_unfinished_sequences_and_characters() {
     let server = start(fast_limits());
     let mut c = client(&server).await;
@@ -454,9 +559,13 @@ async fn tail_waits_for_unfinished_sequences_and_characters() {
     .await;
     assert_eq!(
         (one.text.as_str(), one.next_offset, one.complete),
-        ("ab\n", 3, false)
+        ("ab\n", 4, false)
     );
-    let two = tail(&mut c, json!({"session": session.id, "after": 3})).await;
+    let two = tail(
+        &mut c,
+        json!({"session": session.id, "after": one.next_offset}),
+    )
+    .await;
     assert_eq!(
         (two.text.as_str(), two.next_offset, two.complete),
         ("x", 5, true)

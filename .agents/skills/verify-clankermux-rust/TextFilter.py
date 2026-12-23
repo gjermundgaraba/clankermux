@@ -17,7 +17,7 @@ past = span("fn past_end()", "pub fn record")
 caller = span("pub fn tail(", "#[derive(Debug, PartialEq, Eq)]")
 reader = span("#[derive(Debug, PartialEq, Eq)]\nstruct Ran", "#[cfg(test)]")
 require = sha256(source.encode()).hexdigest()
-if require != "b5daff981429b83e9127be647eee167af7cfc2c2c7ef7cd3baff24284666cd88":
+if require != "78106344b93e489f7901aeac579127fad0c6155bed8aaa0db7f39711e421e565":
     raise SystemExit(f"Review tail slices, filter and callers in read.rs: {require}")
 
 
@@ -114,7 +114,7 @@ impl Filter {
     }
 }
 """
-    if parts.count("self.vt == Vt::Ground") != 3:
+    if parts.count("self.vt == Vt::Ground") != 4:
         raise SystemExit("Review ground checks in Filter::run")
     return parts.replace("self.vt == Vt::Ground", "is_ground(&self.vt)") + """
 fn is_ground(v: &Vt) -> bool { *v == Vt::Ground }

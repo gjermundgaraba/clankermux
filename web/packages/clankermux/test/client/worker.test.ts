@@ -35,9 +35,13 @@ function startSnapshot(
   server: FakeSocket,
   channel: number,
   s: Session,
-  text: string
+  text: string,
+  cursor?: number
 ): Uint8Array {
   const source = engine.terminalNew(10, 3);
+  if (cursor !== undefined) {
+    source.setColor("cursor", cursor);
+  }
   source.write(new TextEncoder().encode(text));
   const bytes = source.snapshot();
   source.free();
@@ -56,9 +60,10 @@ function bootstrap(
   server: FakeSocket,
   channel: number,
   s: Session,
-  text = "hello"
+  text = "hello",
+  cursor?: number
 ): void {
-  const bytes = startSnapshot(server, channel, s, text);
+  const bytes = startSnapshot(server, channel, s, text, cursor);
   server.pushRaw(encodeFrame(FrameType.Snapshot, channel, bytes));
   server.pushRaw(
     encodeFrame(FrameType.SnapshotReady, channel, new Uint8Array())
@@ -1391,6 +1396,27 @@ test("a key while the connection is down clears the selection and goes back to t
   ).toEqual([]);
 });
 
+test("partial and empty profiles reset omitted colours to the session defaults", async () => {
+  const worker = await start();
+  worker.mount(1, "s");
+  const server = await socket(0);
+  await server.serve([session("s")]);
+  const channel = await server.opened("s");
+  bootstrap(server, channel, session("s"));
+  const size = { cols: 80, rows: 24 };
+  for (const { profile, frame } of browser.profiles) {
+    const before = worker.of("frame").length;
+    worker.to(1, { type: "viewport", size, profile, active: true });
+    expect(worker.of("frame").slice(before)).toMatchObject([{ frame }]);
+  }
+  expect(server.bodies(FrameType.Viewport)).toEqual(
+    browser.profiles.map(({ profile }) => ({
+      channel,
+      body: { ...size, profile },
+    }))
+  );
+});
+
 test("a colour change while the connection is down repaints the screen at once and reaches the session in the reopen", async () => {
   const worker = await start();
   worker.mount(1, "s");
@@ -2339,7 +2365,7 @@ test("one frame per mount waits for paint while burst rows accumulate in the eng
   const worker = await start(false);
   const server = await socket(0);
   await server.serve([session("s"), session("t")]);
-  worker.mount(1, "s");
+  worker.mount(1, "s", { active: false });
   worker.mount(2, "t");
   const channel = await server.opened("s");
   const other = await server.opened("t");
@@ -3585,18 +3611,24 @@ test.each([false, true])(
         ...(active &&
           !readOnly && { viewport: { cols: 80, rows: 24 }, profile: {} }),
       });
-      bootstrap(server, channel, session("s"));
+      const cursor = browser.profiles[0]!.frame.cursor.color;
+      const fallback = browser.profiles[1]!.frame.cursor.color;
+      bootstrap(server, channel, session("s"), "hello", cursor);
       const size = { cols: 60, rows: 25, cell_width: 5, cell_height: 9 };
       const profile = { fg: "#dbccaa", bg: "#102030", scheme: "dark" } as const;
       const sent = () =>
         server.bodies(FrameType.Viewport).filter((f) => f.channel === channel);
       const frame = () => worker.of("frame").at(-1)!.frame;
+      expect(frame().cursor?.color).toBe(
+        active && !readOnly ? fallback : cursor
+      );
       worker.to(1, { type: "viewport", size, profile, active: !active });
       expect(frame()).toMatchObject({
         cols: 10,
         rows: 3,
         background: 0x10_20_30,
         foreground: 0xdb_cc_aa,
+        cursor: { color: readOnly ? cursor : fallback },
       });
       const reported =
         !active && !readOnly ? [{ channel, body: { ...size, profile } }] : [];
