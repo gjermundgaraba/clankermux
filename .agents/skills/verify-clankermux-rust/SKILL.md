@@ -407,7 +407,7 @@ In a disposable copy, swap the winsize axes. Check the PTY size for a nonsquare 
 Closing admission and finishing commands are separate barriers. Compare [the order and blocking rules](../../../spec/V2/Shutdown.lean), [stop](../../../crates/server/src/registry.rs), [wait_for_commands](../../../crates/server/src/registry/runner.rs) and [ShutdownCheck](Shutdown.lean).
 
 - `schedule`: close admission, cancel commands and wait for admitted launches and removals without a timer. Request one timeout for all command watches. Check final save requests, attachment and connection drains and unlock order. Timeouts are in nanoseconds.
-- `refused`, `refusedRun`, `runWithoutLog`, `cancelled`: check the stopping gate and selection of `stop_commands` as the parent token. Assume Tokio propagates cancellation to the child. Without a log directory, run returns `invalid_request` before that gate, not the unconditional `internal` in [the protocol](../../../PROTOCOL.md#persisted-state).
+- `refused`, `refusedRun`, `runWithoutLog`, `cancelled`: check the stopping gate and selection of `stop_commands` as the parent token. Assume Tokio propagates cancellation to the child. Without a log directory, `run` returns `invalid_request` before the [shutdown check](../../../PROTOCOL.md#persisted-state).
 - `registeredWatch`, `registeredExample`: after launch drain returns, supply a snapshot containing the registered entry. If earlier watches have settled and this one is pending, the model waits before seven seconds and skips the pending suffix at expiry. Measure elapsed time from one shared timer origin. A closed watch need not have a result. A join error continues the loop. It does not establish a successful save.
 - `save` and `closing`: inspect final save or removal requests and the closing actions for each terminal. Neither a final save nor a released lock guarantees a command result.
 
@@ -439,13 +439,13 @@ Compare [read.rs](../../../crates/server/src/read.rs) with tail_native.rs and te
 
 [PlainExample.lean](PlainExample.lean) runs both translated plain paths at exact fits. Read `fghijklm` from 5 to 13 across a split at 3 with a 4104-byte frame. Read a completed `AB` record with a 4098-byte frame. Lower each limit by one and check that its proof fails.
 
-[FilterExample.lean](FilterExample.lean) checks the replies in `incompletePage`, `invalidCounterexample` and `controlCounterexample`. For `pending`, read the same two bytes three ways before appending the missing continuation. For `windows`, supply identical bytes to a stream with a translated exit marker and to a completed log. Check every ring split, the bytes consumed and the projected text of both replies. Try changing the pending offset or the returned text in either witness.
+[FilterExample.lean](FilterExample.lean) checks the replies in `incompletePage`, `invalidCounterexample` and `restartWindows`. For `pending`, read the same two bytes three ways before appending the missing continuation. For `windows`, supply identical bytes to a stream with a translated exit marker and to a completed log. Check every ring split, the bytes consumed and the projected text of both replies. Try changing the pending offset or the returned text in either witness.
 
-[TailRules.lean](../../../spec/V2/TailRules.lean) tests necessary consequences of the [tail rules](../../../PROTOCOL.md#control), independently of the scanner. These are counterexamples, not changes to the protocol:
+[TailRules.lean](../../../spec/V2/TailRules.lean) checks the [tail rules](../../../PROTOCOL.md#control). The last two cases still disagree with page reassembly after eviction:
 
 - `incompletePage`: write hex 41 C3 to a live stream. With a one-byte limit, the first page returns `A` at offset 1 and says incomplete. Resume immediately: the page is empty, complete and still at 1. The next call did not return more. At limit two the first page already says complete. Append A9 and resume at 1 to get `é`.
 
-- `invalidCounterexample` and `controlCounterexample` extend `literalReadings` to both live and recorded windows. With room for all three replacements, E0 80 80 gives one U+FFFD instead of one per invalid byte. In `a ESC ] x x ESC [ 0 m b BEL c`, the scanner treats the second ESC as starting CSI. The result is `abc`, not `ac` as the rule to skip OSC through BEL or ST requires. Neither CAN nor SUB occurs. Test both inputs with `tail` and a completed `record` window.
+- `invalidCounterexample` rules out replacement per byte. E0 80 80 gives one U+FFFD. `controlStrings` checks the five openers and the scanner step on any byte inside a string and after ESC. In `restartWindows`, `a ESC ] x x ESC [ 0 m b BEL c` gives `abc`: the second ESC ends OSC and starts CSI. Check both inputs with `tail` and a completed `record` window.
 - `lostPredecessor`: write CR LF, then read one byte. Append A and resume at one. A two-byte ring lost the preceding CR, so the second page prints another LF. Neither page reports truncation. With three bytes of storage the LF stays suppressed.
 - `cutResume` and `changedOnResume`: write X A B C CR ESC [ to a six-byte ring. Read from zero, append K LF and resume at five. The skipped CR suppresses LF on resume. A fresh truncated read emits LF. This rules out general page reassembly after eviction.
 
@@ -685,7 +685,7 @@ When a new prompt arrives, [last_command_bytes](../../../crates/server/src/read.
 | `Shell.callbackHistory`, `Shell.Example.history` | Feed the actual notice queue to those arms. Compare with the model on all supplied marks, including input. Run [export and reload](Commands.lean) on the resulting commands. Compare the restored records and current command. Allow room for existing events, pending notices and one more event per input. |
 | `Shell.persistedAfterLoad` | Export and reload preserve all records and selection even for a live queue that starts above its cap. Both the starting length and the cap must be below usize::MAX. `applyCeiling` and `Observed.flushCeiling` bound the count by the larger of those two, not necessarily the new cap. For a standalone Commands value, finishing the last record does not trim the queue. Pushing a new record enforces the cap. |
 
-`Shell.Example.reducedLimit` gives a counterexample to the [per-session command limit](../../../PROTOCOL.md#commands) across a restart. Export two commands at a limit of two. The translated load takes no limit argument and restores both, violating `V2.Command.Within` at one. Check this with the server library: park two commands and reopen the same state directory with `limits.commands = 1`. [Registry::restore](../../../crates/server/src/registry.rs) loads the queue into a parked session. [Session::flush_effects](../../../crates/server/src/session.rs) returns immediately, so no later prompt trims that session. The [CLI](../../../crates/clankermux/src/main.rs) has no command-limit override. The proof checks the in-memory round trip, not a server restart.
+`Shell.Example.reducedLimit` shows why the [per-session command limit](../../../PROTOCOL.md#commands) applies to live sessions. Export two commands at a limit of two. The translated load takes no limit argument and restores both, violating `V2.Command.Within` at one. Check this with the server library: park two commands and reopen the same state directory with `limits.commands = 1`. [Registry::restore](../../../crates/server/src/registry.rs) loads the queue into a parked session. [Session::flush_effects](../../../crates/server/src/session.rs) returns immediately, so no later prompt trims that session. The [CLI](../../../crates/clankermux/src/main.rs) has no command-limit override. The proof checks the in-memory round trip, not a server restart.
 
 Inspect [history.py](history.py) and shell.rs. Direct extraction fails in Aeneas on the first filter in commands.rs:36: `Unreachable` translating FnOnce on `&&mut Command` (InterpBorrows.ml:1542 with `-print-error-emitters`). Reproduce by replacing `|c| waiting(c)` in shell.rs with the original closure and rerunning the Shell extraction. The adapter lifts exactly that predicate into a function of `&Command`. Trust that reborrowing the same record once for those two field reads preserves this read-only expression. [The differential probe](verify-commands.rs) compares the original and lifted writers on 1,428 cases. It cannot establish equivalence. The kernel proof checks the lifted writer, including both predicates and the loop.
 
@@ -1232,7 +1232,7 @@ A failed terminal resize consumes the marker and keeps the engine state returned
 
 ### Native screen timing
 
-The [protocol](../../../PROTOCOL.md#bootstrap-from-a-snapshot) tells clients to wait for
+The [protocol](../../../PROTOCOL.md#bootstrap-from-a-snapshot) allows the screen before
 SNAPSHOT_READY. The native receiver calls the screen handler on the
 SNAPSHOT that completes READY. Do **not** wait for a second display
 callback on the empty signal. Compare [both rules](../../../spec/V2/Screen.lean)
@@ -2443,13 +2443,13 @@ The [driver](verify-web-attachment.mjs) runs the real TypeScript
 [attachment](../../../web/packages/clankermux/src/client/attachment.ts)
 with the WASM engine. It supplies an empty terminal's snapshot to the
 [Lean vectors](WebAttachmentVectors.lean). Compare the byte where the
-screen action fires with [the requested timing](../../../spec/V2/Screen.lean).
+screen action fires with [both timings](../../../spec/V2/Screen.lean).
 Require one screen action on the packet completing READY or on
 SNAPSHOT_READY, consistently for split snapshots and whole snapshots
 after reopen. Both timings run the replay checks. A separate final
 assertion flags stale evidence if the action moves to SNAPSHOT_READY.
-**Counterexample:** like native, web currently emits the action when
-READY completes, before SNAPSHOT_READY. An action is not a paint.
+Both clients emit the action when READY completes, before
+SNAPSHOT_READY. An action is not a paint.
 
 Try three stream frames with SNAPSHOT_END in each of four positions.
 Vary one- and two-byte output, resize, exit, wrong offset and wrong
@@ -2790,7 +2790,7 @@ After the leader exits, a descendant can still write to the PTY. Compare [termin
 
 - [ChildProof.history](ChildProof.lean) follows a successful terminal launch through a completed create drain. Read the initial PID, then a running session without PID, exit or exit time after the locked clear. Ending it preserves the creation time and exposes the finish stamp and actual completion exit. The clear also preserves the process group. A missing ID at launch panics in the translation.
 - Supply the two clock readings, a Unix wait observation, one handle and a drain under [the output bounds](#command-and-terminal-output). Assume successful locks, a live body, the same session at each step and [valid page inputs](#session-pages-and-metadata). The adapter projects the initializer, locked write and two end assignments, not the surrounding tasks. The proof checks what an inspection at each cut would return. It does not establish process liveness at delivery, that an intermediate inspection happens or that the reader finishes.
-- Check the actual result of the signal conversion in both the final callback and the page. [The reporting rule](../../../spec/V2/ChildClock.lean) requires the original code or symbolic name. On Linux x86-64 the proof covers names in the signal table. A wait error or missing code and signal produces code −1, not evidence of a reaped status. To see a counterexample to naming, create a kept session running Python with `import os,signal; os.kill(os.getpid(),signal.SIGPWR)`. Inspect after exit: `signal` is `"30"`, not a name.
+- Check the actual result of the signal conversion in both the final callback and the page. The [symbolic name check](../../../spec/V2/ChildClock.lean) covers the original code or a listed signal. On Linux x86-64 the proof covers names in the signal table. A wait error or missing code and signal produces code −1, not evidence of a reaped status. To check the decimal fallback, create a kept session running Python with `import os,signal; os.kill(os.getpid(),signal.SIGPWR)`. Inspect after exit: `signal` is `"30"`, not a name.
 - [Clock observations](Child/TypesExternal.lean) supply the Jiff timestamp at each guarded `Timestamp::now()`. The [external model](Child/FunsExternal.lean) passes the reading to an arbitrary display function. The formatter argument itself carries no text. Check the Jiff Display instance in Child/Funs.lean. The proof checks forwarding and storage, not the OS clock, accurate conversion, monotonicity, a valid restored file or formatter correctness. Jiff reads system time, not the scheduling instant. Out-of-range system time can panic, and negative years print with a sign and six digits.
 - [The UTC parser](../../../spec/V2/ChildClock.lean) checks the four-digit Gregorian date, time through 59 seconds, optional decimal fraction and Z. It describes a sufficient RFC 3339 subset, not a receiver rule. The rendering law recovers the fields through seconds and checks fraction syntax. [The probe](verify-child.rs) checks a live sample and compares Jiff with [Lean vectors](ChildVectors.lean): January 2 in years 0000–9999 and 11 nanosecond values at each month end in 1900, 2000, 2024 and 9998. To try translating Display, add `--include jiff::timestamp::_::fmt` to the Child extraction. Aeneas rejects the mutable borrow in Jiff 1.1.1 timestamp.rs:2353.
 

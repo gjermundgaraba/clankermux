@@ -1549,7 +1549,7 @@ audit RecordText V2.Recorded.complete V2.Recorded.short V2.Recorded.context V2.R
   Record.selectedText Record.composed Record.recordText Record.filterCount Record.selectedPlain Record.recordPlain
 audit FilteredPages V2.Recorded.selectedLength Tail.liveRun Record.recordRun
 audit FilterExample FilterExample.pending FilterExample.windows
-audit PlainExample V2.Tail.{incompletePage,invalidCounterexample,controlCounterexample} PlainExample.tail PlainExample.record
+audit PlainExample V2.Tail.{incompletePage,invalidCounterexample,controlStrings,restartWindows} PlainExample.tail PlainExample.record
 
 mkdir Inspect
 cp "$skill"/Inspect/{TypesExternal,FunsExternal}.lean Inspect/

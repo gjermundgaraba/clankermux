@@ -121,11 +121,11 @@ It does not require a matching `HELLO` capability.
 
 `REQUEST` is `{id, method, params}`. The server answers `REPLY {id, result}`
 or `ERROR {id, code, message}`. `id` is a client-chosen integer, not reused
-on the connection while its request is pending. Requests on a connection
-are processed in order, and replies and events are sent in the order the
-server produced them. The exception is a wait: a `follow`, a `wait`, or a `send` with
-`wait`, holds its id until the wait ends, while the requests after it are
-processed and answered.
+on the connection while its request is pending. The server starts requests
+on each connection in order and sends replies and events as it produces
+them. Match replies by `id`, not by position. Later requests can finish
+before a `follow`, `wait` or `send`. Even without `send.wait`, an `inspect`
+can return while `send` is waiting for the PTY write.
 
 The Params and Result columns summarize the schemas returned by `describe`.
 The Errors column lists the codes advertised by `describe`. The server can
@@ -183,9 +183,10 @@ reply. See [known omissions](spec/coverage/connection.md).
 - `stop` requests SIGTERM for the command's process groups. After five
   seconds the server escalates to SIGKILL. Normal exit also cleans up
   remaining groups in the same POSIX session, including background
-  jobs. A process that starts its own session leaves this boundary. If
-  a writer still holds the pipe or PTY open 500 ms after the leader
-  exits and cleanup finishes, the server stops reading and reports
+  jobs. A process that starts its own session leaves this boundary. After
+  cleanup, the output reader starts a 500 ms timer when it notices the
+  leader has exited. It checks the timer when waiting for more output,
+  not during a log write. If the timer wins, it stops reading and reports
   `incomplete: true`. Only `follow` returning an `exit` confirms completion.
   The server does not automatically expire command logs.
 - `create`: `argv` defaults to the user's login shell, `cwd` to the server
@@ -251,9 +252,10 @@ reply. See [known omissions](spec/coverage/connection.md).
   defines. The oldest lines are dropped to keep the reply under
   `limits.max_frame`, and `truncated` is set: for `text` whole lines
   (the newest characters of a single line too long to fit), for `vt` and
-  `html` the formatting starts at a later row. All statuses support these
-  formats. For restored sessions, the formatter reads the terminal from
-  the saved snapshot.
+  `html` the formatting starts at a later row. If no row fits, `vt` and
+  `html` can return an empty string with `truncated: true`. In that case
+  there is no `<div>`. All statuses support these formats. For restored
+  sessions, the formatter reads the terminal from the saved snapshot.
 - `tail`: the stream as plain text from the offset `after`, from the
   bytes the server retains (see Stream, offsets and markers). When they
   no longer reach back to `after`, the text starts at the oldest byte
@@ -261,7 +263,9 @@ reply. See [known omissions](spec/coverage/connection.md).
   `invalid_request`. The reply covers the stream from `start_offset` to
   `next_offset`, which a client passes as the next `after`; `complete`
   says there is nothing more to read now: `next_offset` is the current
-  offset, or the rest is pending. Otherwise the next call returns more.
+  offset, or the rest is pending. On `complete: false`, ask again. If only
+  unfinished data remains, the next page can be empty with `complete: true`
+  and the same `next_offset`.
   The page ends at the first boundary outside a sequence or character
   at or past `max_bytes` stream bytes (default 65536, at least 1) where
   the next call can resume without changing the text. At a truncated
@@ -282,17 +286,23 @@ reply. See [known omissions](spec/coverage/connection.md).
   Works for every status: an exited session keeps its stream until removal;
   a session loaded from a park file has none, so `text` is empty and
   `start_offset` and `next_offset` are its `offset`. The filter:
-  - the bytes are UTF-8; a byte that is not part of a valid character
-    becomes U+FFFD;
+  - decode UTF-8. A lead byte (0xC2 to 0xF4) groups with as many following
+    continuation bytes as its width allows. Emit one U+FFFD per invalid
+    group, including a group interrupted or left short at stream end.
+    A stray invalid byte forms its own group;
   - at a `truncated` start, the bytes before the first LF or ESC are
     skipped: the rest of a line, a character or a sequence's payload
     cut by the ring;
   - removed: escape sequences, which are ESC followed by intermediates
     (0x20 to 0x2F) and a final byte (0x30 to 0x7E); CSI (`ESC [`) up to
     its final byte (0x40 to 0x7E), where LF, CR and TAB are carried out,
-    other C0 controls dropped, and any other byte ends it and is
-    dropped; OSC, DCS, SOS, PM and APC (`ESC ]`, `P`, `X`, `^`, `_`) up
-    to BEL or ST (`ESC \`); CAN and SUB end any of them;
+    ESC starts a new sequence, other C0 controls are dropped, and any other
+    byte ends it and is dropped. CAN and SUB end any of these sequences;
+  - skip OSC, DCS, SOS, PM and APC (`ESC ]`, `P`, `X`, `^`, `_`) through
+    BEL, ST (`ESC \`), CAN or SUB. Any other ESC ends the string and starts
+    a new escape sequence. Unlike the screen, the filter treats BEL as a
+    terminator even for DCS, SOS, PM and APC and never treats a raw 0x9C
+    as a terminator;
   - removed: C0 controls but LF, CR and TAB, DEL, and C1 controls
     (U+0080 to U+009F);
   - CR becomes LF. Drop an LF if the previous text byte was CR.
@@ -307,7 +317,9 @@ reply. See [known omissions](spec/coverage/connection.md).
   keeping any partial first line. Without a completion marker the server
   returns `no_such_session`. If a marker exists but lacks a final offset,
   the log is missing or its length differs from the offset, the server
-  returns `internal` and no output.
+  returns `internal` and no output. A small configured `max_frame` can
+  also cause `internal` if the filtered window exceeds the reply budget.
+  Retry with a smaller `max_bytes`.
 - `send` takes exactly one of `text` (UTF-8, written as typed), `keys`
   (key names, see Keys) and `data` (base64 bytes). With `paste: true`,
   `text` or `data` is encoded as the engine encodes a paste: control
@@ -443,6 +455,9 @@ Sent
 <!-- end generated -->
 
 Waited
+
+Use `at` as `after` for another search, not as `OPEN.resume`. After marker
+eviction, `at.marker` can count resizes that happened after the match.
 
 <!-- generated: type Waited -->
 | Field    | Type                                                                  | Meaning |
@@ -593,9 +608,13 @@ AttachmentInfo
 `restored` means the session was running when a previous server
 incarnation stopped. It has a screen but no process and no exit.
 
-`cwd`, `title`, and `pwd` are at most `limits.text` bytes each; longer
-values are refused at `create` and truncated when reported by the
-program. `argv` as a whole is bounded by `limits.control_body`.
+In `exit`, an unlisted signal is its decimal number as a string. If the
+server cannot obtain the child's exit status, it reports `code: -1`.
+
+`create` refuses a `cwd` longer than `limits.text` bytes. `argv` as a
+whole is bounded by `limits.control_body`. The server truncates `title`
+and `pwd` to `limits.text` bytes each. Saved fields such as `label` can
+exceed a limit [lowered on restart](#persisted-state).
 
 ### Events
 
@@ -682,8 +701,8 @@ record per record id, and drops `working` and `blocked` records when the
 stream ends, at any prompt start (not just primary prompts), and when a
 session is loaded from a park file. The root record has the id `""`.
 Records hold exactly the keys of their last report; `inspect` resolves `app` from the nearest ancestor present at that
-moment, as the protocol describes. At most `limits.records` records are
-kept per session; beyond that the least recently updated is evicted.
+moment, as the protocol describes. Live sessions keep at most
+`limits.records` records each, evicting the least recently updated first.
 
 <!-- generated: type StatusRecord -->
 | Field        | Type                                                  | Meaning |
@@ -743,8 +762,8 @@ reports a primary prompt.
   the newest command unless it has ended.
 - `B` and non-primary prompts do not change command ranges.
 
-At most `limits.commands` commands are kept per session, the oldest
-dropped first, and they persist in the park file. `Session.command` is
+Live sessions keep at most `limits.commands` commands, dropping the
+oldest first. Commands persist in the park file. `Session.command` is
 the newest command with `output`: the command running, or the last that
 ran, with its `exit`, also while the shell waits at the next prompt.
 A change of it sends `session_changed`, once for all the marks in one
@@ -822,6 +841,9 @@ viewport after the channel and scope checks but before the session lookup.
 | `snapshot_bytes` | int?    | Present when a snapshot follows, absent when the attachment resumes: the total length of the snapshot (the sum of the `SNAPSHOT` payloads, possibly 0), so a client can size its buffer. |
 <!-- end generated -->
 
+Send `resume` only for the cursor your terminal has applied, including
+its markers. If you no longer have that terminal state, omit `resume`.
+
 The attachment resumes when `OPEN.resume.incarnation` equals the server's
 incarnation, `OPEN.resume.offset` lies within the retained stream, and
 every marker with `seq` above `OPEN.resume.marker` is retained. Otherwise
@@ -852,8 +874,8 @@ session whose stream has already ended sends no `EXITED`; the client reads
 
 Client:
 
-1. buffer `SNAPSHOT` bytes until `SNAPSHOT_READY`, then decode through
-   `READY` and show the screen;
+1. buffer `SNAPSHOT` bytes through the `READY` record. You can decode
+   through `READY` and show the screen before `SNAPSHOT_READY` arrives;
 2. feed `OUTPUT` to the terminal as it arrives;
 3. buffer a whole step before calling the decoder. A short read makes it
    unusable. Buffer through `PAGE` or `FINISH`. After `PAGE`, also buffer
@@ -1175,17 +1197,19 @@ session's save lock, shutdown waits for it too. An automatic deletion
 at exit and a removal starting after grace each count separately. The
 server does not wait for a grace period to expire.
 
-Only then does it wait for command results and make the final terminal
-saves. A stuck launch, removal or file operation can delay those saves,
-SIGHUP and release of the state lock indefinitely. A removal reply is
-not a guarantee that all file work has finished.
+Only then does it wait up to seven seconds in total for command results
+before starting the final terminal saves. Shutdown does not confirm that
+a command finished. A stuck launch, removal or file operation can delay
+those saves, SIGHUP and release of the state lock indefinitely. A removal
+reply is not a guarantee that all file work has finished.
 
 While the server stops, new `run`, `create`, `remove`, `OPEN`, `label` and `ack`
-fail with `internal`. This includes an `ack` that would mark nothing and
-applies even to sessions that are not parked. For sessions the server
-keeps, the final park includes labels and acknowledgements accepted
-before shutdown, whatever the session's status. A successful reply does
-not mean the change is already on disk.
+fail with `internal` if they reach the shutdown check. Without `--log-dir`,
+`run` fails first with `invalid_request`. The shutdown check applies even
+to an `ack` that would mark nothing and to sessions that are not parked.
+For sessions it keeps, the final park includes labels and acknowledgements
+accepted before shutdown, whatever the session's status. A successful
+reply does not mean the change is already on disk.
 
 On start, the server selects each session's newest complete generation.
 A generation is incomplete if either required file is missing or is not
@@ -1196,8 +1220,10 @@ read the selected metadata or if the version, engine id or session id
 does not match. A later restart tries again.
 
 For sessions it loads, `status` is `exited` if the process had exited
-and `restored` otherwise. The saved size policy still applies. `read`
-decodes the snapshot on demand for `screen`, `history` and `alternate`.
+and `restored` otherwise. Lowering limits on restart does not trim saved
+labels, `cwd`, `argv`, durable status records or command history to the
+new limits. The saved size policy still applies. `read` decodes the
+snapshot on demand for `screen`, `history` and `alternate`.
 Stream bytes are not parked, so `tail` and `last_command` have none.
 `OPEN` streams the snapshot as a bootstrap with no stream frames after
 `SNAPSHOT_END`.
@@ -1212,7 +1238,7 @@ listens on its Unix socket; the other carriers are added to it.
 
 | Carrier     | Rule |
 | ----------- | ---- |
-| Unix socket | `$XDG_RUNTIME_DIR/clankermux/sock`, or `sock` in the state directory if `XDG_RUNTIME_DIR` is unset or empty. Directory 0700, socket 0600. The server closes a connection if the peer UID differs from its own. |
+| Unix socket | `$XDG_RUNTIME_DIR/clankermux/sock`, or `sock` in the state directory if `XDG_RUNTIME_DIR` is unset or empty. The server requests 0700 when creating directories, leaves existing directories unchanged and sets the socket mode to 0600. The server closes a connection if the peer UID differs from its own. |
 | TCP         | Plaintext. The server binds only to the host's tailnet address from the Tailscale local API. Default port 7437. |
 | SSH         | `clankermux --stdio` on the remote host relays frames between its stdio and its local Unix socket. |
 | WebSocket   | TLS only. The server binds to the tailnet address or loopback. One frame per binary message. The server requires an allowed `Origin`; an empty allowlist refuses every origin. Default port 7438. |
@@ -1225,10 +1251,6 @@ identity, listener selection, framing and origins.
 The TCP and WebSocket defaults apply when `serve` receives `--tcp` or
 `--ws` without a value. Omitting the flag leaves that listener off.
 The [trusted proxy](#trusted-proxy) is a separate plaintext listener.
-
-The Unix directory mode is a requirement, not a guarantee of the current
-implementation. The server requests it when creating directories but
-[does not change an existing parent](spec/coverage/connection.md).
 
 A WebSocket upgrade is accepted on any request path; a refused `Origin`
 gets HTTP 403. The TLS handshake and the upgrade count against
@@ -1285,8 +1307,14 @@ To change the session or mode, reconnect through the proxy.
 
 ## Limits
 
-Announced in `WELCOME.limits`. `control_body` bounds client-sent JSON
-(including `create`'s `argv`); server-sent JSON is bounded by `max_frame`:
+The server announces its limits in `WELCOME.limits`. For `create`,
+`record` and the first `subscribe`, only the default frame budget has
+been verified. A `max_frame` far below the default is unsupported. With
+such a limit, `create` can start a session or `subscribe` can register
+the connection even if the reply is `limit_exceeded`.
+
+`control_body` bounds client-sent JSON (including `create`'s `argv`).
+`max_frame` bounds server-sent JSON:
 the defaults for `control_body`, `records`, `text`, `label` and
 `attachments` keep the largest `inspect` reply under the default
 `max_frame`, and a `list` or `subscribe` page holds fewer than `page`

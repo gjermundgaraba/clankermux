@@ -1,7 +1,7 @@
 {"source": "spec/V2/Listener.lean",
  "rows":
  [["Unix socket",
-   "`$XDG_RUNTIME_DIR/clankermux/sock`, or `sock` in the state directory if `XDG_RUNTIME_DIR` is unset or empty. Directory 0700, socket 0600. The server closes a connection if the peer UID differs from its own."],
+   "`$XDG_RUNTIME_DIR/clankermux/sock`, or `sock` in the state directory if `XDG_RUNTIME_DIR` is unset or empty. The server requests 0700 when creating directories, leaves existing directories unchanged and sets the socket mode to 0600. The server closes a connection if the peer UID differs from its own."],
   ["TCP",
    "Plaintext. The server binds only to the host's tailnet address from the Tailscale local API. Default port 7437."],
   ["SSH",
