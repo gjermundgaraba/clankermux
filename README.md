@@ -112,6 +112,9 @@ If a GitHub upload fails, inspect the draft and its assets before retrying. Don'
 
 ### Versions
 
+- **0.12.0**: under `latest`, a shared terminal takes its size from the last writable CLI window you attached, typed in or pasted into. Reconnecting an idle window no longer takes the size from another window. This needs `active-size` in the server's `WELCOME`. A new CLI on an older server keeps the old resize behavior. A new server still accepts size reports from older clients. The wire protocol stays at 2, the engine at `ghostty-vt@1.1.0` and the park format at 3.
+
+  `tail` keeps line breaks across page boundaries, even when escape sequences separate CR and LF. If a progress update ends in CR, the text appears at once but the line break waits for the next update or exit. The CLI keeps input typed just before the detach shortcut. When a writable browser tab reports a new color profile, omitted colors revert to their defaults.
 - **0.11.1** adds `clankermux licenses` and bundles notices with the npm package. The CLI rejects empty session selectors and keeps UTF-8 characters intact in large byte pastes. Resizing during attach no longer duplicates output. `tail` no longer doubles newlines across pages, and `tail --follow` sleeps on unfinished output. Waits no longer skip output that arrives during a search, but cannot recover discarded bytes.
 
   The browser client drops stale session lists when reconnecting to one shared terminal. If `client.onLink` reports `connected` with `sessionScoped: true`, clear your cached list without detaching. The flag describes discovery, not write access. For streaming snapshots, use the bundled `ghostty-vt.wasm` or a [compatible build](web/packages/clankermux/README.md#connect). The engine stays at `ghostty-vt@1.1.0`, the protocol at 2 and the park format at 3.
