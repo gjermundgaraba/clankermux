@@ -2093,6 +2093,10 @@ translate Greeting TypesExternal Types FunsExternal Funs
 audit GreetingProof V2.Client.Greeting.{accepts,notChecked,noFlush} \
   GreetingProof.{hello,transmit,defaults,poll,tags,fields,welcome,continued,helloFields,refillSize,ended,advance,pending}
 
+cp "$skill"/{ResumeProof,NegotiationProof}.lean .
+audit ResumeProof V2.Client.Reopening.wrongOffset ResumeProof.{linkLoss,wrongOffset,tooSlow}
+audit NegotiationProof V2.Client.Reopening.decision NegotiationProof.{refused,unrelated,exchange}
+
 cp -R "$skill/Pump" .
 cp "$skill/PumpProof.lean" .
 extract Pump --start-from crate::write --start-from crate::receive --start-from crate::finish_read \

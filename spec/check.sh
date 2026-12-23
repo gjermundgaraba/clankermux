@@ -41,7 +41,7 @@ rules=(
   Pending
   PagesText PagesSession SessionJson Pages PagesBudget PageJson BudgetJoin
   SnapshotCapture
-  Opening Welcome RegistryIds Registration Activation Channels Scoped
+  Opening Welcome Reopening RegistryIds Registration Activation Channels Scoped
   Parking Persist SaveCut SaveFile SaveTurn SaveCapture
   ShutdownGate
   Signals ChildClock
@@ -64,7 +64,8 @@ done
 lean -DwarningAsError=true --run Export.lean "$work"
 lean -DwarningAsError=true --run PayloadExport.lean > "$work/payload.json"
 lean -DwarningAsError=true --run DiscoveryExport.lean > "$work/discovery.json"
-exports=(finality header default-limits frames access payload discovery carriers size queries)
+lean -DwarningAsError=true --run BrowserExport.lean > "$work/browser.json"
+exports=(finality header default-limits frames access payload discovery carriers size queries browser)
 for export in "${exports[@]}"; do
   if [[ ${1-} == --write ]]; then
     cp "$work/$export.json" "V2/$export.json"

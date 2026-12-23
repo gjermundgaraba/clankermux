@@ -89,6 +89,13 @@ supplies generated tables outside `rule` regions and the
   [Finality.lean](V2/Finality.lean), not the [table](../PROTOCOL.md#stream-finality).
   The exporter enumerates the transitions and supplies the examples
   and scope text.
+- [Browser cases](V2/browser.json): [BrowserExport.lean](BrowserExport.lean)
+  supplies a snapshot line, OUTPUT payloads, expected text, VIEWPORT fields,
+  INPUT bytes and the next OPEN cursor. The [worker tests](../web/packages/clankermux/test/client/worker.test.ts)
+  use WASM to encode the input snapshot. Lean appends the bytes that
+  [accept](V2/Receive.lean) says to write, in order, to the chosen snapshot
+  line. Each line is printable ASCII that fits without wrapping. No engine
+  output supplies the expected text. See [client coverage](coverage/client.md).
 - [Size](V2/size.json): [Size.lean](V2/Size.lean) lists the policies.
   [SessionJson.lean](V2/SessionJson.lean) names them on the wire.
   [Export.lean](Export.lean) supplies the descriptions.
@@ -181,8 +188,9 @@ regardless of how successful opens are numbered.
 
 - `examples` start with a successful open and a completed snapshot at
   cursor (0, 0). Mode `bootstrap` stops at `SNAPSHOT_READY` instead;
-  `snapshot` carries the remaining bytes. Use contiguous offsets and marker
-  numbers. The first bad frame can precede the client applying held frames.
+  `snapshot` carries the remaining bytes. [History](V2/Stream.lean) supplies
+  each example's offsets and marker numbers per connection and channel.
+  The first bad frame can precede the client applying held frames.
 - `projection` isolates instance and frame selection, including deliberately
   invalid conversations. These are not instructions for client recovery.
 - `reconnect` compares a fresh snapshot of an ended session with resuming

@@ -2,7 +2,7 @@ import V2.Wire
 import V2.Access
 import V2.Program
 import V2.Listener
-import V2.Finality
+import V2.Stream
 import V2.SessionJson
 import V2.Palette
 import Lean.Data.Json
@@ -52,12 +52,30 @@ instance : ToJson Event where
       | .disconnect => [("kind", "disconnect")]
     Json.mkObj (("connection", toJson e.connection) :: ("channel", toJson e.channel) :: fields)
 
-def trace (name : String) (batches : List (List Event)) (expected : Option Nat := none) :
-    IO Json := do
+def positioned (e : Event) : StateM (FirstBad.Key → History) Json := do
+  let key := (e.connection, e.channel)
+  let h := (← get) key
+  let next := match e.observation with
+    | .opened _ => History.mk [] []
+    | .output text => h.write text.toByteArray.toList
+    | .resized cols rows => h.mark (.resized cols rows)
+    | .exited code => h.mark (.exited (.code code))
+    | _ => h
+  modify fun prior k => if k = key then next else prior k
+  let some kind := project e.observation | return toJson e
+  let frame := (toJson e).setObjVal! "offset" (toJson h.cursor.offset)
+  return if kind = .output then frame else frame.setObjVal! "seq" (toJson next.cursor.marker)
+
+def trace (name : String) (batches : List (List Event)) (expected : Option Nat := none)
+    (positions := false) : IO Json := do
   let actual := firstBad batches
   unless actual == expected do
     throw <| IO.userError s!"{name}: expected firstBad {expected}, got {actual}"
-  return Json.mkObj [("name", name), ("batches", toJson batches), ("firstBad", toJson actual)]
+  let steps := if positions then
+      let frames : List (List Json) := (batches.mapM (List.mapM positioned)).run' (fun _ => ⟨[], []⟩)
+      toJson frames
+    else toJson batches
+  return Json.mkObj [("name", name), ("batches", steps), ("firstBad", toJson actual)]
 
 def event (observation : Observation) (channel := 1) (connection := 1) : Event :=
   { observation, channel, connection }
@@ -204,16 +222,17 @@ def main (args : List String) : IO Unit := do
   let late := event (.output "world")
   let boot := event (.opened .bootstrap)
   let tail := [event .snapshot, event .snapshotEnd]
+  let exampleTrace (name batches) (expected := none) := trace name batches expected true
   let examples ← [
-    trace "before-exit" [[start, hello]],
-    trace "resize-and-exit" [[start, hello, resize], [late, exit]],
-    trace "late-output" [[start, hello, exit], [late]] (some 3),
-    trace "late-resize" [[start, exit], [resize]] (some 2),
-    trace "duplicate-exit" [[start, exit], [exit]] (some 2),
-    trace "snapshot-tail" [[boot, hello, exit], tail],
-    trace "held-output" [[boot, exit], [late], tail] (some 2),
-    trace "interleaved" [[start, event (.opened .fresh) 2, exit], [event (.output "hello") 2, late]] (some 4),
-    trace "reuse" [[start, exit, event .closed], [start, hello]]
+    exampleTrace "before-exit" [[start, hello]],
+    exampleTrace "resize-and-exit" [[start, hello, resize], [late, exit]],
+    exampleTrace "late-output" [[start, hello, exit], [late]] (some 3),
+    exampleTrace "late-resize" [[start, exit], [resize]] (some 2),
+    exampleTrace "duplicate-exit" [[start, exit], [exit]] (some 2),
+    exampleTrace "snapshot-tail" [[boot, hello, exit], tail],
+    exampleTrace "held-output" [[boot, exit], [late], tail] (some 2),
+    exampleTrace "interleaved" [[start, event (.opened .fresh) 2, exit], [event (.output "hello") 2, late]] (some 4),
+    exampleTrace "reuse" [[start, exit, event .closed], [start, hello]]
   ].mapM id
   let projection ← [
     trace "gap" [[start, exit, event .gap, late]] (some 3),
