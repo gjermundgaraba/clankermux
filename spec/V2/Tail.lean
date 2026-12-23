@@ -97,7 +97,9 @@ def step (limit budget : Nat) (progress : Progress) (b : UInt8) : Progress :=
       let (text, vt) := s.vt.step b
       let next := { s with pos := s.pos + 1, vt, saved := if s.openGroup then s.saved else s.point }
       if text then
-        let write := { next with output := s.output.input b, hiddenCR := none }
+        let output := s.output.input b
+        let pending := if b = 13 ∧ output.cut = false ∧ vt = .ground then some next.pos else none
+        let write := { next with output, hiddenCR := pending }
         match s.hiddenCR with
         | some pos =>
           if b = 10 then offer budget write
@@ -105,7 +107,9 @@ def step (limit budget : Nat) (progress : Progress) (b : UInt8) : Progress :=
             let boundary := { s.point with pos }
             if limit ≤ pos then .stop boundary else offer budget { write with saved := boundary }
         | none => offer budget write
-      else if s.vt = .ground then offer budget { next with output := s.output.interrupt }
+      else if s.vt = .ground then
+        let t := if s.pos = 0 then { s.output with previous := none } else s.output
+        offer budget { next with output := t.interrupt }
       else if vt = .ground ∧ s.output.previous = some 13 ∧ s.hiddenCR.all (· < limit) then
         .more { next with hiddenCR := some next.pos }
       else .more next
@@ -180,10 +184,10 @@ def Fits (budget n : Nat) : Progress → Prop
 
 private theorem offerFits {budget n} (s : Scan) (pos : s.pos = n + 1)
     (cost : Json.textBytes s.saved.text ≤ budget) (resume : s.saved.pos ≤ n)
-    (cr : ∀ i, s.hiddenCR = some i → i ≤ n) : Fits budget (n + 1) (offer budget s) := by
+    (cr : ∀ i, s.hiddenCR = some i → i ≤ n + 1) : Fits budget (n + 1) (offer budget s) := by
   unfold offer
   split
-  · exact ⟨by assumption, pos, cost, by omega, fun _ => by omega, fun i hi => Nat.le_succ_of_le (cr i hi)⟩
+  · exact ⟨by assumption, pos, cost, by omega, fun _ => by omega, cr⟩
   · exact ⟨cost, by omega⟩
 
 theorem stepFits {budget n p} (fits : Fits budget n p) (limit : Nat) (b : UInt8) :
@@ -205,13 +209,13 @@ theorem stepFits {budget n p} (fits : Fits budget n p) (limit : Nat) (b : UInt8)
     · split
       · rename_i i hi
         split
-        · exact offerFits _ (congrArg Nat.succ pos) saved.1 saved.2 (by simp)
+        · exact offerFits _ (congrArg Nat.succ pos) saved.1 saved.2 (by simp [pos]; intros; omega)
         · split
           · exact ⟨cost, Nat.le_succ_of_le (cr i hi)⟩
-          · exact offerFits _ (congrArg Nat.succ pos) cost (cr i hi) (by simp)
-      · exact offerFits _ (congrArg Nat.succ pos) saved.1 saved.2 (by simp)
+          · exact offerFits _ (congrArg Nat.succ pos) cost (cr i hi) (by simp [pos]; intros; omega)
+      · exact offerFits _ (congrArg Nat.succ pos) saved.1 saved.2 (by simp [pos]; intros; omega)
     · split
-      · exact offerFits _ (congrArg Nat.succ pos) saved.1 saved.2 cr
+      · exact offerFits _ (congrArg Nat.succ pos) saved.1 saved.2 (fun i hi => Nat.le_succ_of_le (cr i hi))
       · split
         · exact ⟨cost, congrArg Nat.succ pos, saved.1, Nat.le_succ_of_le saved.2,
             fun _ => Nat.lt_succ_of_le saved.2, by simp [pos]⟩
@@ -320,7 +324,7 @@ theorem partialLine :
 
 theorem cutResume :
     live ⟨[88,65,66,67,13,27,91], []⟩ 6 0 9 2 false = .ok ⟨"",1,5,true,true⟩ ∧
-    live ⟨[88,65,66,67,13,27,91,75,10], []⟩ 6 5 9 2 false = .ok ⟨"",5,9,true,false⟩ ∧
+    live ⟨[88,65,66,67,13,27,91,75,10], []⟩ 6 5 9 2 false = .ok ⟨"\n",5,9,true,false⟩ ∧
     live ⟨[88,65,66,67,13,27,91,75,10], []⟩ 6 0 9 2 false = .ok ⟨"\n",3,9,true,true⟩ := by
   exact ⟨rfl, rfl, rfl⟩
 
@@ -331,27 +335,31 @@ theorem literalReadings :
     replaced = "�" ∧ replaced ≠ String.ofList (damaged.map fun _ => '�') ∧
       escaped = "abc" ∧ escaped ≠ "ac" := by decide +kernel
 
-theorem lostPredecessor :
+theorem groupedCRLF :
     let before : History := ⟨[13,10], []⟩
     let later := before.write [65]
-    let first := live before 2 0 1 2 false
-    let next := live later 2 1 1 2 false
-    let kept := live later 3 1 1 2 false
-    first = .ok ⟨"\n",0,1,false,false⟩ ∧ next = .ok ⟨"\n",1,2,false,false⟩ ∧
-      kept = .ok ⟨"",1,2,false,false⟩ ∧ next ≠ kept := by
-  exact ⟨rfl, rfl, rfl, by
-    intro h
-    have eq : some "\n" = some "" := congrArg (fun p : Except ErrorCode Page => p.toOption.map Page.text) h
-    contradiction⟩
-
-theorem changedOnResume :
-    let before : History := ⟨[88,65,66,67,13,27,91], []⟩
-    let later := before.write [75,10]
-    let read := fun h start => (live h 6 start 9 2 false).toOption
-    let resumed := do
+    let read := fun h after => (live h 2 after 1 2 false).toOption
+    let pages := do
       let a ← read before 0
       let b ← read later a.nextOffset
+      pure (a, b)
+    pages = some (⟨"\n",0,2,true,false⟩, ⟨"A",2,3,true,false⟩) := by rfl
+
+theorem stableOnResume :
+    let before : History := ⟨[88,65,66,67,13,27,91], []⟩
+    let later := before.write [75,10]
+    let read := fun h start => (live h 6 start 9 8 false).toOption
+    let resumed := fun start => do
+      let a ← read before start
+      let b ← read later a.nextOffset
       pure (a.text ++ b.text)
-    resumed ≠ (read later 0).map Page.text := by decide +kernel
+    resumed 0 = (read later 0).map Page.text ∧ resumed 1 = some "ABC\n" := by
+  exact ⟨rfl, rfl⟩
+
+theorem trailingCR :
+    run none false [13,13,13] 3 6 false = ⟨"\n\n", 2, true⟩ ∧
+    run none false [13] 1 2 false = ⟨"", 0, true⟩ ∧
+    run none false [13] 1 2 true = ⟨"\n", 1, false⟩ ∧
+    run none false [13,13,10] 3 2 false = ⟨"\n", 1, false⟩ := by decide +kernel
 
 end V2.Tail

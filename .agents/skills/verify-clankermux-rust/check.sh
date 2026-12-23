@@ -1532,7 +1532,7 @@ extract TextFilter \
 translate TextFilter TypesExternal Types FunsExternal Funs
 audit TextFilter V2.Tail.split V2.Tail.stepFits V2.Tail.foldFits V2.Tail.settled V2.Tail.bounds \
   V2.Tail.recordFits V2.Tail.progress V2.Tail.pending V2.Tail.partialCharacter V2.Tail.oversized \
-  V2.Tail.partialLine V2.Tail.cutResume V2.Tail.literalReadings V2.Tail.lostPredecessor V2.Tail.changedOnResume \
+  V2.Tail.partialLine V2.Tail.cutResume V2.Tail.literalReadings V2.Tail.groupedCRLF V2.Tail.stableOnResume V2.Tail.trailingCR \
   TailCaller.requested TailCaller.parkedPage TailCaller.livePage \
   TailCaller.cost TailCaller.emit TailCaller.interrupt
 audit Ground V2.Tail.Text.buffered TailCaller.input

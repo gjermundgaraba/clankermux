@@ -511,8 +511,16 @@ impl Filter {
                             boundary = (cut, self.out.len());
                         }
                         self.ground(byte);
+                        if byte == b'\r' && !self.skip_cut && self.vt == Vt::Ground {
+                            pending_cr = Some(consumed + 1);
+                        }
                     }
-                    Feed::Escape => self.interrupt(),
+                    Feed::Escape => {
+                        if consumed == 0 {
+                            self.previous = None;
+                        }
+                        self.interrupt();
+                    }
                     Feed::Sequence => {
                         if self.vt == Vt::Ground
                             && self.previous == Some(b'\r')
@@ -740,10 +748,10 @@ mod tests {
     fn pages_commit_only_the_text_before_the_returned_cursor() {
         let progress = b"progress\r\x1b[K";
         let (text, next, unfinished) = filter(progress, 99, false);
-        assert_eq!((text.as_str(), next, unfinished), ("progress\n", 9, true));
+        assert_eq!((text.as_str(), next, unfinished), ("progress", 8, true));
         let mut page = Filter::new(Some(progress[next - 1]), false);
         page.run([&progress[next..], b"\nfinished"], 99, 99, false);
-        assert_eq!(page.out, "finished");
+        assert_eq!(page.out, "\nfinished");
         assert_eq!(filter(b"a\x1b[\n1", 99, false), ("a".into(), 1, true));
         let mut f = Filter::new(None, false);
         let page = f.run([b"a\x1b[\n\t1m".as_slice()], 99, 3, false);
@@ -759,7 +767,7 @@ mod tests {
         assert_eq!(filter(bytes, 1, false), ("\n".into(), 5, false));
         assert_eq!(filter(&bytes[..4], 1, false), (String::new(), 0, true));
         assert_eq!(filter(&bytes[..4], 1, true), ("\n".into(), 4, false));
-        assert_eq!(filter(b"\x1b\r", 1, false), ("\n".into(), 2, false));
+        assert_eq!(filter(b"\x1b\r", 1, false), (String::new(), 0, true));
 
         for (suffix, next) in [
             (&b"\x1b["[..], 0),
@@ -783,6 +791,18 @@ mod tests {
             (page.out.as_str(), ran.consumed, ran.unfinished),
             ("", 0, false)
         );
+    }
+
+    #[test]
+    fn only_the_last_cr_waits_for_more_text() {
+        assert_eq!(filter(b"\r\r\r", 3, false), ("\n\n".into(), 2, true));
+        assert_eq!(filter(b"\r\r\n", 1, false), ("\n".into(), 1, false));
+        assert_eq!(filter(b"\r\n", 1, false), ("\n".into(), 2, false));
+        assert_eq!(filter(b"\r\x1b[Kx", 1, false), ("\n".into(), 1, false));
+        assert_eq!(filter(b"\r", 1, true), ("\n".into(), 1, false));
+        let mut page = Filter::new(None, false);
+        let ran = page.run([b"\r\r\n".as_slice()], 3, 2, false);
+        assert_eq!((page.out.as_str(), ran.consumed), ("\n", 1));
     }
 
     proptest! {

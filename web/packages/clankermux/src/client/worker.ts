@@ -1255,16 +1255,24 @@ class Mount {
     }
   }
 
-  private applyProfile(term: Terminal | undefined): void {
+  private localColors(): Profile {
+    return this.reportViewport
+      ? { fg: "#ffffff", bg: "#282c34", cursor: "#ffffff", ...this.profile }
+      : this.profile;
+  }
+
+  private applyProfile(term: Terminal | undefined, previous?: Profile): void {
     if (!term) {
       return;
     }
-    for (const [kind, value] of [
-      ["foreground", this.profile.fg],
-      ["background", this.profile.bg],
-      ["cursor", this.profile.cursor],
+    const colors = this.localColors();
+    for (const [kind, field] of [
+      ["foreground", "fg"],
+      ["background", "bg"],
+      ["cursor", "cursor"],
     ] as const) {
-      if (value !== undefined) {
+      const value = colors[field];
+      if (value !== undefined && value !== previous?.[field]) {
         term.setColor(kind, Number.parseInt(value.slice(1), 16));
       }
     }
@@ -1658,6 +1666,7 @@ class Mount {
   }
 
   setViewport(size: Size, profile: Profile, active: boolean): void {
+    const previous = this.localColors();
     this.viewport = size;
     this.profile = profile;
     this.reportViewport = active && !this.readOnly;
@@ -1665,7 +1674,7 @@ class Mount {
     if (!attachment || attachment.ended()) {
       return;
     }
-    this.applyProfile(attachment.term());
+    this.applyProfile(attachment.term(), previous);
     this.paint();
     if (this.reportViewport) {
       this.report();

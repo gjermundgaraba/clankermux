@@ -48,7 +48,7 @@ selected = history_start.replace(boundary, b"""        self.earlier(row, lines)
     fn earlier(&self, mut row: u32, lines: usize) -> Result<ScrollbackRow> {
 """ + boundary)
 context += formatter + terminal.replace(history_start, b"") + fail + internal
-if sha256(context).hexdigest() != "881cc9376f2f2eb666ebfd7746bb22caa76421559ae0ff500f73bb93518c7b83":
+if sha256(context).hexdigest() != "7e9cb81c7d8a2ad9bd3077dd5e786ff26142315533621018bc7022d8dbcbfa68":
     raise SystemExit("Review read.rs loops, terminal observations and formatter types")
 
 Path("row-check.rs").write_bytes(

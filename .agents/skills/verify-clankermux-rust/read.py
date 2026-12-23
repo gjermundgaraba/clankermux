@@ -35,7 +35,7 @@ context = (
     source[:rows] + source[newest:format_at] + source[select:fields]
     + source[run:limit] + source[advance:plain] + source[emit:]
 )
-if sha256(context).hexdigest() != "b99dc2ee460d77d0290ff6ae9b58ab89a292539f32b46f8cfed9a0ebbc48ef1d":
+if sha256(context).hexdigest() != "4f4b3327835eca6c748a3876903bfaee9fc34f5c61a897ea7f02621bb2a5d448":
     raise SystemExit("Review read.rs imports, callers and Filter::run before updating the digest")
 
 fail = b"pub type Fail = (ErrorCode, String);\n"

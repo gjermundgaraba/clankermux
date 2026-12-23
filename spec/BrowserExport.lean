@@ -2,6 +2,7 @@ import V2.Output
 import V2.Payload
 import V2.Receive
 import V2.WebMount
+import V2.Hex
 import V2.Welcome
 import V2.ErrorJson
 import V2.SendKeys
@@ -44,6 +45,27 @@ private def refusal (code : ErrorCode) (reason : String) : IO (AttachmentEnd.Not
   let payload ← IO.ofExcept (Json.parse (Payload.errorObject none code reason).compact)
   return (.error code reason, payload)
 
+private def profiles : IO Json := do
+  let inputs : List Size.Profile := [
+    ⟨some "#dbccaa", some "#102030", some "#234567", none⟩,
+    ⟨some "#dbccaa", none, none, none⟩,
+    ⟨none, none, none, none⟩]
+  let parse := fun (s : String) => (Hex.parse false s.toByteArray.toList).map fun (r,g,b) =>
+    Queries.Color.mk r g b
+  let mut defaults := Queries.fallback
+  let mut steps := #[]
+  for p in inputs do
+    let profile ← IO.ofExcept (Json.parse (Payload.profileObject p).compact)
+    defaults := WebMount.localDefaults defaults (some
+      ⟨p.fg.bind parse, p.bg.bind parse, p.cursor.bind parse, p.scheme⟩)
+    let rgb := fun k =>
+      let c := defaults k
+      toJson (c.red.toNat * 65536 + c.green.toNat * 256 + c.blue.toNat)
+    let frame := Json.mkObj [("foreground", rgb .foreground), ("background", rgb .background),
+      ("cursor", Json.mkObj [("color", rgb .cursor)])]
+    steps := steps.push (Json.mkObj [("profile", profile), ("frame", frame)])
+  return .arr steps
+
 def main : IO Unit := do
   let cut : Cursor := ⟨300, 2⟩
   let initial := "old"
@@ -76,5 +98,5 @@ def main : IO Unit := do
     ("reopen", offer saved (pending.after slow))]
   let cases := Json.mkObj [("server", toJson saved.incarnation), ("snapshot", image cut initial),
     ("output", first), ("offer", offer saved), ("resume", resume), ("restart", restart),
-    ("recovery", recovery)]
+    ("recovery", recovery), ("profiles", ← profiles)]
   IO.println (cases.pretty 110)
