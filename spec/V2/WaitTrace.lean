@@ -125,6 +125,12 @@ theorem searched {matcher w t before r next pos needle}
 
 theorem eviction :
     let h : History := ((⟨[65,66],[]⟩ : History).mark (.resized 80 24)).mark (.resized 90 24)
-    markerAt h 2 1 1 = 1 ∧ ¬ h.Genuine ⟨1,1⟩ := by
-  simp [History.Genuine, History.mark, markerAt, History.minimumTail]
+    let hit : Cursor := ⟨1, markerAt h 2 1 1⟩
+    let applied : Cursor := ⟨1, 0⟩
+    let lost := h.minimumTail 2 1
+    hit = ⟨1, 1⟩ ∧ anchor h.cursor (some hit) = .ok hit ∧
+    ¬ h.Genuine hit ∧ h.bootstrap lost (some hit) = .resume hit ∧
+    h.Genuine applied ∧ h.bootstrap lost (some applied) = .snapshot h.cursor := by
+  simp [anchor, History.cursor, History.Genuine, History.bootstrap, Cursor.covers,
+    History.mark, markerAt, History.minimumTail]
 end V2.Wait

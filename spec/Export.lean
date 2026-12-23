@@ -110,7 +110,7 @@ def carrierRow (kind : Transport) : String × String :=
   let (name, rule) := match kind with
     | .unixSocket => ("Unix socket",
         s!"`$XDG_RUNTIME_DIR/{(socket (some (0, false))).2}`, or `{(socket none).2}` in the state directory if `XDG_RUNTIME_DIR` is unset or empty. " ++
-        s!"Directory {octal directoryMode}, socket {octal socketMode}. The server closes a connection if the peer UID differs from its own.")
+        s!"The server requests {octal directoryMode} when creating directories, leaves existing directories unchanged and sets the socket mode to {octal socketMode}. The server closes a connection if the peer UID differs from its own.")
     | .tcp => ("TCP", "Plaintext. The server binds only to the host's tailnet address from the Tailscale local API.")
     | .ssh => ("SSH", "`clankermux --stdio` on the remote host relays frames between its stdio and its local Unix socket.")
     | .webSocket => ("WebSocket",

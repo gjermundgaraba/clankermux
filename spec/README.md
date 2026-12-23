@@ -1,9 +1,10 @@
 # Protocol v2 rules
 
 Find the promise in [PROTOCOL.md](../PROTOCOL.md), then follow the index
-to its model, implementation and independent checks. Change a modeled rule
-in Lean first. The Rust catalog and protocol prose still define the parts
-without a Lean rule.
+to its model, implementation and independent checks. Lean is authoritative
+only for the rules it states. Change those rules in Lean first. The coverage
+tables list what is missing. The Rust catalog and protocol prose define the
+remaining rules.
 
 | Contract | Where to look |
 | --- | --- |

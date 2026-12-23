@@ -293,6 +293,21 @@ function openViewer(channel: number, bootstrap: boolean, id: string) {
   };
 }
 
+test("CLOSED detached ends a streaming attachment and clears its resume", () => {
+  const { a, send } = openViewer(1, false, "s");
+  try {
+    expect(a.resume()).toBeDefined();
+    expect(send(json(FrameType.Closed, { reason: "detached" }))).toEqual([
+      { type: "closed", reason: "detached" },
+    ]);
+    expect(a.ended()).toBe(true);
+    expect(a.closed()).toBe(true);
+    expect(a.resume()).toBeUndefined();
+  } finally {
+    a.free();
+  }
+});
+
 test.each(access.errors)("a streaming attachment handles ERROR %s", (code) => {
   const { a, send } = openViewer(1, false, "s");
   try {

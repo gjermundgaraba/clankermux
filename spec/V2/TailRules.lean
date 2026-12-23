@@ -9,24 +9,12 @@ def NextReturnsMore (read : Nat → Except ErrorCode Page) : Prop :=
 def NoCharacter (bytes : List UInt8) : Prop :=
   ∀ i : Fin bytes.length, bytes.toByteArray.utf8DecodeChar? i.val = none
 
-def Payload (body : List UInt8) : Prop :=
-  (∀ b ∈ body, b ∉ ([7,24,26] : List UInt8)) ∧
-    ∀ i : Fin body.length, body[i] = 27 → body[i.val + 1]? ≠ some 92
-
 abbrev Window := List UInt8 → Except ErrorCode Page
 
 def InvalidBytes (observe : Window) : Prop :=
   ∀ bytes p, NoCharacter bytes → observe bytes = .ok p →
     p.startOffset = 0 → p.nextOffset = bytes.length →
     p.text = String.ofList (bytes.map fun _ => '�')
-
-def ControlStrings (observe : Window) : Prop :=
-  ∀ (opener : UInt8) body stop p,
-    opener ∈ ([93,80,88,94,95] : List UInt8) → Payload body →
-    stop ∈ ([[7], [27,92], [24], [26]] : List (List UInt8)) →
-    let bytes := [97,27,opener] ++ body ++ stop ++ [99]
-    observe bytes = .ok p → p.startOffset = 0 → p.nextOffset = bytes.length →
-    p.text = "ac"
 
 def liveWindow (bytes : List UInt8) : Except ErrorCode Page :=
   live ⟨bytes, []⟩ bytes.length 0 17 16 true
@@ -55,18 +43,25 @@ private theorem invalid (observe : Window) (observed :
   have := h _ _ bad observed rfl rfl
   exact (by decide : "�" ≠ "���") this
 
-private theorem restarted (observe : Window) (observed :
-    observe [97,27,93,120,120,27,91,48,109,98,7,99] = .ok ⟨"abc",0,12,true,false⟩) :
-    ¬ ControlStrings observe := by
-  intro h
-  have body : Payload [120,120,27,91,48,109,98] := by unfold Payload; decide +kernel
-  have := h 93 _ [7] _ (by decide) body (by decide) observed rfl rfl
-  exact (by decide : "abc" ≠ "ac") this
-
 theorem invalidCounterexample : ¬ InvalidBytes liveWindow ∧ ¬ InvalidBytes logWindow :=
   ⟨invalid _ rfl, invalid _ rfl⟩
 
-theorem controlCounterexample : ¬ ControlStrings liveWindow ∧ ¬ ControlStrings logWindow :=
-  ⟨restarted _ rfl, restarted _ rfl⟩
+theorem controlStrings (b : UInt8) :
+    (∀ opener ∈ ([93,80,88,94,95] : List UInt8), EscapeState.step .escape opener = (false, .control)) ∧
+    EscapeState.step .control b = (false, if b.toNat ∈ [7,24,26] then .ground
+      else if b.toNat = 27 then .controlEscape else .control) ∧
+    EscapeState.step .controlEscape 92 = (false, .ground) ∧
+    (b.toNat ≠ 92 → EscapeState.step .controlEscape b = EscapeState.step .escape b) := by
+  refine ⟨?_, ?_, rfl, fun h => by simp [EscapeState.step, h]⟩
+  · simp only [List.mem_cons, List.not_mem_nil, or_false]
+    rintro _ (rfl | rfl | rfl | rfl | rfl) <;> rfl
+  · by_cases h : b.toNat = 27 <;> simp [EscapeState.step, h]
+    split <;> rfl
+
+theorem restartWindows :
+    let input := [97,27,93,120,120,27,91,48,109,98,7,99]
+    liveWindow input = .ok ⟨"abc",0,12,true,false⟩ ∧
+    logWindow input = .ok ⟨"abc",0,12,true,false⟩ := by
+  exact ⟨rfl, rfl⟩
 
 end V2.Tail
